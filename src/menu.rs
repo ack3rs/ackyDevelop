@@ -1,0 +1,442 @@
+//! The native macOS menu bar (#8), built from the command registry.
+//!
+//! macOS hands ⌘ shortcuts to the menu before the window sees them (winit's
+//! view doesn't claim key equivalents), so an enabled item's shortcut runs
+//! the command once, through the menu; a disabled item's key falls through
+//! to the app as before. Cut, Copy, Paste, Undo, Redo and Select All are
+//! our own items (the system ones send Cocoa messages winit ignores); the
+//! app forwards them to whatever has keyboard focus. Quit is ours too, so it
+//! keeps the unsaved-changes prompt.
+//!
+//! Other platforms get no menu bar yet; the app's own shortcuts still work.
+
+use std::path::{Path, PathBuf};
+
+use crate::commands::{Cmd, State};
+
+/// Something the user picked in the menu bar.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MenuAction {
+    Cmd(Cmd),
+    OpenRecent(PathBuf),
+}
+
+/// Ticks shown on View items.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Checks {
+    pub project: bool,
+    pub bookmarks: bool,
+    pub structure: bool,
+    pub terminal: bool,
+    pub problems: bool,
+    pub git: bool,
+    pub wrap: bool,
+}
+
+/// Menu layout: commands per menu, `None` is a separator.
+pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
+    use Cmd as C;
+    &[
+        (
+            "File",
+            &[
+                Some(C::NewFile),
+                Some(C::NewTerminal),
+                Some(C::Open),
+                None,
+                Some(C::CloseTab),
+                Some(C::CloseProject),
+                None,
+                Some(C::Save),
+                Some(C::SaveAs),
+                Some(C::SaveAll),
+                None,
+                Some(C::RevealInFinder),
+            ],
+        ),
+        (
+            "Edit",
+            &[
+                Some(C::Undo),
+                Some(C::Redo),
+                None,
+                Some(C::Cut),
+                Some(C::Copy),
+                Some(C::Paste),
+                Some(C::SelectAll),
+                None,
+                Some(C::Find),
+                Some(C::FindNext),
+                Some(C::FindPrevious),
+                Some(C::Replace),
+                Some(C::FindInFiles),
+                None,
+                Some(C::CommentLine),
+                Some(C::Indent),
+                Some(C::Outdent),
+                Some(C::DuplicateLine),
+                None,
+                Some(C::FixProblem),
+            ],
+        ),
+        (
+            "View",
+            &[
+                Some(C::ToggleProject),
+                Some(C::ToggleCommit),
+                Some(C::ToggleStructure),
+                Some(C::ToggleBookmarks),
+                Some(C::ToggleTerminal),
+                Some(C::ToggleProblems),
+                Some(C::ToggleDebug),
+                Some(C::ToggleGit),
+                None,
+                Some(C::WrapLines),
+                None,
+                Some(C::Fold),
+                Some(C::Unfold),
+                Some(C::FoldAll),
+                Some(C::UnfoldAll),
+                None,
+                Some(C::ZoomIn),
+                Some(C::ZoomOut),
+                Some(C::ActualSize),
+            ],
+        ),
+        (
+            "Go",
+            &[
+                Some(C::CommandPalette),
+                Some(C::SearchEverywhere),
+                Some(C::GoToFile),
+                Some(C::RecentFiles),
+                Some(C::GoToLine),
+                Some(C::GoToDefinition),
+                None,
+                Some(C::NextTab),
+                Some(C::PreviousTab),
+            ],
+        ),
+        (
+            "Run",
+            &[
+                Some(C::Run),
+                Some(C::Debug),
+                None,
+                Some(C::Build),
+                Some(C::Stop),
+                None,
+                Some(C::OpenMakefile),
+            ],
+        ),
+        (
+            "Git",
+            &[
+                Some(C::Commit),
+                Some(C::Push),
+                Some(C::UpdateProject),
+                None,
+                Some(C::Branches),
+                Some(C::NewBranch),
+                Some(C::NewWorktree),
+                Some(C::CheckoutRevision),
+                None,
+                Some(C::Fetch),
+                Some(C::ShowDiff),
+                Some(C::Annotate),
+            ],
+        ),
+    ]
+};
+
+/// View commands shown with a tick.
+pub fn is_check(cmd: Cmd) -> bool {
+    matches!(
+        cmd,
+        Cmd::ToggleProject
+            | Cmd::ToggleBookmarks
+            | Cmd::ToggleStructure
+            | Cmd::ToggleTerminal
+            | Cmd::ToggleProblems
+            | Cmd::ToggleGit
+            | Cmd::WrapLines
+    )
+}
+
+fn checked(cmd: Cmd, c: &Checks) -> bool {
+    match cmd {
+        Cmd::ToggleProject => c.project,
+        Cmd::ToggleBookmarks => c.bookmarks,
+        Cmd::ToggleStructure => c.structure,
+        Cmd::ToggleTerminal => c.terminal,
+        Cmd::ToggleProblems => c.problems,
+        Cmd::ToggleGit => c.git,
+        Cmd::WrapLines => c.wrap,
+        _ => false,
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::collections::HashMap;
+
+    use muda::accelerator::Accelerator;
+    use muda::{
+        AboutMetadata, CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+    };
+
+    use super::*;
+    use crate::commands::{self, available, get};
+
+    enum Item {
+        Normal(MenuItem),
+        Check(CheckMenuItem),
+    }
+
+    pub struct MenuBar {
+        _menu: Menu,
+        events: std::sync::mpsc::Receiver<MenuEvent>,
+        items: HashMap<Cmd, Item>,
+        recent: Submenu,
+        recent_items: Vec<MenuItem>,
+        recent_paths: Vec<PathBuf>,
+        last: Option<(State, Checks)>,
+    }
+
+    fn accel(cmd: Cmd) -> Option<Accelerator> {
+        get(cmd).shortcut.and_then(|s| s.parse().ok())
+    }
+
+    fn make(cmd: Cmd) -> Item {
+        let c = get(cmd);
+        if is_check(cmd) {
+            Item::Check(CheckMenuItem::with_id(
+                c.id,
+                c.title,
+                true,
+                false,
+                accel(cmd),
+            ))
+        } else {
+            Item::Normal(MenuItem::with_id(c.id, c.title, true, accel(cmd)))
+        }
+    }
+
+    impl MenuBar {
+        /// Build the menu bar and install it as the app's main menu.
+        pub fn install(ctx: &egui::Context) -> Self {
+            // Picks arrive between frames; wake the app for each.
+            let (tx, events) = std::sync::mpsc::channel();
+            let wake = ctx.clone();
+            MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event| {
+                let _ = tx.send(event);
+                wake.request_repaint();
+            })));
+            let menu = Menu::new();
+            let mut items = HashMap::new();
+
+            // ackyDevelop menu.
+            let app = Submenu::new("ackyDevelop", true);
+            let about = AboutMetadata {
+                name: Some("ackyDevelop".into()),
+                version: Some(env!("CARGO_PKG_VERSION").into()),
+                ..Default::default()
+            };
+            let settings = make(Cmd::Settings);
+            let quit = make(Cmd::Quit);
+            let _ = app.append(&PredefinedMenuItem::about(
+                Some("About ackyDevelop"),
+                Some(about),
+            ));
+            let _ = app.append(&PredefinedMenuItem::separator());
+            if let Item::Normal(i) = &settings {
+                let _ = app.append(i);
+            }
+            let _ = app.append(&PredefinedMenuItem::separator());
+            let _ = app.append(&PredefinedMenuItem::services(None));
+            let _ = app.append(&PredefinedMenuItem::separator());
+            let _ = app.append(&PredefinedMenuItem::hide(None));
+            let _ = app.append(&PredefinedMenuItem::hide_others(None));
+            let _ = app.append(&PredefinedMenuItem::show_all(None));
+            let _ = app.append(&PredefinedMenuItem::separator());
+            if let Item::Normal(i) = &quit {
+                let _ = app.append(i);
+            }
+            items.insert(Cmd::Settings, settings);
+            items.insert(Cmd::Quit, quit);
+            let _ = menu.append(&app);
+
+            let recent = Submenu::new("Open Recent", true);
+            for (title, cmds) in LAYOUT {
+                let sub = Submenu::new(*title, true);
+                for (i, cmd) in cmds.iter().enumerate() {
+                    match cmd {
+                        None => {
+                            let _ = sub.append(&PredefinedMenuItem::separator());
+                        }
+                        Some(cmd) => {
+                            let item = make(*cmd);
+                            match &item {
+                                Item::Normal(m) => {
+                                    let _ = sub.append(m);
+                                }
+                                Item::Check(m) => {
+                                    let _ = sub.append(m);
+                                }
+                            }
+                            items.insert(*cmd, item);
+                            // Open Recent sits right after Open….
+                            if *cmd == Cmd::Open && i + 1 < cmds.len() {
+                                let _ = sub.append(&recent);
+                            }
+                        }
+                    }
+                }
+                if *title == "View" {
+                    let _ = sub.append(&PredefinedMenuItem::separator());
+                    let _ = sub.append(&PredefinedMenuItem::fullscreen(Some("Enter Full Screen")));
+                }
+                let _ = menu.append(&sub);
+            }
+
+            let window = Submenu::new("Window", true);
+            let _ = window.append(&PredefinedMenuItem::minimize(None));
+            let _ = window.append(&PredefinedMenuItem::maximize(Some("Zoom")));
+            let _ = window.append(&PredefinedMenuItem::separator());
+            let _ = window.append(&PredefinedMenuItem::bring_all_to_front(None));
+            let _ = menu.append(&window);
+
+            let help = Submenu::new("Help", true);
+            for cmd in [Cmd::Help, Cmd::ReportIssue] {
+                let item = make(cmd);
+                if let Item::Normal(m) = &item {
+                    let _ = help.append(m);
+                }
+                items.insert(cmd, item);
+            }
+            let _ = menu.append(&help);
+
+            menu.init_for_nsapp();
+            window.set_as_windows_menu_for_nsapp();
+            help.set_as_help_menu_for_nsapp();
+
+            Self {
+                _menu: menu,
+                events,
+                items,
+                recent,
+                recent_items: Vec::new(),
+                recent_paths: vec![PathBuf::from("\0")], // force first rebuild
+                last: None,
+            }
+        }
+
+        /// Menu picks since last frame.
+        pub fn poll(&self) -> Vec<MenuAction> {
+            let mut out = Vec::new();
+            while let Ok(event) = self.events.try_recv() {
+                let id = event.id().0.as_str();
+                if let Some(c) = commands::by_id(id) {
+                    out.push(MenuAction::Cmd(c.cmd));
+                } else if let Some(i) = id
+                    .strip_prefix("file.recent.")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    && let Some(path) = self.recent_paths.get(i)
+                {
+                    out.push(MenuAction::OpenRecent(path.clone()));
+                }
+            }
+            out
+        }
+
+        /// Enable, disable and tick items for the current state; rebuild
+        /// Open Recent when the project list changed.
+        pub fn sync(&mut self, state: &State, checks: &Checks, recent: &[&Path]) {
+            if self.last != Some((*state, *checks)) {
+                for (cmd, item) in &self.items {
+                    let enabled = available(*cmd, state).is_ok();
+                    match item {
+                        Item::Normal(m) => m.set_enabled(enabled),
+                        Item::Check(m) => {
+                            m.set_enabled(enabled);
+                            m.set_checked(checked(*cmd, checks));
+                        }
+                    }
+                }
+                self.last = Some((*state, *checks));
+            }
+            if self
+                .recent_paths
+                .iter()
+                .map(PathBuf::as_path)
+                .ne(recent.iter().copied())
+            {
+                for item in self.recent_items.drain(..) {
+                    let _ = self.recent.remove(&item);
+                }
+                let clear = self.items.get(&Cmd::ClearRecent);
+                if let Some(Item::Normal(m)) = clear {
+                    let _ = self.recent.remove(m);
+                }
+                for (i, path) in recent.iter().enumerate().take(15) {
+                    let title = crate::projects::tilde(path);
+                    let item = MenuItem::with_id(format!("file.recent.{i}"), title, true, None);
+                    let _ = self.recent.append(&item);
+                    self.recent_items.push(item);
+                }
+                let clear = MenuItem::with_id(
+                    get(Cmd::ClearRecent).id,
+                    get(Cmd::ClearRecent).title,
+                    !recent.is_empty(),
+                    None,
+                );
+                let _ = self.recent.append(&PredefinedMenuItem::separator());
+                let _ = self.recent.append(&clear);
+                self.items.insert(Cmd::ClearRecent, Item::Normal(clear));
+                self.recent_paths = recent.iter().map(|p| p.to_path_buf()).collect();
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use mac::MenuBar;
+
+/// No native menu bar off macOS yet.
+#[cfg(not(target_os = "macos"))]
+pub struct MenuBar;
+
+#[cfg(not(target_os = "macos"))]
+impl MenuBar {
+    pub fn install(_ctx: &egui::Context) -> Self {
+        Self
+    }
+    pub fn poll(&self) -> Vec<MenuAction> {
+        Vec::new()
+    }
+    pub fn sync(&mut self, _state: &State, _checks: &Checks, _recent: &[&Path]) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::COMMANDS;
+
+    #[test]
+    fn every_menu_command_is_laid_out_once() {
+        let mut seen = std::collections::HashSet::new();
+        for (_, cmds) in LAYOUT {
+            for cmd in cmds.iter().flatten() {
+                assert!(seen.insert(*cmd), "{cmd:?} twice");
+            }
+        }
+        // App-menu, Help and Open Recent commands are added separately.
+        for c in COMMANDS {
+            let separate = matches!(
+                c.cmd,
+                Cmd::Settings | Cmd::Quit | Cmd::Help | Cmd::ReportIssue | Cmd::ClearRecent
+            );
+            assert!(seen.contains(&c.cmd) || separate, "{:?} has no menu", c.cmd);
+        }
+    }
+}

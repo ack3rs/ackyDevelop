@@ -1,0 +1,228 @@
+# Design
+
+How ackyDevelop looks, page by page, and the numbers behind it.
+
+**To change it:**
+
+1. **A number:** edit it in a table below and rebuild (`make run`). The app is built
+   from these tables, so there's nothing else to change. A name or number that's
+   missing or mistyped stops the build and says which.
+2. **A layout:** edit the page's section, then ask for the change to be applied
+   ("re-apply docs/design.md"). Words can't be built, so someone has to do this part.
+3. **See it:** `make gallery` draws every page to `dist/gallery/`, without opening a
+   window. Each page below names its picture.
+
+Colours and fonts belong to the [theme](themes.md), which each person can change in
+Settings › Appearance. This file says how they're used.
+
+## Numbers
+
+Sizes are in points. Font sizes are added to the theme's interface font size. Fades
+go from 0 (the theme's text colour) to 1 (its background).
+
+### Text
+
+| Name | Value | What it does |
+|---|---|---|
+| `title_size` | 1 | Page, panel and dialog titles. Bold |
+| `help_size` | -1 | Help under a setting |
+| `label_fade` | 0.2 | Ordinary labels and buttons |
+| `help_fade` | 0.55 | Help text. Past 0.55 it gets hard to read |
+
+### Controls
+
+| Name | Value | What it does |
+|---|---|---|
+| `control_height` | 22 | Buttons, dropdowns and fields |
+| `control_fill` | 0.89 | Button and dropdown background |
+| `control_hover` | 0.83 | The same under the pointer |
+| `control_edge` | 0.7 | Outline of dropdowns, tick boxes and fields |
+| `control_radius` | 3 | Their corners |
+| `check_size` | 14 | Tick boxes |
+
+### Pages of settings
+
+| Name | Value | What it does |
+|---|---|---|
+| `settings_width` | 860 | The window, when it opens; also the narrowest it goes |
+| `settings_height` | 580 | |
+| `settings_sidebar` | 220 | The list of pages |
+| `page_margin` | 24 | Space each side of a page |
+| `title_gap` | 14 | Under the page's title |
+| `section_gap` | 16 | Above a section's name |
+| `section_indent` | 20 | Rows, from the section's name |
+| `row_gap` | 14 | Between one setting and the next |
+| `help_gap` | 4 | Between a setting and its help |
+| `help_width` | 480 | Help wraps at this |
+| `label_gap` | 10 | Between a label and its control |
+| `about_logo` | 96 | The logo on About |
+
+### Window
+
+| Name | Value | What it does |
+|---|---|---|
+| `title_bar_height` | 40 | |
+| `tool_strip_width` | 40 | The icons down each side |
+| `status_bar_height` | 24 | |
+| `panel_radius` | 8 | Outer corners of the panels |
+| `icon_size` | 16 | |
+| `nav_row_height` | 30 | Rows in the Settings and Welcome sidebars |
+
+## Principles
+
+1. **Brightness says what matters.** Four steps, and nothing in between:
+
+   | Step | Used for |
+   |---|---|
+   | Bold, full brightness | The title of a page, panel, dialog or card, and the groups in Commit |
+   | Label | Anything you read or press: settings, buttons, tabs |
+   | Dim | Section names, hints in empty fields, paths, inactive icons |
+   | Help | The sentence under a setting. The darkest |
+
+   Code and the terminal keep the theme's full text colour.
+2. **Space groups things, not boxes.** A section is a dim name with a thin line to the
+   right edge, and its rows set in beneath it. No box round them and no line between
+   them. A box is for something that interrupts (a warning, a question) or a thing you
+   can add and delete (a plugin).
+3. **Controls sit beside their label.** "Label:" then the control, lined up down the
+   section. Help goes underneath, never to the side.
+4. **On or off is a tick box,** with its label to the right. Clicking the label works.
+5. **Buttons are filled and have no outline.** Dropdowns, fields and tick boxes have one,
+   because they hold a value.
+6. **The accent colour means selected or on:** a selected row or tab is filled with a
+   tint of it, and a tick is drawn in it. Nothing is accent-coloured for decoration.
+7. **One shade for content, a darker one for the frame.** Panels touch, with a thin
+   line between them. Only the block's outer corners are round.
+8. **Icons for what's always there,** with a tooltip. Words for everything else.
+9. **Empty pages say what to do,** in one dim line.
+10. **One monospaced font** for everything, code or not.
+
+## Pages
+
+### Workspace
+
+`workspace.png`
+
+- **Title bar:** project badge and name, branch; then at the right Build, the target,
+  Run, Debug, plugins, errors, Search, Settings.
+- **Left strip:** side panels at the top, bottom panels at the bottom. The open one has a
+  filled square behind it. **Right strip:** notifications and pinned plugins.
+- **Status bar:** small dim text at the right, with no boxes. Green is on, orange is a
+  problem.
+- **Editor:** tabs, a thin line, the code. The caret, the current line and the code's
+  colours are signed off and locked by a test:
+  see [look and feel](2026-12-12-look-and-feel.md#editor-caret-and-current-line-signed-off-do-not-change).
+
+### Side panels
+
+`project.png`, `commit.png`, `structure.png`, `bookmarks.png`
+
+- A header row: the panel's title in bold, or its tabs if it has more than one page
+  (Commit, Stash), with icon buttons at the right and a thin line under it.
+- Project, Structure and Bookmarks are lists that fill the rest. The selected row is
+  tinted across its whole width.
+- Commit has the files in bold-titled groups with tick boxes, and the message and its
+  buttons fixed at the bottom.
+
+### Bottom panels
+
+`terminal.png`, `errors.png`, `git.png`, `debug.png`, `find-in-files.png`
+
+- One row of tabs, each with a ×, then **+**. The selected tab is tinted, with no outline.
+- A tool's own controls are the next row, then a thin line, then its content.
+
+### Find
+
+`find.png`. A bar above the code it searches.
+
+### Command palette and Go to File
+
+`palette.png`. The window behind goes darker. A field, then one line per result: icon,
+name, where it's from in dim, shortcut at the right. One that can't run is dim, with the
+reason in orange where the shortcut would be.
+
+### Dialogs
+
+Commit's Push, New Project, Clone, Rollback, "Save changes?" and the rest.
+
+- A bold title that asks the question or names the job. Then what will happen, then the
+  fields, then the buttons.
+- An action that can't be undone is red.
+
+### A client's question
+
+`mcp-question.png`. A card at the top of the window that leaves the code in view. Bold:
+who wants to do what. Then exactly what would change or run. Buttons at the right: Deny,
+Always for this session, Allow.
+
+### Welcome
+
+`welcome.png`
+
+- **Sidebar:** logo, name in bold, version in dim; Projects, Customize, Plugins; Settings
+  at the foot.
+- **Page:** a bold title with its buttons at the right, then search, then a section for
+  each folder that holds projects. A project's row is its badge, name, path and branch,
+  with a ⋮ menu at the right. A folder that's gone is dim and struck through.
+
+### Settings
+
+Every page of Settings has the same layout:
+
+- **Sidebar:** search, then the pages, each with a coloured icon.
+- **Title:** "Settings › Page" in bold. While searching, "Settings › “words”".
+- **Sections,** as in principles 2 to 5. A page with one section doesn't name it.
+
+### Settings › Appearance
+
+`settings-appearance.png`. The theme, and buttons to manage it, come first because they
+apply to everything below. Then Colours (a swatch and its hex code), Fonts (font, then
+size) and Spacing (across, then down).
+
+### Settings › Editor
+
+`settings-editor.png`. Line height and tab width, then tick boxes.
+
+### Settings › Terminal
+
+`settings-terminal.png`. The shell, then shell integration.
+
+### Settings › Go, HTML & HTMX
+
+`settings-go-html-htmx.png`. Two sections: Go, then HTML & HTMX.
+
+### Settings › Code Suggestions
+
+`settings-code-suggestions.png`. The advice to use a local model, always shown. Then the
+orange warning about what's sent, until it's dismissed. Both stay above the switch that
+turns suggestions on.
+
+### Settings › MCP Server
+
+`settings-mcp-server.png`. The switch and the port; how to connect with a command, then
+with a URL, each line with a copy button; then what a client can see. The token is hidden
+until you press Show.
+
+### Settings › Plugins
+
+`settings-plugins.png`. What a plugin is; your plugins, then the project's, each in a box
+of its own; then the timeout.
+
+### Settings › Version Control
+
+`settings-version-control.png`. One section, Git.
+
+### Settings › About
+
+`settings-about.png`. The app icon with the name in bold and the version in dim beside it.
+Then where settings and keys are kept. Then every open-source project built in, one line
+each: its name, which opens its page, and its licence in the second column.
+
+## Adding to it
+
+- **A setting:** `check(…)` for on or off, `row(…)` for anything else, in `groups()` in
+  `src/panels/settings_window.rs`. The layout follows from that.
+- **A title, or help:** `theme::title`, `theme::help`. **A section:** `widgets::section`.
+- **A number:** a row in a table above and a line in `src/design.rs`. A test checks that
+  the two match.
+- **A page:** a section here, and a picture in `tests/gallery.rs`.

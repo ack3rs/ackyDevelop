@@ -1,0 +1,102 @@
+# Themes
+
+A theme (#11) sets the look of the whole app: the palette colours,
+the interface, editor and terminal fonts and their sizes, and the spacing
+between controls. Editing preferences such as tab width, line height and
+wrapping are not part of a theme; they stay the same whichever theme you
+use.
+
+Themes live in `settings.toml`
+(`~/Library/Application Support/ackyDevelop/settings.toml` on macOS,
+`~/.config/ackydevelop/settings.toml` elsewhere), one `[themes."Name"]`
+section each. `appearance.theme` names the one in use.
+
+## Making your own
+
+1. Open **Settings › Appearance**, choose a theme and press **Duplicate**.
+   The copy ("Default copy") is chosen straight away. **Rename…** gives it
+   a better name.
+2. Change colours, fonts and spacing in Settings, or press **Edit in
+   settings.toml** to open the file in a tab and edit the copy's section.
+3. Save the file. ackyDevelop notices the change within a second and
+   applies it; **Reload** does the same straight away.
+
+The **Default** theme starts as the signed-off look. It is always there
+and can't be renamed or deleted; to experiment, duplicate it rather than
+changing it. **Reset Colours** puts any theme's colours back to the
+signed-off palette.
+
+## A complete theme
+
+Copy this into `settings.toml`, change the name and the values, and set
+`appearance.theme` to the new name:
+
+```toml
+[appearance]
+theme = "Night"
+
+[themes.Night]
+ui_font = "Hack"
+ui_font_size = 13.0
+editor_font = "Menlo"
+editor_font_size = 14.0
+terminal_font = "Hack"
+terminal_font_size = 13.0
+item_spacing = [6.0, 4.0]
+button_padding = [8.0, 3.0]
+
+[themes.Night.palette]
+text = "#FCFCFA"
+background = "#1E2A38"
+deleted = "#FF6188"
+comments = "#A9DC76"
+variables = "#AB9DF2"
+strings = "#FF66F0"
+parameters = "#FC9867"
+cyan = "#78DCE8"
+project_text = "#9F9E9E"
+```
+
+| Key | Meaning |
+|---|---|
+| `ui_font`, `ui_font_size` | Labels, tabs, buttons and menus inside the app. |
+| `editor_font`, `editor_font_size` | The editor, diffs, consoles and other code. ⌘+ and ⌘− change this size. |
+| `terminal_font`, `terminal_font_size` | The terminal. A monospaced font keeps columns lined up. |
+| `item_spacing` | Gap between controls, `[across, down]` in points. |
+| `button_padding` | Space inside buttons, `[across, down]` in points. |
+| `palette` | Nine `#RRGGBB` colours. Every other shade (sidebars, hover, selection, dim text) is worked out from them. |
+
+The palette colours also have second jobs: **cyan** is the accent
+(selection, active items), **comments** is also Run and success,
+**variables** the project badge, **parameters** warnings, and **deleted**
+errors. **project_text** is only for file and folder names in the Project
+panel; its default matches the dim text of the editor's start-up hints.
+
+## Fonts
+
+In Settings, each font is a dropdown of every monospaced font installed on
+the computer, with `Hack`, the font built into the app, first. A font
+counts as monospaced when it says so or when its letters are all the same
+width (Monaco and Courier don't say so). The list is read in the
+background when Settings opens.
+
+In `settings.toml` a font is a family name as the system knows it
+(`"Menlo"`, `"JetBrains Mono"`) or a path to a `.ttf`, `.otf` or `.ttc`
+file; a path shows in the dropdown as it is. `Hack` is the default and
+the fallback for any character a font doesn't have.
+
+## Mistakes
+
+A bad value never loses the rest of your settings. A colour that isn't
+`#RRGGBB`, a size that isn't a number or a font that isn't installed is
+replaced by the default, and **Settings › Appearance** lists each problem
+(as does a notification when the file is reloaded). A missing
+`appearance.theme` falls back to Default. The next change you make in
+Settings writes the corrected values back to the file.
+
+## Older settings files
+
+Files from before themes kept their colours in `[appearance.palette]` and
+their sizes in `appearance.ui_font_size`, `editor.font_size` and
+`terminal.font_size`. They load into the Default theme, so nothing
+changes, and are written back in the new form.

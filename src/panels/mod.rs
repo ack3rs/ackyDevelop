@@ -1,0 +1,32 @@
+//! One module per area of the window.
+
+pub mod bookmarks;
+pub mod bottom_panel;
+pub mod bottom_tabs;
+pub mod branches;
+pub mod commit;
+pub mod debug;
+pub mod diff;
+pub mod editor;
+pub mod file_tree;
+pub mod find_bar;
+pub mod git_tool;
+pub mod merge;
+pub mod new_project;
+pub mod palette;
+pub mod plugin_icons;
+pub mod plugin_settings;
+pub mod problems;
+pub mod rollback;
+pub mod search_panel;
+pub mod settings_window;
+pub mod side_panel;
+pub mod stash;
+pub mod status_bar;
+pub mod structure;
+pub mod target_offer;
+pub mod title_bar;
+pub mod toasts;
+pub mod tool_strip;
+pub mod welcome;
+pub mod yaml_fix;

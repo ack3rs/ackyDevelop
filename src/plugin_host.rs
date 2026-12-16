@@ -1,0 +1,488 @@
+//! The workspace side of the Plugin Runner (#40): which plugins there are,
+//! whether each can run now, starting one, and applying its result. The
+//! commands themselves, and how they run, are in `plugins.rs`.
+//!
+//! A child module of `app`, so it works on the workspace's private state.
+
+use std::collections::VecDeque;
+use std::ops::Range;
+use std::path::Path;
+
+use super::*;
+use crate::plugins::{self, Id, Mode, Plugin};
+
+/// One plugin as the menu, the palette and the shortcuts see it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PluginRow {
+    pub id: Id,
+    /// The name shown ("tidy", or "tidy (my-project)" when a personal
+    /// plugin has the same name).
+    pub label: String,
+    pub project: bool,
+    pub mode: Mode,
+    /// Recorded shortcut text, empty for none.
+    pub shortcut: String,
+    /// Why it can't run now; None when it can.
+    pub reason: Option<String>,
+    /// The icon's name, and whether it's in the right strip (#59).
+    pub icon: String,
+    pub pinned: bool,
+}
+
+/// A plugin that's running.
+pub struct PluginRun {
+    name: String,
+    running: plugins::Running,
+    apply: Apply,
+    /// A run on save: success says nothing.
+    silent: bool,
+}
+
+enum Apply {
+    /// Replace `range` of tab `doc` with the output, if the text is still
+    /// `original`.
+    Selection {
+        doc: u64,
+        range: Range<usize>,
+        original: String,
+    },
+    /// Take the changed file into tab `doc`.
+    File { doc: u64 },
+}
+
+/// What a workspace keeps for plugins.
+#[derive(Default)]
+pub struct PluginState {
+    /// The project's plugins (`.acky/plugins.toml`), as last read or saved
+    /// from Settings, and the file's text then.
+    pub project: Vec<Plugin>,
+    pub text: String,
+    pub error: Option<String>,
+    /// What the file holds now: a difference with `project` is an edit
+    /// made in Settings, to write out.
+    saved: Vec<Plugin>,
+    /// When the file was last looked at (egui time).
+    checked: f64,
+    pub run: Option<PluginRun>,
+    /// Runs waiting their turn (after saves): plugin, tab.
+    queue: VecDeque<(Id, u64)>,
+    /// The "needs approving" notice has been shown for this text.
+    notified: bool,
+}
+
+impl PluginState {
+    pub fn load(root: &Path) -> Self {
+        let (project, text, error) = plugins::load_project(root);
+        Self {
+            saved: project.clone(),
+            project,
+            text,
+            error,
+            ..Self::default()
+        }
+    }
+
+    /// Something is running.
+    pub fn running(&self) -> Option<&str> {
+        self.run.as_ref().map(|r| r.name.as_str())
+    }
+
+    pub fn stop(&self) {
+        if let Some(run) = &self.run {
+            run.running.stop();
+        }
+    }
+}
+
+/// How often the project's plugin file is looked at, in seconds.
+const PLUGIN_FILE_CHECK_SECS: f64 = 2.0;
+
+impl Workspace {
+    fn key(&self) -> String {
+        self.project.path.display().to_string()
+    }
+
+    /// You've approved the project's plugin file as it is now.
+    pub fn plugins_approved(&self, settings: &Settings) -> bool {
+        self.plugins.text.is_empty()
+            || settings.approved_plugins.get(&self.key()) == Some(&self.plugins.text)
+    }
+
+    /// Approve the project's plugins as they are.
+    pub fn approve_plugins(&self, settings: &mut Settings) {
+        settings
+            .approved_plugins
+            .insert(self.key(), self.plugins.text.clone());
+    }
+
+    fn find_plugin(&self, settings: &Settings, id: &Id) -> Option<Plugin> {
+        let list = if id.project {
+            &self.plugins.project
+        } else {
+            &settings.plugins
+        };
+        list.iter().find(|p| p.name == id.name).cloned()
+    }
+
+    /// Why `plugin` can't run on the current tab; Ok when it can.
+    fn availability(
+        &self,
+        plugin: &Plugin,
+        project: bool,
+        settings: &Settings,
+    ) -> Result<(), String> {
+        if project && !self.plugins_approved(settings) {
+            return Err("Not approved yet: review it in Settings › Plugins".into());
+        }
+        if plugin.command.trim().is_empty() {
+            return Err("It has no command yet".into());
+        }
+        if self.plugins.run.is_some() {
+            return Err("Another plugin is running".into());
+        }
+        let Some(doc) = self.editor.active_doc() else {
+            return Err("Open a file first".into());
+        };
+        match plugin.mode {
+            Mode::File => {
+                let Some(path) = &doc.path else {
+                    return Err("Save the file first (it has no name yet)".into());
+                };
+                if !plugin.applies_to(path) {
+                    return Err(format!("Only for {}", plugin.files.trim()));
+                }
+            }
+            Mode::Selection => {
+                if doc.selection().is_empty() {
+                    return Err("Select some text first".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Every plugin, personal ones then the project's.
+    pub fn plugin_rows(&self, settings: &Settings) -> Vec<PluginRow> {
+        let mut rows = Vec::new();
+        for (project, list) in [(false, &settings.plugins), (true, &self.plugins.project)] {
+            for p in list {
+                let clash = project && settings.plugins.iter().any(|q| q.name == p.name);
+                rows.push(PluginRow {
+                    id: Id {
+                        project,
+                        name: p.name.clone(),
+                    },
+                    label: if clash {
+                        format!("{} ({})", p.name, self.project.name)
+                    } else {
+                        p.name.clone()
+                    },
+                    project,
+                    mode: p.mode,
+                    shortcut: p.shortcut.clone(),
+                    reason: self.availability(p, project, settings).err(),
+                    icon: p.icon.clone(),
+                    pinned: p.pinned,
+                });
+            }
+        }
+        rows
+    }
+
+    /// Start `id` on the active tab (a menu pick, the palette, a shortcut).
+    pub fn run_plugin(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &Settings,
+        id: &Id,
+    ) -> Result<(), String> {
+        let doc = self
+            .editor
+            .active_doc()
+            .map(|d| d.id)
+            .ok_or("Open a file first")?;
+        let plugin = self
+            .find_plugin(settings, id)
+            .ok_or("That plugin no longer exists")?;
+        self.availability(&plugin, id.project, settings)?;
+        self.start(ctx, settings, &plugin, doc, false)
+    }
+
+    fn start(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &Settings,
+        plugin: &Plugin,
+        doc_id: u64,
+        silent: bool,
+    ) -> Result<(), String> {
+        if self.plugins.run.is_some() {
+            return Err("Another plugin is running".into());
+        }
+        let root = self.project.path.clone();
+        let doc = self.editor.doc_mut(doc_id).ok_or("That file isn't open")?;
+        let line = doc.cursor.0;
+        let (apply, env, stdin) = match plugin.mode {
+            Mode::File => {
+                // Save first (Ackers' decision), so the command sees what's
+                // on screen.
+                if doc.is_dirty() {
+                    match doc.save() {
+                        Ok(()) => {
+                            // This save is the plugin's own: not one that
+                            // triggers plugins on save.
+                            doc.take_just_saved();
+                        }
+                        Err(editor::SaveError::NoPath) => {
+                            return Err("Save the file first (it has no name yet)".into());
+                        }
+                        Err(editor::SaveError::ChangedOnDisk) => {
+                            return Err("The file changed on disk. Save it (⌘S) and choose \
+                                        Overwrite or Reload first."
+                                .into());
+                        }
+                        Err(editor::SaveError::Io(e)) => return Err(e),
+                    }
+                }
+                let file = doc
+                    .path
+                    .clone()
+                    .ok_or("Save the file first (it has no name yet)")?;
+                (
+                    Apply::File { doc: doc_id },
+                    plugins::environment(Some(&file), &root, line, None),
+                    None,
+                )
+            }
+            Mode::Selection => {
+                let range = doc.selection();
+                if range.is_empty() {
+                    return Err("Select some text first".into());
+                }
+                let original: String = doc
+                    .text
+                    .chars()
+                    .skip(range.start)
+                    .take(range.len())
+                    .collect();
+                let file = doc.path.clone();
+                (
+                    Apply::Selection {
+                        doc: doc_id,
+                        range,
+                        original: original.clone(),
+                    },
+                    plugins::environment(file.as_deref(), &root, line, Some(&original)),
+                    Some(original),
+                )
+            }
+        };
+        let wake = ctx.clone();
+        let running = plugins::run(
+            plugins::Spec {
+                command: plugin.command.clone(),
+                cwd: root,
+                env,
+                stdin,
+                timeout: std::time::Duration::from_secs(u64::from(
+                    settings.plugin_timeout_secs.clamp(1, 600),
+                )),
+            },
+            move || wake.request_repaint(),
+        );
+        self.plugins.run = Some(PluginRun {
+            name: plugin.name.clone(),
+            running,
+            apply,
+            silent,
+        });
+        Ok(())
+    }
+
+    /// Once a frame: pick up a finished plugin, start the next one waiting
+    /// after a save, reread the project's file, and write out edits made
+    /// in Settings.
+    pub fn plugin_tick(&mut self, ctx: &egui::Context, settings: &mut Settings) {
+        self.finish_plugin(ctx);
+        self.queue_plugins_after_saves(settings);
+        if self.plugins.run.is_none()
+            && let Some((id, doc)) = self.plugins.queue.pop_front()
+            && let Some(plugin) = self.find_plugin(settings, &id)
+            && let Err(e) = self.start(ctx, settings, &plugin, doc, true)
+        {
+            self.toasts.error(format!("{} didn't run", id.name), e);
+        }
+        self.sync_project_plugins(ctx, settings);
+    }
+
+    /// Files saved this frame: queue the plugins set to run on save.
+    fn queue_plugins_after_saves(&mut self, settings: &Settings) {
+        let approved = self.plugins_approved(settings);
+        let mut wanted = Vec::new();
+        for doc in &mut self.editor.docs {
+            if !doc.take_just_saved() {
+                continue;
+            }
+            let Some(path) = doc.path.clone() else {
+                continue;
+            };
+            for (project, list) in [(false, &settings.plugins), (true, &self.plugins.project)] {
+                if project && !approved {
+                    continue;
+                }
+                for p in list {
+                    if p.on_save && p.mode == Mode::File && p.applies_to(&path) {
+                        wanted.push((
+                            Id {
+                                project,
+                                name: p.name.clone(),
+                            },
+                            doc.id,
+                        ));
+                    }
+                }
+            }
+        }
+        self.plugins.queue.extend(wanted);
+    }
+
+    fn finish_plugin(&mut self, ctx: &egui::Context) {
+        let Some(run) = &self.plugins.run else { return };
+        let result = match run.running.result.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                return;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err("The plugin stopped unexpectedly".to_owned())
+            }
+        };
+        let Some(run) = self.plugins.run.take() else {
+            return;
+        };
+        let title = |what: &str| format!("{} {what}", run.name);
+        let output = match result {
+            Ok(output) => output,
+            Err(why) => {
+                self.toasts.error(title("failed"), why);
+                return;
+            }
+        };
+        match run.apply {
+            Apply::Selection {
+                doc,
+                range,
+                original,
+            } => {
+                let Some(doc) = self.editor.doc_mut(doc) else {
+                    return;
+                };
+                let current: String = doc
+                    .text
+                    .chars()
+                    .skip(range.start)
+                    .take(range.len())
+                    .collect();
+                if current != original {
+                    self.toasts.error(
+                        title("didn't change anything"),
+                        "The text changed while the plugin ran, so its result wasn't applied.",
+                    );
+                    return;
+                }
+                let new = plugins::selection_result(&original, &output.stdout);
+                if new == original {
+                    if !run.silent {
+                        self.toasts
+                            .success(title("ran"), "It left the selection as it was.");
+                    }
+                    return;
+                }
+                let end = range.start + new.chars().count();
+                doc.replace_ranges(&[(range.clone(), new)], None);
+                doc.select_and_show(range.start..end);
+                if !run.silent {
+                    self.toasts
+                        .success(title("ran"), "⌘Z puts the selection back.");
+                }
+            }
+            Apply::File { doc } => {
+                let Some(doc) = self.editor.doc_mut(doc) else {
+                    return;
+                };
+                if doc.is_dirty() {
+                    self.toasts.error(
+                        title("changed the file"),
+                        "You edited the file while it ran, so it wasn't reloaded. Use the \
+                         bar above the editor to reload or keep yours.",
+                    );
+                    return;
+                }
+                match doc.adopt_disk_edit() {
+                    Ok(changed) => {
+                        if !run.silent {
+                            self.toasts.success(
+                                title("ran"),
+                                if changed {
+                                    "The file was updated. ⌘Z undoes it."
+                                } else {
+                                    "It left the file as it was."
+                                },
+                            );
+                        }
+                    }
+                    Err(e) => self.toasts.error(title("changed the file"), e),
+                }
+            }
+        }
+    }
+
+    /// Reread `.acky/plugins.toml` when it changes (an edit in a tab, a
+    /// pull), and write out the project plugins edited in Settings.
+    fn sync_project_plugins(&mut self, ctx: &egui::Context, settings: &mut Settings) {
+        let now = ctx.input(|i| i.time);
+        // Edited in Settings: write the file. It stays approved if it was
+        // (you wrote the change); a file that wasn't approved isn't made
+        // so by editing one plugin in it, since the others may not have
+        // been read.
+        if self.plugins.project != self.plugins.saved {
+            let was_approved = self.plugins_approved(settings);
+            match plugins::save_project(&self.project.path, &self.plugins.project) {
+                Ok(text) => {
+                    self.plugins.text = text;
+                    if was_approved {
+                        self.approve_plugins(settings);
+                    }
+                    self.plugins.error = None;
+                }
+                Err(e) => self.toasts.error("Project plugins not saved", e),
+            }
+            self.plugins.saved = self.plugins.project.clone();
+            self.plugins.checked = now;
+            return;
+        }
+        if now - self.plugins.checked < PLUGIN_FILE_CHECK_SECS {
+            return;
+        }
+        self.plugins.checked = now;
+        let (project, text, error) = plugins::load_project(&self.project.path);
+        if text != self.plugins.text {
+            self.plugins.project = project.clone();
+            self.plugins.saved = project;
+            self.plugins.text = text;
+            self.plugins.error = error;
+            self.plugins.notified = false;
+        }
+        if !self.plugins.notified
+            && !self.plugins.project.is_empty()
+            && !self.plugins_approved(settings)
+        {
+            self.plugins.notified = true;
+            self.toasts.success(
+                "This project has plugins",
+                "They're in .acky/plugins.toml and stay off until you approve them: Settings › Plugins.",
+            );
+        }
+    }
+}

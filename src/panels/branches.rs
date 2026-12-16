@@ -1,0 +1,1214 @@
+//! The branch popup (#14), GoLand style: opened from the branch in the
+//! title bar or the status bar (or Git › Branches…).
+//!
+//! A search field filters actions and branches together. Below it: the
+//! actions (Update, Commit and Push, #15; worktrees, #17), the recently
+//! checked-out branches with favourites ★, then Local and Remote branches as trees grouped by prefix (`feat/`, `fix/`). Each branch has a
+//! › submenu (Checkout, New Branch from…, rebase and merge, Update, Push,
+//! Rename…, Delete). Arrows move, Enter checks out or runs, → opens the
+//! submenu, Esc closes.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use egui::{Align2, Color32, Id, Key, RichText, TextEdit};
+use egui_phosphor::regular as icon;
+
+use crate::git::{Action, Branch};
+use crate::{theme, widgets};
+
+/// Something to ask before acting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Prompt {
+    /// A name for a new branch from `from` (None: HEAD).
+    NewBranch {
+        from: Option<String>,
+        name: String,
+        checkout: bool,
+    },
+    Rename {
+        from: String,
+        to: String,
+    },
+    /// A tag, commit or other revision to check out (detached).
+    Revision(String),
+    /// Delete a branch git says isn't merged.
+    ForceDelete(String),
+}
+
+/// What the popup asks the app to do.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Pick {
+    Compare(String, Option<String>),
+    Run(Action),
+    /// Run a registry command (Commit…, Push…, Update Project…).
+    Command(crate::commands::Cmd),
+}
+
+#[derive(Default)]
+pub struct BranchPopup {
+    pub open: bool,
+    /// Where it hangs from, and whether it opens upwards (status bar).
+    anchor: egui::Pos2,
+    upwards: bool,
+    pub query: String,
+    selected: usize,
+    focus_field: bool,
+    /// The branch whose › submenu is open.
+    submenu: Option<String>,
+    /// Folders folded shut ("Local/feat").
+    collapsed: BTreeSet<String>,
+    pub prompt: Option<Prompt>,
+    /// Favourite branch names, saved per project.
+    favourites: BTreeSet<String>,
+    root: Option<PathBuf>,
+}
+
+/// One row of the list.
+#[derive(Clone, Debug, PartialEq)]
+enum Row {
+    Header(&'static str),
+    Action {
+        label: &'static str,
+        shortcut: &'static str,
+        id: ActionId,
+    },
+    Folder {
+        key: String,
+        name: String,
+        depth: usize,
+    },
+    Branch {
+        branch: Branch,
+        depth: usize,
+        /// Shown under Recent.
+        recent: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionId {
+    Update,
+    Commit,
+    Push,
+    NewBranch,
+    NewWorktree,
+    CheckoutRevision,
+}
+
+const ACTIONS: &[(&str, &str, ActionId)] = &[
+    ("Update Project…", "", ActionId::Update),
+    ("Commit…", "⌘K", ActionId::Commit),
+    ("Push…", "⇧⌘K", ActionId::Push),
+    ("New Branch…", "⌥⌘N", ActionId::NewBranch),
+    ("New Worktree…", "", ActionId::NewWorktree),
+    ("Checkout Tag or Revision…", "", ActionId::CheckoutRevision),
+];
+
+/// Favourites live in `.acky/cache/branches.toml` (personal, not shared).
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Saved {
+    #[serde(default)]
+    favourites: Vec<String>,
+}
+
+const SAVED: &str = "branches.toml";
+
+impl BranchPopup {
+    /// Open below (`upwards` false) or above a point.
+    pub fn open(&mut self, root: &Path, anchor: egui::Pos2, upwards: bool) {
+        self.open = true;
+        self.anchor = anchor;
+        self.upwards = upwards;
+        self.query.clear();
+        self.selected = usize::MAX;
+        self.submenu = None;
+        self.focus_field = true;
+        if self.root.as_deref() != Some(root) {
+            self.root = Some(root.to_path_buf());
+            self.favourites = std::fs::read_to_string(crate::project_dir::cache_path(root, SAVED))
+                .ok()
+                .and_then(|t| toml::from_str::<Saved>(&t).ok())
+                .map(|s| s.favourites.into_iter().collect())
+                .unwrap_or_default();
+        }
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.submenu = None;
+    }
+
+    fn toggle_favourite(&mut self, name: &str) {
+        if !self.favourites.remove(name) {
+            self.favourites.insert(name.to_owned());
+        }
+        if let Some(root) = &self.root {
+            let saved = Saved {
+                favourites: self.favourites.iter().cloned().collect(),
+            };
+            if let (Ok(file), Ok(text)) = (
+                crate::project_dir::cache_file(root, SAVED),
+                toml::to_string(&saved),
+            ) {
+                let _ = crate::project_dir::write_atomic(&file, &text);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn toggle_favourite_for_test(&mut self, name: &str) {
+        self.toggle_favourite(name);
+    }
+
+    pub fn is_favourite(&self, name: &str) -> bool {
+        self.favourites.contains(name)
+    }
+
+    /// The rows to show for the branches and the search text.
+    fn rows(&self, branches: &[Branch], recent: &[String]) -> Vec<Row> {
+        let query = self.query.trim();
+        let mut rows = Vec::new();
+        if !query.is_empty() {
+            // Flat: matching actions, then matching branches, best first.
+            for (label, shortcut, id) in ACTIONS {
+                if crate::fuzzy::score(query, label).is_some() {
+                    rows.push(Row::Action {
+                        label,
+                        shortcut,
+                        id: *id,
+                    });
+                }
+            }
+            let mut found: Vec<(i32, &Branch)> = branches
+                .iter()
+                .filter_map(|b| Some((crate::fuzzy::score(query, &b.name)?.score, b)))
+                .collect();
+            found.sort_by_key(|(s, b)| (std::cmp::Reverse(*s), b.remote, b.name.clone()));
+            for (_, b) in found {
+                rows.push(Row::Branch {
+                    branch: b.clone(),
+                    depth: 0,
+                    recent: false,
+                });
+            }
+            return rows;
+        }
+        for (label, shortcut, id) in ACTIONS {
+            rows.push(Row::Action {
+                label,
+                shortcut,
+                id: *id,
+            });
+        }
+        // Recent: favourites first, then the reflog's order; the current
+        // branch is always there.
+        let mut picked: Vec<&Branch> = Vec::new();
+        let local = |name: &str| branches.iter().find(|b| !b.remote && b.name == name);
+        for b in branches
+            .iter()
+            .filter(|b| !b.remote && (b.current || self.favourites.contains(&b.name)))
+        {
+            picked.push(b);
+        }
+        for name in recent {
+            if picked.len() >= 6 {
+                break;
+            }
+            if let Some(b) = local(name)
+                && !picked.iter().any(|p| p.name == b.name)
+            {
+                picked.push(b);
+            }
+        }
+        if !picked.is_empty() {
+            rows.push(Row::Header("Recent"));
+            for b in picked {
+                rows.push(Row::Branch {
+                    branch: b.clone(),
+                    depth: 0,
+                    recent: true,
+                });
+            }
+        }
+        for (header, remote) in [("Local", false), ("Remote", true)] {
+            let list: Vec<&Branch> = branches.iter().filter(|b| b.remote == remote).collect();
+            if list.is_empty() {
+                continue;
+            }
+            rows.push(Row::Header(header));
+            self.tree(&mut rows, header, &list);
+        }
+        rows
+    }
+
+    /// Branches as a tree: `feat/login` sits in a `feat` folder.
+    fn tree(&self, rows: &mut Vec<Row>, top: &str, list: &[&Branch]) {
+        let mut open_folders: Vec<String> = Vec::new();
+        for b in list {
+            let parts: Vec<&str> = b.name.split('/').collect();
+            let folders = &parts[..parts.len() - 1];
+            // Close folders this branch isn't in.
+            while open_folders.len() > folders.len()
+                || open_folders
+                    .iter()
+                    .zip(folders.iter())
+                    .any(|(a, b)| a.rsplit('/').next() != Some(*b))
+            {
+                open_folders.pop();
+            }
+            let mut hidden = false;
+            for depth in open_folders.len()..folders.len() {
+                let key = format!("{top}/{}", folders[..=depth].join("/"));
+                let shut_above = (0..depth).any(|d| {
+                    self.collapsed
+                        .contains(&format!("{top}/{}", folders[..=d].join("/")))
+                });
+                if !shut_above {
+                    rows.push(Row::Folder {
+                        key: key.clone(),
+                        name: folders[depth].to_owned(),
+                        depth,
+                    });
+                }
+                open_folders.push(folders[..=depth].join("/"));
+            }
+            for d in 0..folders.len() {
+                if self
+                    .collapsed
+                    .contains(&format!("{top}/{}", folders[..=d].join("/")))
+                {
+                    hidden = true;
+                }
+            }
+            if !hidden {
+                rows.push(Row::Branch {
+                    branch: (*b).clone(),
+                    depth: folders.len(),
+                    recent: false,
+                });
+            }
+        }
+    }
+}
+
+/// Branch actions in a branch's › submenu: (label, action or why not).
+fn submenu(b: &Branch, current: Option<&str>) -> Vec<(String, Result<SubPick, &'static str>)> {
+    let cur = current.unwrap_or("HEAD");
+    let reference = format!(
+        "refs/{}/{}",
+        if b.remote { "remotes" } else { "heads" },
+        b.name
+    );
+    let is_current = b.current;
+    let mut out: Vec<(String, Result<SubPick, &'static str>)> = Vec::new();
+    let local = !b.remote;
+    out.push((
+        "Checkout".into(),
+        if is_current {
+            Err("Already checked out")
+        } else {
+            Ok(SubPick::Run(Action::Checkout(b.name.clone())))
+        },
+    ));
+    out.push((
+        format!("New Branch from '{}'…", b.name),
+        Ok(SubPick::Prompt(Prompt::NewBranch {
+            from: Some(b.name.clone()),
+            name: String::new(),
+            checkout: true,
+        })),
+    ));
+    if !is_current {
+        out.push((
+            format!("Checkout and Rebase onto '{cur}'"),
+            if local {
+                Ok(SubPick::Run(Action::CheckoutAndRebase(b.name.clone())))
+            } else {
+                Err("Check out a local branch first")
+            },
+        ));
+        out.push((
+            format!("Rebase '{cur}' onto '{}'", b.name),
+            Ok(SubPick::Run(Action::RebaseOnto(b.name.clone()))),
+        ));
+        out.push((
+            format!("Merge '{}' into '{cur}'", b.name),
+            Ok(SubPick::Run(Action::Merge(b.name.clone()))),
+        ));
+        out.push((
+            format!("Compare with '{cur}'"),
+            Ok(SubPick::Compare(reference.clone(), Some("HEAD".into()))),
+        ));
+    }
+    out.push((
+        "Show Diff with Working Tree".into(),
+        Ok(SubPick::Compare(reference, None)),
+    ));
+    if local {
+        out.push((
+            "Update".into(),
+            if b.upstream.is_some() {
+                Ok(SubPick::Run(Action::Pull(b.name.clone())))
+            } else {
+                Err("No upstream to update from")
+            },
+        ));
+        out.push((
+            "Push".into(),
+            Ok(SubPick::Run(Action::Push(b.name.clone()))),
+        ));
+        out.push((
+            "Rename…".into(),
+            Ok(SubPick::Prompt(Prompt::Rename {
+                from: b.name.clone(),
+                to: b.name.clone(),
+            })),
+        ));
+        out.push((
+            "Delete".into(),
+            if is_current {
+                Err("Check out another branch first")
+            } else {
+                Ok(SubPick::Run(Action::Delete {
+                    name: b.name.clone(),
+                    force: false,
+                }))
+            },
+        ));
+    }
+    out
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum SubPick {
+    Compare(String, Option<String>),
+    Run(Action),
+    Prompt(Prompt),
+}
+
+/// "↓2 ↑1": incoming and outgoing commits against the upstream.
+fn counts(b: &Branch) -> String {
+    let mut s = String::new();
+    if b.behind > 0 {
+        s.push_str(&format!("{}{} ", icon::ARROW_DOWN, b.behind));
+    }
+    if b.ahead > 0 {
+        s.push_str(&format!("{}{}", icon::ARROW_UP, b.ahead));
+    }
+    s.trim().to_owned()
+}
+
+/// Draw the popup and any prompt. Returns what to do.
+pub fn show(
+    ctx: &egui::Context,
+    p: &mut BranchPopup,
+    branches: Option<&[Branch]>,
+    recent: &[String],
+    busy: Option<&Action>,
+) -> Option<Pick> {
+    let mut pick = prompt(ctx, p);
+    if !p.open {
+        return pick;
+    }
+    let c = theme::c();
+    let empty = Vec::new();
+    let list = branches.unwrap_or(&empty);
+    let current = list.iter().find(|b| b.current).map(|b| b.name.clone());
+    let rows = p.rows(list, recent);
+    let selectable: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !matches!(r, Row::Header(_)))
+        .map(|(i, _)| i)
+        .collect();
+    // Start on the first branch (the current one, under Recent) rather
+    // than an action.
+    if p.selected == usize::MAX && branches.is_some() {
+        p.selected = selectable
+            .iter()
+            .position(|i| matches!(rows[*i], Row::Branch { .. }))
+            .unwrap_or(0);
+    }
+    if !selectable.is_empty() && p.selected != usize::MAX {
+        p.selected = p.selected.min(selectable.len() - 1);
+    }
+
+    // Keys (the search field keeps focus).
+    let (up, down, enter, right, left, esc) = ctx.input_mut(|i| {
+        (
+            i.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
+            i.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
+            i.consume_key(egui::Modifiers::NONE, Key::Enter),
+            i.consume_key(egui::Modifiers::NONE, Key::ArrowRight),
+            i.consume_key(egui::Modifiers::NONE, Key::ArrowLeft),
+            i.consume_key(egui::Modifiers::NONE, Key::Escape),
+        )
+    });
+    if p.prompt.is_none() {
+        if esc {
+            if p.submenu.is_some() {
+                p.submenu = None;
+            } else {
+                p.close();
+                return pick;
+            }
+        }
+        if !selectable.is_empty() {
+            let n = selectable.len();
+            if p.selected == usize::MAX && (up || down) {
+                p.selected = 0;
+            }
+            if down {
+                p.selected = (p.selected + 1) % n;
+                p.submenu = None;
+            }
+            if up {
+                p.selected = (p.selected + n - 1) % n;
+                p.submenu = None;
+            }
+        }
+    }
+    let chosen = selectable.get(p.selected).map(|i| rows[*i].clone());
+    if right && let Some(Row::Branch { branch, .. }) = &chosen {
+        p.submenu = Some(branch.name.clone());
+    }
+    if left {
+        p.submenu = None;
+    }
+    let mut activate: Option<Row> = if enter && p.submenu.is_none() {
+        chosen.clone()
+    } else {
+        None
+    };
+
+    let width = 380.0;
+    let pivot = if p.upwards {
+        Align2::LEFT_BOTTOM
+    } else {
+        Align2::LEFT_TOP
+    };
+    let screen = ctx.content_rect();
+    let anchor = egui::pos2(
+        p.anchor
+            .x
+            .min(screen.right() - width - 8.0)
+            .max(screen.left() + 8.0),
+        p.anchor.y,
+    );
+    let mut submenu_at: Option<egui::Pos2> = None;
+    let area = egui::Area::new(Id::unique("branch_popup"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(anchor)
+        .pivot(pivot)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(width);
+                ui.horizontal(|ui| {
+                    let field = ui.add(
+                        TextEdit::singleline(&mut p.query)
+                            .id_salt("branch_search")
+                            .hint_text("Search for branches and actions")
+                            .desired_width(width - 40.0),
+                    );
+                    if std::mem::take(&mut p.focus_field) {
+                        field.request_focus();
+                    }
+                    if field.changed() {
+                        p.selected = 0;
+                        p.submenu = None;
+                    }
+                    if widgets::icon_button(ui, icon::ARROWS_CLOCKWISE, false, "Fetch").clicked() {
+                        pick = Some(Pick::Run(Action::Fetch));
+                    }
+                });
+                if let Some(action) = busy {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new().size(12.0));
+                        ui.label(widgets::dim(format!("{}…", action.label())));
+                    });
+                }
+                if branches.is_none() {
+                    ui.label(widgets::dim("Listing branches…"));
+                }
+                ui.add_space(4.0);
+                let max = (screen.height() * 0.6).min(520.0);
+                // Claim the rows' height up front: the list arrives after
+                // the popup first sizes itself.
+                let wanted = rows
+                    .iter()
+                    .map(|r| {
+                        if matches!(r, Row::Header(_)) {
+                            22.0
+                        } else {
+                            24.0
+                        }
+                    })
+                    .sum::<f32>()
+                    .min(max);
+                egui::ScrollArea::vertical()
+                    .id_salt("branch_rows")
+                    .max_height(max)
+                    .min_scrolled_height(wanted)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        let mut index = 0;
+                        for row in &rows {
+                            if let Row::Header(text) = row {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(*text).small().color(c.text_dim));
+                                continue;
+                            }
+                            let selected = index == p.selected;
+                            index += 1;
+                            let r = draw_row(ui, row, selected, p, &c);
+                            if selected && (up || down) {
+                                r.response.scroll_to_me(None);
+                            }
+                            if r.star_clicked {
+                                if let Row::Branch { branch, .. } = row {
+                                    p.toggle_favourite(&branch.name.clone());
+                                }
+                            } else if r.chevron_clicked {
+                                if let Row::Branch { branch, .. } = row {
+                                    p.submenu = Some(branch.name.clone());
+                                    p.selected = index - 1;
+                                }
+                            } else if r.response.clicked() {
+                                p.selected = index - 1;
+                                activate = Some(row.clone());
+                            }
+                            if let Row::Branch { branch, .. } = row
+                                && p.submenu.as_deref() == Some(branch.name.as_str())
+                                && selected
+                            {
+                                submenu_at = Some(r.response.rect.right_top());
+                            }
+                        }
+                        if index == 0 && branches.is_some() {
+                            ui.label(widgets::dim("Nothing matches"));
+                        }
+                    });
+            });
+        });
+
+    // The › submenu, beside its row.
+    if let (Some(name), Some(at)) = (p.submenu.clone(), submenu_at)
+        && let Some(branch) = list.iter().find(|b| b.name == name)
+    {
+        let items = submenu(branch, current.as_deref());
+        let mut chosen_item = None;
+        egui::Area::new(Id::unique("branch_submenu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(at + egui::vec2(4.0, 0.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(240.0);
+                    for (label, what) in &items {
+                        let enabled = what.is_ok();
+                        let mut b = ui.add_enabled(
+                            enabled,
+                            egui::Button::new(label.as_str()).frame_when_inactive(false),
+                        );
+                        if let Err(why) = what {
+                            b = b.on_disabled_hover_text(*why);
+                        }
+                        if b.clicked() {
+                            chosen_item = what.clone().ok();
+                        }
+                    }
+                });
+            });
+        match chosen_item {
+            Some(SubPick::Compare(a, b)) => {
+                pick = Some(Pick::Compare(a, b));
+                p.close();
+            }
+            Some(SubPick::Run(action)) => {
+                pick = Some(Pick::Run(action));
+                p.close();
+            }
+            Some(SubPick::Prompt(prompt)) => {
+                p.prompt = Some(prompt);
+                p.close();
+            }
+            None => {}
+        }
+    }
+
+    match activate {
+        Some(Row::Branch { branch, .. }) => {
+            if !branch.current {
+                pick = Some(Pick::Run(Action::Checkout(branch.name)));
+            }
+            p.close();
+        }
+        Some(Row::Folder { key, .. }) => {
+            if !p.collapsed.remove(&key) {
+                p.collapsed.insert(key);
+            }
+        }
+        Some(Row::Action {
+            id: id @ (ActionId::Update | ActionId::Commit | ActionId::Push | ActionId::NewWorktree),
+            ..
+        }) => {
+            use crate::commands::Cmd;
+            pick = Some(Pick::Command(match id {
+                ActionId::Update => Cmd::UpdateProject,
+                ActionId::Commit => Cmd::Commit,
+                ActionId::NewWorktree => Cmd::NewWorktree,
+                _ => Cmd::Push,
+            }));
+            p.close();
+        }
+        Some(Row::Action { id, .. }) => {
+            p.prompt = Some(match id {
+                ActionId::CheckoutRevision => Prompt::Revision(String::new()),
+                _ => Prompt::NewBranch {
+                    from: None,
+                    name: String::new(),
+                    checkout: true,
+                },
+            });
+            p.close();
+        }
+        _ => {}
+    }
+
+    // A click outside closes it.
+    if p.open
+        && ctx.input(|i| i.pointer.any_pressed())
+        && let Some(pos) = ctx.input(|i| i.pointer.interact_pos())
+        && !area.response.rect.contains(pos)
+        && ctx
+            .layer_id_at(pos)
+            .is_none_or(|l| l.id != Id::unique("branch_submenu"))
+    {
+        p.close();
+    }
+    pick
+}
+
+struct Drawn {
+    response: egui::Response,
+    star_clicked: bool,
+    chevron_clicked: bool,
+}
+
+fn draw_row(
+    ui: &mut egui::Ui,
+    row: &Row,
+    selected: bool,
+    p: &BranchPopup,
+    c: &theme::Colours,
+) -> Drawn {
+    let height = 24.0;
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::click(),
+    );
+    let painter = ui.painter_at(rect);
+    let hovered = response.hovered();
+    if selected || hovered {
+        painter.rect_filled(rect, 4, if selected { c.accent_fill } else { c.hover_bg });
+    }
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let y = rect.center().y;
+    let mut star_clicked = false;
+    let mut chevron_clicked = false;
+    let label;
+    match row {
+        Row::Header(_) => unreachable!(),
+        Row::Action {
+            label: text,
+            shortcut,
+            ..
+        } => {
+            label = text.to_string();
+            painter.text(
+                egui::pos2(rect.left() + 10.0, y),
+                Align2::LEFT_CENTER,
+                text,
+                font.clone(),
+                c.text,
+            );
+            if !shortcut.is_empty() {
+                painter.text(
+                    egui::pos2(rect.right() - 8.0, y),
+                    Align2::RIGHT_CENTER,
+                    shortcut,
+                    font.clone(),
+                    c.text_dim,
+                );
+            }
+        }
+        Row::Folder { key, name, depth } => {
+            label = name.clone();
+            let x = rect.left() + 10.0 + *depth as f32 * 14.0;
+            let shut = p.collapsed.contains(key);
+            painter.text(
+                egui::pos2(x, y),
+                Align2::LEFT_CENTER,
+                if shut {
+                    icon::CARET_RIGHT
+                } else {
+                    icon::CARET_DOWN
+                },
+                font.clone(),
+                c.text_dim,
+            );
+            painter.text(
+                egui::pos2(x + 16.0, y),
+                Align2::LEFT_CENTER,
+                format!("{} {name}", icon::FOLDER),
+                font.clone(),
+                c.text,
+            );
+        }
+        Row::Branch { branch, depth, .. } => {
+            label = branch.name.clone();
+            let x = rect.left() + 10.0 + *depth as f32 * 14.0;
+            // ★ for favourites (click to toggle); the current branch is
+            // marked with a tag icon instead.
+            let star_rect =
+                egui::Rect::from_center_size(egui::pos2(x + 6.0, y), egui::vec2(16.0, 16.0));
+            let fav = p.is_favourite(&branch.name);
+            let (glyph, colour) = if branch.current {
+                (icon::TAG, c.accent)
+            } else if fav {
+                (icon::STAR, c.orange)
+            } else if hovered || selected {
+                (icon::STAR, c.text_dim.gamma_multiply(0.6))
+            } else {
+                (icon::GIT_BRANCH, c.text_dim)
+            };
+            painter.text(
+                star_rect.center(),
+                Align2::CENTER_CENTER,
+                glyph,
+                font.clone(),
+                colour,
+            );
+            if !branch.current && !branch.remote {
+                let star = ui.interact(star_rect, response.id.with("star"), egui::Sense::click());
+                star_clicked = star.clicked();
+            }
+            let name = branch.name.rsplit('/').next().unwrap_or(&branch.name);
+            let shown = if *depth == 0 {
+                branch.name.as_str()
+            } else {
+                name
+            };
+            // Right side: counts, upstream, ›.
+            let chevron = egui::Rect::from_center_size(
+                egui::pos2(rect.right() - 10.0, y),
+                egui::vec2(18.0, height),
+            );
+            painter.text(
+                chevron.center(),
+                Align2::CENTER_CENTER,
+                icon::CARET_RIGHT,
+                font.clone(),
+                c.text_dim,
+            );
+            chevron_clicked = ui
+                .interact(chevron, response.id.with("more"), egui::Sense::click())
+                .clicked();
+            let left = (x + 18.0).min(chevron.left());
+            let available = (chevron.left() - 4.0 - left).max(0.0);
+            let count = counts(branch);
+            let count_width = if count.is_empty() {
+                0.0
+            } else {
+                (painter
+                    .layout_no_wrap(count.clone(), font.clone(), c.cyan)
+                    .size()
+                    .x
+                    + 8.0)
+                    .min(available * 0.25)
+            };
+            let right = left + available - count_width;
+            let upstream = branch.upstream.as_ref().map(|up| {
+                if branch.gone {
+                    format!("{up} (gone)")
+                } else {
+                    up.clone()
+                }
+            });
+            let upstream_width = upstream.as_ref().map_or(0.0, |text| {
+                painter
+                    .layout_no_wrap(text.clone(), font.clone(), c.text_dim)
+                    .size()
+                    .x
+                    .min((right - left) * 0.42)
+            });
+            let upstream_left = right - upstream_width;
+            let name_right = if upstream.is_some() {
+                (upstream_left - 8.0).max(left)
+            } else {
+                right
+            };
+            let column = |from: f32, to: f32| {
+                egui::Rect::from_min_max(
+                    egui::pos2(from, rect.top()),
+                    egui::pos2(to.max(from), rect.bottom()),
+                )
+            };
+            row_text(
+                &painter,
+                shown,
+                column(left, name_right),
+                &font,
+                if branch.current { c.accent } else { c.text },
+                false,
+            );
+            if let Some(upstream) = upstream {
+                row_text(
+                    &painter,
+                    &upstream,
+                    column(upstream_left, right),
+                    &font,
+                    if branch.gone { c.red } else { c.text_dim },
+                    true,
+                );
+            }
+            if !count.is_empty() {
+                row_text(
+                    &painter,
+                    &count,
+                    column(right + 4.0, left + available),
+                    &font,
+                    c.cyan,
+                    true,
+                );
+            }
+        }
+    }
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response = if let Row::Branch { branch, .. } = row {
+        let mut description = branch.name.clone();
+        if let Some(upstream) = &branch.upstream {
+            description.push_str(&format!(
+                "\nUpstream: {upstream}{}",
+                if branch.gone { " (gone)" } else { "" }
+            ));
+        }
+        let counts = counts(branch);
+        if !counts.is_empty() {
+            description.push_str(&format!("\n{counts}"));
+        }
+        response.on_hover_text(description)
+    } else {
+        response
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+    Drawn {
+        response,
+        star_clicked,
+        chevron_clicked,
+    }
+}
+
+/// Keep each label inside its column and elide long names on one row.
+fn row_text(
+    painter: &egui::Painter,
+    text: &str,
+    rect: egui::Rect,
+    font: &egui::FontId,
+    colour: egui::Color32,
+    right: bool,
+) {
+    if rect.width() <= 0.0 {
+        return;
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font.clone(), colour);
+    job.wrap = egui::text::TextWrapping {
+        max_width: rect.width(),
+        max_rows: 1,
+        break_anywhere: true,
+        ..Default::default()
+    };
+    let galley = painter.layout_job(job);
+    let x = if right {
+        rect.right() - galley.size().x
+    } else {
+        rect.left()
+    };
+    let position = egui::pos2(x, rect.center().y - galley.size().y / 2.0);
+    painter
+        .with_clip_rect(rect.intersect(painter.clip_rect()))
+        .galley(position, galley, colour);
+}
+
+/// Draw the open prompt (new branch, rename, revision, force delete).
+fn prompt(ctx: &egui::Context, p: &mut BranchPopup) -> Option<Pick> {
+    let prompt = p.prompt.as_mut()?;
+    let mut pick = None;
+    let mut done = false;
+    let modal = egui::Modal::new(Id::unique("branch_prompt")).show(ctx, |ui| {
+        ui.set_width(380.0);
+        let enter = ui.input(|i| i.key_pressed(Key::Enter));
+        match prompt {
+            Prompt::NewBranch { from, name, checkout } => {
+                ui.label(crate::theme::title(match from {
+                    Some(f) => format!("New branch from {f}"),
+                    None => "New branch".to_owned(),
+                }));
+                let field = ui.add(TextEdit::singleline(name).hint_text("Branch name").desired_width(f32::INFINITY));
+                field.request_focus();
+                widgets::checkbox(ui, egui::Checkbox::new(checkout, "Checkout branch"));
+                ui.add_space(8.0);
+                let ok = !name.trim().is_empty();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add_enabled(ok, egui::Button::new("Create")).clicked() || (enter && ok) {
+                        pick = Some(Pick::Run(Action::NewBranch {
+                            name: name.trim().to_owned(),
+                            from: from.clone(),
+                            checkout: *checkout,
+                        }));
+                        done = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        done = true;
+                    }
+                });
+            }
+            Prompt::Rename { from, to } => {
+                ui.label(crate::theme::title(format!("Rename {from}")));
+                ui.add(TextEdit::singleline(to).desired_width(f32::INFINITY)).request_focus();
+                ui.add_space(8.0);
+                let ok = !to.trim().is_empty() && to.trim() != from;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add_enabled(ok, egui::Button::new("Rename")).clicked() || (enter && ok) {
+                        pick = Some(Pick::Run(Action::Rename {
+                            from: from.clone(),
+                            to: to.trim().to_owned(),
+                        }));
+                        done = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        done = true;
+                    }
+                });
+            }
+            Prompt::Revision(rev) => {
+                ui.label(crate::theme::title("Checkout tag or revision"));
+                ui.add(TextEdit::singleline(rev).hint_text("v1.2.0, a1b2c3d, HEAD~2…").desired_width(f32::INFINITY))
+                    .request_focus();
+                ui.label(widgets::dim("Checks out without a branch (detached HEAD)."));
+                ui.add_space(8.0);
+                let ok = !rev.trim().is_empty();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add_enabled(ok, egui::Button::new("Checkout")).clicked() || (enter && ok) {
+                        pick = Some(Pick::Run(Action::Checkout(rev.trim().to_owned())));
+                        done = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        done = true;
+                    }
+                });
+            }
+            Prompt::ForceDelete(name) => {
+                ui.label(crate::theme::title(format!("Delete {name} anyway?")));
+                ui.label(widgets::dim(
+                    "It has commits that aren't merged anywhere else. They'll only be reachable from the reflog.",
+                ));
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(egui::Button::new(RichText::new("Delete").color(Color32::WHITE)).fill(theme::c().red))
+                        .clicked()
+                    {
+                        pick = Some(Pick::Run(Action::Delete {
+                            name: name.clone(),
+                            force: true,
+                        }));
+                        done = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        done = true;
+                    }
+                });
+            }
+        }
+    });
+    if modal.should_close() {
+        done = true;
+    }
+    if done {
+        p.prompt = None;
+    }
+    pick
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn b(name: &str, remote: bool, current: bool) -> Branch {
+        Branch {
+            name: name.into(),
+            remote,
+            current,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+            gone: false,
+        }
+    }
+
+    fn labels(rows: &[Row]) -> Vec<String> {
+        rows.iter()
+            .map(|r| match r {
+                Row::Header(h) => format!("# {h}"),
+                Row::Action { label, .. } => format!("> {label}"),
+                Row::Folder { name, depth, .. } => format!("{}{name}/", "  ".repeat(*depth)),
+                Row::Branch { branch, depth, .. } => {
+                    format!(
+                        "{}{}",
+                        "  ".repeat(*depth),
+                        branch.name.rsplit('/').next().unwrap()
+                    )
+                }
+            })
+            .collect()
+    }
+
+    fn list() -> Vec<Branch> {
+        vec![
+            b("feat/login", false, false),
+            b("feat/ui/menu", false, false),
+            b("fix/typo", false, false),
+            b("main", false, true),
+            b("origin/feat/login", true, false),
+            b("origin/main", true, false),
+        ]
+    }
+
+    #[test]
+    fn branches_group_into_folders_with_recent_first() {
+        let p = BranchPopup::default();
+        let rows = labels(&p.rows(&list(), &["fix/typo".into(), "main".into()]));
+        let from = rows.iter().position(|r| r == "# Recent").unwrap();
+        assert_eq!(
+            rows[from..],
+            [
+                "# Recent",
+                "main",
+                "typo",
+                "# Local",
+                "feat/",
+                "  login",
+                "  ui/",
+                "    menu",
+                "fix/",
+                "  typo",
+                "main",
+                "# Remote",
+                "origin/",
+                "  feat/",
+                "    login",
+                "  main",
+            ]
+        );
+    }
+
+    #[test]
+    fn folders_collapse_and_search_flattens() {
+        let mut p = BranchPopup::default();
+        p.collapsed.insert("Local/feat".into());
+        let rows = labels(&p.rows(&list(), &[]));
+        let local = rows.iter().position(|r| r == "# Local").unwrap();
+        assert_eq!(
+            rows[local + 1..local + 3],
+            ["feat/", "fix/"],
+            "feat's branches hidden"
+        );
+        p.query = "login".into();
+        let rows = labels(&p.rows(&list(), &[]));
+        assert_eq!(rows, ["login", "login"], "local and remote, flat");
+        p.query = "new br".into();
+        assert!(labels(&p.rows(&list(), &[])).contains(&"> New Branch…".to_owned()));
+    }
+
+    #[test]
+    fn long_branch_labels_have_disjoint_clipped_columns() {
+        for width in [180.0, 380.0] {
+            for size in [13.0, 20.0] {
+                let ctx = egui::Context::default();
+                let mut branch = b("feat/41-paa-v1-migration-with-a-long-name", false, false);
+                branch.upstream = Some("origin/feat/41-paa-v1-migration-with-a-long-name".into());
+                branch.ahead = 123;
+                branch.behind = 456;
+                branch.gone = true;
+                let row = Row::Branch {
+                    branch,
+                    depth: 2,
+                    recent: false,
+                };
+                let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    ui.style_mut()
+                        .text_styles
+                        .insert(egui::TextStyle::Body, egui::FontId::monospace(size));
+                    ui.set_width(width);
+                    draw_row(ui, &row, false, &BranchPopup::default(), &theme::c());
+                });
+                let columns: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| {
+                        let egui::Shape::Text(text) = &shape.shape else {
+                            return None;
+                        };
+                        (text.galley.job.text.contains("41-paa")
+                            || text.galley.job.text.contains("123"))
+                        .then_some((shape.clip_rect, &text.galley))
+                    })
+                    .collect();
+                assert_eq!(columns.len(), 3);
+                for (rect, galley) in &columns {
+                    assert_eq!(galley.rows.len(), 1);
+                    assert!(galley.size().x <= rect.width() + 0.1);
+                }
+                assert!(columns[0].0.right() < columns[1].0.left());
+                assert!(columns[1].0.right() < columns[2].0.left());
+                output.drop_without_applying_deltas();
+            }
+        }
+    }
+
+    #[test]
+    fn submenu_offers_what_applies() {
+        let mut feat = b("feat/login", false, false);
+        feat.upstream = Some("origin/feat/login".into());
+        let items = submenu(&feat, Some("main"));
+        let enabled: Vec<&str> = items
+            .iter()
+            .filter(|(_, w)| w.is_ok())
+            .map(|(l, _)| l.as_str())
+            .collect();
+        assert_eq!(
+            enabled,
+            [
+                "Checkout",
+                "New Branch from 'feat/login'…",
+                "Checkout and Rebase onto 'main'",
+                "Rebase 'main' onto 'feat/login'",
+                "Merge 'feat/login' into 'main'",
+                "Compare with 'main'",
+                "Show Diff with Working Tree",
+                "Update",
+                "Push",
+                "Rename…",
+                "Delete",
+            ]
+        );
+        let main = submenu(&b("main", false, true), Some("main"));
+        assert!(
+            main.iter().any(|(l, w)| l == "Delete" && w.is_err()),
+            "not the current one"
+        );
+        let remote = submenu(&b("origin/x", true, false), Some("main"));
+        assert!(!remote.iter().any(|(l, _)| l == "Rename…"));
+    }
+}

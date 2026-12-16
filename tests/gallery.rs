@@ -1,0 +1,153 @@
+//! Pictures of every page, for looking at the design (`docs/design.md`).
+//! `make gallery` writes them to `dist/gallery`. Not a test of anything.
+
+#![cfg(debug_assertions)]
+
+// Each test file uses only some of it.
+#[allow(dead_code)]
+mod editor;
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use editor::Editor;
+use serde_json::json;
+
+const GO: &str = r#"package main
+
+import (
+	"fmt"
+	"net/http"
+)
+
+// Shop sells things.
+type Shop struct {
+	Name  string
+	Items []string
+}
+
+// BOOKMARK: where requests come in
+func (s *Shop) list(w http.ResponseWriter, r *http.Request) {
+	for i, item := range s.Items {
+		fmt.Fprintf(w, "%d: %s\n", i, item)
+	}
+}
+
+func main() {
+	shop := &Shop{Name: "Corner", Items: []string{"milk", "eggs"}}
+	// TODO: read the address from the settings
+	http.HandleFunc("GET /items", shop.list)
+	http.ListenAndServe(":8080", nil)
+}
+"#;
+
+const FILES: &[(&str, &str)] = &[
+    ("main.go", GO),
+    ("go.mod", "module shop\n\ngo 1.24\n"),
+    (
+        "Makefile",
+        "# Run the shop\nrun:\n\tgo run .\n\ntest:\n\tgo test ./...\n",
+    ),
+    ("config.yml", "name: shop\nport: 8080\nport: 9090\n"),
+    ("README.md", "# Shop\n\nSells **milk** and eggs.\n"),
+    (
+        "static/site.css",
+        ".card { color: teal; }\n.card-title { font-weight: 600; }\n",
+    ),
+    (
+        "templates/items.html",
+        "<ul class=\"card\">\n  <li hx-get=\"/items\">Milk</li>\n</ul>\n",
+    ),
+];
+
+const PAGES: &[&str] = &[
+    "Appearance",
+    "Editor",
+    "Terminal",
+    "Go, HTML & HTMX",
+    "Code Suggestions",
+    "MCP Server",
+    "Plugins",
+    "Version Control",
+    "About",
+];
+
+#[test]
+#[ignore = "makes pictures: run `make gallery`"]
+fn every_page() {
+    let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/gallery");
+    std::fs::create_dir_all(&to).unwrap();
+    let mut editor = Editor::start_after(FILES, true, |project| {
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=Sam", "-c", "user.email=sam@example.com"];
+            let mut git = Command::new("git");
+            let done = git.args(who).args(args).current_dir(project).output();
+            assert!(done.unwrap().status.success(), "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "Open the shop"]);
+        std::fs::write(project.join("main.go"), GO.replace("Corner", "Corner Shop")).unwrap();
+    });
+
+    let mut client = editor.bridge();
+    let shot = |editor: &mut Editor, name: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        editor.picture(&to.join(format!("{name}.png"))).unwrap();
+    };
+    client
+        .tool("open_file", json!({"path": "config.yml"}))
+        .unwrap();
+    client
+        .tool("open_file", json!({"path": "main.go", "line": 14}))
+        .unwrap();
+    editor.wait_for("the branch", |s| s.says("main"));
+    shot(&mut editor, "workspace");
+    for (name, command) in [
+        ("structure", "view.structure"),
+        ("bookmarks", "view.bookmarks"),
+        ("commit", "view.commit"),
+        ("project", "view.project"),
+        ("terminal", "view.terminal"),
+        ("errors", "view.problems"),
+        ("git", "view.git"),
+        ("debug", "view.debug"),
+        ("find-in-files", "edit.find_in_files"),
+    ] {
+        editor.run(command);
+        shot(&mut editor, name);
+    }
+    editor.run("edit.find");
+    shot(&mut editor, "find");
+    editor.press("Escape");
+    editor.run("go.command_palette");
+    shot(&mut editor, "palette");
+    editor.press("Escape");
+    let edit =
+        json!({"path": "main.go", "old_text": "\"milk\", \"eggs\"", "new_text": "\"bread\""});
+    std::thread::scope(|s| {
+        let answer = s.spawn(|| client.tool("edit_file", edit));
+        editor.wait_for("question", |s| s.has_button("Deny"));
+        shot(&mut editor, "mcp-question");
+        editor.click("Deny");
+        answer.join().unwrap().unwrap_err();
+    });
+    editor.run("app.settings");
+    for page in PAGES {
+        editor.click(page);
+        let name = page
+            .to_lowercase()
+            .replace([',', '&'], "")
+            .replace(' ', "-");
+        shot(
+            &mut editor,
+            &format!("settings-{}", name.replace("--", "-")),
+        );
+    }
+    editor.run("app.settings");
+    editor.run("file.close_project");
+    drop(client);
+    let mut editor = Editor::start(&[], false);
+    editor.run("file.close_project");
+    shot(&mut editor, "welcome");
+}

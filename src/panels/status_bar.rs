@@ -1,0 +1,254 @@
+//! The status bar along the bottom edge (#14): small items on the right,
+//! in GoLand's order: `line:col` · line endings · encoding · indent · file
+//! type · branch · read-only lock · background work. Items can be clicked:
+//! the position opens Go to Line, the indent changes it for this file, the
+//! branch opens the branch popup.
+//!
+//! Items are plain data built each frame ([`items`]), so new sources (the
+//! index summary in #22) just add one.
+
+use egui::{Align, Align2, Color32, Layout, Rect, RichText, Sense, Ui};
+use egui_phosphor::regular as icon;
+
+use super::editor::EditorState;
+use crate::settings::Settings;
+use crate::{theme, widgets};
+
+/// What clicking an item does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Click {
+    GoToLine,
+    Indent,
+    Branch,
+    Index,
+    Mcp,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub text: String,
+    pub tip: String,
+    pub click: Option<Click>,
+    /// A spinner before the text (work in progress).
+    pub busy: bool,
+    pub colour: Option<Color32>,
+}
+
+impl Item {
+    fn plain(text: impl Into<String>, tip: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tip: tip.into(),
+            click: None,
+            busy: false,
+            colour: None,
+        }
+    }
+
+    fn click(mut self, click: Click) -> Self {
+        self.click = Some(click);
+        self
+    }
+}
+
+/// Indent choices in the indent menu: (label, Some((spaces, width)) or
+/// None for "use Settings").
+pub const INDENTS: &[(&str, Option<(bool, usize)>)] = &[
+    ("Tab", Some((false, 4))),
+    ("2 spaces", Some((true, 2))),
+    ("4 spaces", Some((true, 4))),
+    ("8 spaces", Some((true, 8))),
+    ("Use Settings", None),
+];
+
+/// The items, left to right.
+pub fn items(
+    editor: &EditorState,
+    settings: &Settings,
+    branch: Option<&str>,
+    tasks: &[String],
+) -> Vec<Item> {
+    let mut out = Vec::new();
+    if let Some(doc) = editor.active_doc() {
+        let (line, col) = doc.cursor;
+        out.push(Item::plain(format!("{line}:{col}"), "Go to Line (⌘L)").click(Click::GoToLine));
+        let crlf = doc.text.contains("\r\n");
+        out.push(Item::plain(
+            if crlf { "CRLF" } else { "LF" },
+            if crlf {
+                "Line endings: Windows (CRLF)"
+            } else {
+                "Line endings: Unix and macOS (LF)"
+            },
+        ));
+        out.push(Item::plain("UTF-8", "File encoding"));
+        let (spaces, width) = doc.indent.unwrap_or((
+            settings.editor.insert_spaces,
+            settings.editor.tab_width.max(1) as usize,
+        ));
+        let indent = if spaces {
+            format!("{width} spaces")
+        } else {
+            "Tab".to_owned()
+        };
+        out.push(
+            Item::plain(
+                indent,
+                if doc.indent.is_some() {
+                    "Indent for this file (click to change)"
+                } else {
+                    "Indent from Settings (click to change for this file)"
+                },
+            )
+            .click(Click::Indent),
+        );
+        out.push(Item::plain(doc.lang.name(), "File type"));
+    }
+    if let Some(branch) = branch {
+        out.push(
+            Item::plain(format!("{} {branch}", icon::GIT_BRANCH), "Git branches")
+                .click(Click::Branch),
+        );
+    }
+    if let Some(doc) = editor.active_doc()
+        && doc.read_only
+    {
+        out.push(Item {
+            colour: Some(theme::c().orange),
+            ..Item::plain(icon::LOCK_SIMPLE, "This file is read-only on disk")
+        });
+    }
+    if !tasks.is_empty() {
+        out.push(Item {
+            busy: true,
+            ..Item::plain(tasks.join(" · "), tasks.join("\n"))
+        });
+    }
+    out
+}
+
+/// Whether MCP clients can connect (#34).
+pub fn mcp_item(mcp: &crate::mcp::host::Host) -> Item {
+    let c = theme::c();
+    let (text, tip, colour) = match mcp.http() {
+        None => ("MCP off", "The MCP server is off".to_owned(), None),
+        Some(Ok(at)) => (
+            "MCP on",
+            format!("Clients can connect, and at {at}"),
+            Some(c.green),
+        ),
+        Some(Err(why)) if mcp.is_on() => (
+            "MCP on, no HTTP",
+            format!("Clients can connect with the command, but not by HTTP: {why}"),
+            Some(c.orange),
+        ),
+        Some(Err(why)) => ("MCP failed", why, Some(c.red)),
+    };
+    Item {
+        colour,
+        ..Item::plain(text, tip + "\nClick for its settings").click(Click::Mcp)
+    }
+}
+
+pub fn index_item(index: &crate::index::ProjectIndex) -> Item {
+    let busy = index
+        .scanner
+        .busy
+        .load(std::sync::atomic::Ordering::Relaxed);
+    let state = index.shared.read().expect("index lock");
+    let [functions, types, classes, routes, templates] = state.counts();
+    let waiting = if state.ready {
+        ""
+    } else {
+        "\nWaiting for first scan"
+    };
+    let count = |n, singular, plural| format!("{n} {}", if n == 1 { singular } else { plural });
+    let label = format!(
+        "Index: {} · {} · {}",
+        count(functions, "func", "funcs"),
+        count(types, "type", "types"),
+        count(classes, "class", "classes")
+    );
+    let breakdown = format!(
+        "Go functions and methods: {functions}\nGo types: {types}\nCSS class definitions: {classes}\nRoutes: {routes}\nTemplates: {templates}{waiting}"
+    );
+    Item {
+        busy,
+        ..Item::plain(label, breakdown).click(Click::Index)
+    }
+}
+
+/// Draw the items; returns the one clicked and where it is.
+pub fn show(ui: &mut Ui, items: &[Item]) -> Option<(Click, Rect)> {
+    let c = theme::c();
+    let mut clicked = None;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.add_space(10.0);
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for item in items.iter().rev() {
+            let colour = item.colour.unwrap_or(c.text_dim);
+            let text = RichText::new(&item.text).small().color(colour);
+            let response = if item.click == Some(Click::Index) {
+                let button = egui::Button::new(text).frame_when_inactive(false).small();
+                egui::containers::menu::MenuButton::from_button(button)
+                    .ui(ui, |ui| ui.label(&item.tip))
+                    .0
+            } else if item.click.is_some() {
+                ui.add(egui::Button::new(text).frame_when_inactive(false).small())
+            } else {
+                ui.add(egui::Label::new(text).sense(Sense::hover()))
+            };
+            if item.busy {
+                ui.add(egui::Spinner::new().size(10.0).color(c.text_dim));
+            }
+            let response = response.on_hover_text(&item.tip);
+            if let Some(click) = item.click
+                && click != Click::Index
+                && response.clicked()
+            {
+                clicked = Some((click, response.rect));
+            }
+            ui.add_space(6.0);
+        }
+    });
+    clicked
+}
+
+/// The indent menu, above the indent item. Returns the choice (outer None:
+/// nothing yet; Some(None): use Settings).
+pub fn indent_menu(
+    ctx: &egui::Context,
+    at: Rect,
+    open: &mut bool,
+) -> Option<Option<(bool, usize)>> {
+    if !*open {
+        return None;
+    }
+    let mut choice = None;
+    let area = egui::Area::new(egui::Id::unique("indent_menu"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(at.left_top() - egui::vec2(0.0, 4.0))
+        .pivot(Align2::LEFT_BOTTOM)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_min_width(150.0);
+                ui.label(widgets::dim("Indent for this file"));
+                for (label, value) in INDENTS {
+                    if ui
+                        .add(egui::Button::new(*label).frame_when_inactive(false))
+                        .clicked()
+                    {
+                        choice = Some(*value);
+                    }
+                }
+            });
+        });
+    let outside = ctx.input(|i| i.pointer.any_pressed())
+        && ctx
+            .input(|i| i.pointer.interact_pos())
+            .is_some_and(|p| !area.response.rect.contains(p) && !at.contains(p));
+    if choice.is_some() || outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        *open = false;
+    }
+    choice
+}

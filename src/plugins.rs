@@ -1,0 +1,613 @@
+//! The Plugin Runner (#40): user-defined shell commands that run on the
+//! current file or the selected text.
+//!
+//! A plugin has a name, a shell command (or a small script), what it works
+//! on, and optionally a shortcut, file patterns and "run on save". Personal
+//! plugins live in settings.toml; a project's live in `.acky/plugins.toml`
+//! (shared, so written with `project_dir::write_shared`, and never holding
+//! secrets). Commands run with `sh -c` in the project folder, in a thread,
+//! with a timeout; a plugin from a project's file only runs once its
+//! owner has approved it (see `Workspace::plugin_approved`).
+//!
+//! **On the file** ([`Mode::File`]): the file is saved first, the command
+//! gets its path in `$FILE` and edits it, and the editor takes the result
+//! as one undoable edit. **On the selection** ([`Mode::Selection`]): the
+//! command gets the text on stdin and in `$SELECTION`, and its output
+//! replaces it, again as one undo step.
+//!
+//! Environment: `FILE`, `PROJECT`, `LINE` (the caret's, 1-based) and
+//! `SELECTION` (only for selections up to 64 KB: the system limits what an
+//! environment can hold; stdin always has the whole selection).
+
+use std::io::{Read, Write};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+/// `.acky/plugins.toml`.
+pub const PROJECT_FILE: &str = "plugins.toml";
+
+/// What a plugin works on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// The file: `$FILE`, edited by the command and reloaded.
+    #[default]
+    File,
+    /// The selected text: stdin and `$SELECTION` in, stdout replaces it.
+    Selection,
+}
+
+impl Mode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::File => "File",
+            Mode::Selection => "Selection",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Plugin {
+    pub name: String,
+    pub mode: Mode,
+    /// A shell command, or a script of several lines.
+    pub command: String,
+    /// Recorded shortcut text such as "Cmd+Alt+F"; empty for none.
+    pub shortcut: String,
+    /// File-name patterns it applies to ("*.go, *.html"; `*` matches any
+    /// run of characters). Empty: any file.
+    pub files: String,
+    /// Run after each save of a matching file (file plugins).
+    pub on_save: bool,
+    /// The icon's name (`panels::plugin_icons`). Empty or unknown: the
+    /// generic one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    /// Show it in the right tool strip (#59).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
+}
+
+/// The shape of `.acky/plugins.toml`.
+#[derive(Default, Serialize, Deserialize)]
+struct ProjectFile {
+    #[serde(default)]
+    plugins: Vec<Plugin>,
+}
+
+/// Where a plugin comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Id {
+    pub project: bool,
+    pub name: String,
+}
+
+impl Plugin {
+    /// Whether this plugin applies to `path`'s file name.
+    pub fn applies_to(&self, path: &Path) -> bool {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let patterns: Vec<&str> = self
+            .files
+            .split([',', ' ', '\n'])
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .collect();
+        patterns.is_empty() || patterns.iter().any(|p| glob(p, &name))
+    }
+}
+
+/// `*` matches any run of characters (including none), case-sensitively.
+fn glob(pattern: &str, text: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == text;
+    }
+    let mut rest = text;
+    for (i, part) in parts.iter().enumerate() {
+        if i == 0 {
+            let Some(after) = rest.strip_prefix(part) else {
+                return false;
+            };
+            rest = after;
+        } else if i == parts.len() - 1 {
+            return rest.ends_with(part) && rest.len() >= part.len();
+        } else {
+            let Some(at) = rest.find(part) else {
+                return false;
+            };
+            rest = &rest[at + part.len()..];
+        }
+    }
+    true
+}
+
+/// Starting points offered in Settings.
+pub fn examples() -> Vec<Plugin> {
+    let file = |name: &str, command: &str, files: &str| Plugin {
+        name: name.into(),
+        mode: Mode::File,
+        command: command.into(),
+        files: files.into(),
+        ..Plugin::default()
+    };
+    vec![
+        file("gofmt", "gofmt -w \"$FILE\"", "*.go"),
+        file("goimports", "goimports -w \"$FILE\"", "*.go"),
+        file(
+            "prettier",
+            "prettier --write \"$FILE\"",
+            "*.html, *.css, *.js, *.json, *.md, *.yaml, *.yml",
+        ),
+        Plugin {
+            name: "Wrap in PREFIX and POSTFIX".into(),
+            mode: Mode::Selection,
+            command: "echo \"PREFIX\"\ncat\necho \"POSTFIX\"".into(),
+            ..Plugin::default()
+        },
+    ]
+}
+
+// ---- the project's file --------------------------------------------------
+
+/// The project's plugins, and the file's text (what an approval is for).
+/// A missing file is no plugins; a broken one says why.
+pub fn load_project(root: &Path) -> (Vec<Plugin>, String, Option<String>) {
+    let path = root.join(crate::project_dir::DIR).join(PROJECT_FILE);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return (Vec::new(), String::new(), None);
+    };
+    match toml::from_str::<ProjectFile>(&text) {
+        Ok(file) => (file.plugins, text, None),
+        Err(e) => (
+            Vec::new(),
+            text,
+            Some(format!("Couldn't read .acky/{PROJECT_FILE}: {e}")),
+        ),
+    }
+}
+
+/// Write the project's plugins. Shared and committable, so keys never go
+/// in: `write_shared` refuses secret-looking names, and a command that sets
+/// a secret (`API_KEY=…`) is refused here. Returns the text written.
+pub fn save_project(root: &Path, plugins: &[Plugin]) -> Result<String, String> {
+    for p in plugins {
+        if p.command.lines().any(crate::project_dir::sets_a_secret) {
+            return Err(format!(
+                "Not saved: the command of “{}” sets a key or password, and .acky/ may be \
+                 committed. Read secrets from the environment instead.",
+                p.name
+            ));
+        }
+    }
+    let dir = crate::project_dir::ensure(root).map_err(|e| e.to_string())?;
+    let text = toml::to_string(&ProjectFile {
+        plugins: plugins.to_vec(),
+    })
+    .map_err(|e| e.to_string())?;
+    crate::project_dir::write_shared(&dir.join(PROJECT_FILE), &text)?;
+    Ok(text)
+}
+
+// ---- running -------------------------------------------------------------
+
+/// The largest selection put in `$SELECTION`.
+pub const SELECTION_ENV_MAX: usize = 64 * 1024;
+
+/// The environment for a run: `FILE`, `PROJECT`, `LINE` and, for a
+/// selection that's small enough, `SELECTION`.
+pub fn environment(
+    file: Option<&Path>,
+    project: &Path,
+    line: usize,
+    selection: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut env = vec![
+        (
+            "FILE".to_owned(),
+            file.map(|f| f.display().to_string()).unwrap_or_default(),
+        ),
+        ("PROJECT".to_owned(), project.display().to_string()),
+        ("LINE".to_owned(), line.to_string()),
+    ];
+    if let Some(text) = selection.filter(|t| t.len() <= SELECTION_ENV_MAX) {
+        env.push(("SELECTION".to_owned(), text.to_owned()));
+    }
+    env
+}
+
+/// What to run.
+pub struct Spec {
+    pub command: String,
+    pub cwd: PathBuf,
+    pub env: Vec<(String, String)>,
+    pub stdin: Option<String>,
+    pub timeout: Duration,
+}
+
+/// What came back from a command that finished.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Output {
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// A running command: its result arrives on `result`; `stop` ends it.
+pub struct Running {
+    pub result: Receiver<Result<Output, String>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Running {
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The most output kept from a command.
+const MAX_OUTPUT: usize = 8 << 20;
+
+/// Run `spec` with `sh -c` on a thread. `wake` is called when it's done.
+pub fn run(spec: Spec, wake: impl Fn() + Send + 'static) -> Running {
+    let (send, result) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    std::thread::spawn(move || {
+        let _ = send.send(execute(&spec, &flag));
+        wake();
+    });
+    Running { result, stop }
+}
+
+fn execute(spec: &Spec, stop: &AtomicBool) -> Result<Output, String> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg(&spec.command)
+        .current_dir(&spec.cwd)
+        .envs(spec.env.iter().map(|(k, v)| (k, v)))
+        .stdin(if spec.stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // Its own process group, so a timeout or Stop ends the whole
+        // script and what it started.
+        .process_group(0);
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("Couldn't start the shell: {e}"))?;
+    let pid = child.id();
+    // Feed stdin and read both outputs on their own threads, so a big
+    // selection or a chatty command can't block each other.
+    let feeder = child
+        .stdin
+        .take()
+        .zip(spec.stdin.clone())
+        .map(|(mut pipe, text)| {
+            std::thread::spawn(move || {
+                let _ = pipe.write_all(text.as_bytes());
+            })
+        });
+    let reader = |mut pipe: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = (&mut pipe)
+                .take(MAX_OUTPUT as u64 + 1)
+                .read_to_end(&mut bytes);
+            bytes
+        })
+    };
+    let out = child.stdout.take().map(|p| reader(Box::new(p)));
+    let err = child.stderr.take().map(|p| reader(Box::new(p)));
+
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break Ok(status);
+        }
+        let why = if stop.load(Ordering::Relaxed) {
+            Some("Stopped".to_owned())
+        } else if started.elapsed() >= spec.timeout {
+            let t = spec.timeout;
+            Some(if t.as_secs() >= 1 {
+                format!("Timed out after {} s", t.as_secs())
+            } else {
+                format!("Timed out after {} ms", t.as_millis())
+            })
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            // The whole group: `sh` and anything it started.
+            let _ = Command::new("kill")
+                .args(["-KILL", "--", &format!("-{pid}")])
+                .stderr(Stdio::null())
+                .status();
+            let _ = child.kill();
+            let _ = child.wait();
+            break Err(why);
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    };
+    if let Some(f) = feeder {
+        let _ = f.join();
+    }
+    let bytes = |h: Option<std::thread::JoinHandle<Vec<u8>>>| {
+        h.and_then(|h| h.join().ok()).unwrap_or_default()
+    };
+    let (stdout, stderr) = (bytes(out), bytes(err));
+    let status = status?;
+    let stderr = String::from_utf8_lossy(&stderr).into_owned();
+    if !status.success() {
+        let code = status
+            .code()
+            .map_or("was ended by a signal".to_owned(), |c| {
+                format!("exited with {c}")
+            });
+        let detail = tail(stderr.trim_end(), 20);
+        return Err(if detail.is_empty() {
+            format!("The command {code}")
+        } else {
+            format!("The command {code}:\n{detail}")
+        });
+    }
+    if stdout.len() > MAX_OUTPUT {
+        return Err("The command's output is over 8 MB".into());
+    }
+    let stdout = String::from_utf8(stdout)
+        .map_err(|_| "The command's output isn't text (not UTF-8)".to_owned())?;
+    Ok(Output { stdout, stderr })
+}
+
+/// The last `lines` lines of `text`.
+fn tail(text: &str, lines: usize) -> String {
+    let all: Vec<&str> = text.lines().collect();
+    all[all.len().saturating_sub(lines)..].join("\n")
+}
+
+// ---- applying results ------------------------------------------------------
+
+/// What replaces a selection: the command's output, without one trailing
+/// newline when the selection didn't end with one (`echo` adds it).
+pub fn selection_result(selection: &str, output: &str) -> String {
+    if !selection.ends_with('\n')
+        && let Some(trimmed) = output.strip_suffix('\n')
+    {
+        return trimmed.strip_suffix('\r').unwrap_or(trimmed).to_owned();
+    }
+    output.to_owned()
+}
+
+/// The smallest single edit that turns `old` into `new`: the char range of
+/// `old` to replace and its replacement. None when they're the same. Keeps
+/// carets, folds and bookmarks outside the change where they are.
+pub fn minimal_edit(old: &str, new: &str) -> Option<(Range<usize>, String)> {
+    if old == new {
+        return None;
+    }
+    let (a, b): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
+    let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let suffix = a[prefix..]
+        .iter()
+        .rev()
+        .zip(b[prefix..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    Some((
+        prefix..a.len() - suffix,
+        b[prefix..b.len() - suffix].iter().collect(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(command: &str, stdin: Option<&str>, timeout_ms: u64) -> Spec {
+        Spec {
+            command: command.into(),
+            cwd: std::env::temp_dir(),
+            env: environment(None, Path::new("/p"), 1, stdin),
+            stdin: stdin.map(str::to_owned),
+            timeout: Duration::from_millis(timeout_ms),
+        }
+    }
+
+    fn run_now(spec: Spec) -> Result<Output, String> {
+        execute(&spec, &AtomicBool::new(false))
+    }
+
+    #[test]
+    fn globs_match_file_names() {
+        let plugin = |files: &str| Plugin {
+            files: files.into(),
+            ..Plugin::default()
+        };
+        let go = Path::new("/p/cmd/main.go");
+        assert!(plugin("").applies_to(go), "empty: any file");
+        assert!(plugin("*.go").applies_to(go));
+        assert!(plugin("*.html, *.go").applies_to(go));
+        assert!(plugin("main.*").applies_to(go));
+        assert!(plugin("m*n.g*").applies_to(go));
+        assert!(plugin("main.go").applies_to(go));
+        assert!(!plugin("*.html").applies_to(go));
+        assert!(!plugin("main").applies_to(go));
+        assert!(!plugin("*.go").applies_to(Path::new("/p/main.gohtml")));
+        assert!(plugin("*").applies_to(go));
+        assert!(plugin("Makefile").applies_to(Path::new("/p/Makefile")));
+    }
+
+    #[test]
+    fn the_wrap_example_from_the_issue_wraps_the_selection() {
+        // echo PREFIX; echo $SELECTION; echo POSTFIX, with the text on stdin
+        // too.
+        let out = run_now(spec(
+            "echo \"PREFIX\"\necho \"$SELECTION\"\necho \"POSTFIX\"",
+            Some("hello"),
+            5_000,
+        ))
+        .unwrap();
+        assert_eq!(out.stdout, "PREFIX\nhello\nPOSTFIX\n");
+        // The editor drops the final newline when the selection had none.
+        assert_eq!(
+            selection_result("hello", &out.stdout),
+            "PREFIX\nhello\nPOSTFIX"
+        );
+        assert_eq!(selection_result("hello\n", &out.stdout), out.stdout);
+        // stdin works like a filter.
+        let out = run_now(spec("tr a-z A-Z", Some("shout"), 5_000)).unwrap();
+        assert_eq!(selection_result("shout", &out.stdout), "SHOUT");
+    }
+
+    #[test]
+    fn the_environment_and_folder_are_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = spec(
+            "printf '%s|%s|%s|%s' \"$FILE\" \"$PROJECT\" \"$LINE\" \"$(pwd -P)\"",
+            None,
+            5_000,
+        );
+        s.cwd = dir.path().to_path_buf();
+        s.env = vec![
+            ("FILE".into(), "/p/a.go".into()),
+            ("PROJECT".into(), "/p".into()),
+            ("LINE".into(), "7".into()),
+        ];
+        let out = run_now(s).unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        assert_eq!(out.stdout, format!("/p/a.go|/p|7|{}", cwd.display()));
+    }
+
+    #[test]
+    fn failures_say_why_and_keep_stderr() {
+        let err = run_now(spec("echo 'bad input' >&2; exit 3", None, 5_000)).unwrap_err();
+        assert_eq!(err, "The command exited with 3:\nbad input");
+        let err = run_now(spec("exit 1", None, 5_000)).unwrap_err();
+        assert_eq!(err, "The command exited with 1");
+        let err = run_now(spec("printf '\\377'", None, 5_000)).unwrap_err();
+        assert!(err.contains("isn't text"), "{err}");
+        // Only the end of a long complaint.
+        let err = run_now(spec("seq 1 100 >&2; exit 2", None, 5_000)).unwrap_err();
+        assert!(err.contains("\n100") && !err.contains("\n50\n"), "{err}");
+    }
+
+    #[test]
+    fn a_slow_command_is_ended_with_everything_it_started() {
+        let marker = tempfile::tempdir().unwrap().keep().join("child-ran");
+        let started = Instant::now();
+        // A grandchild that would write a file after 2 s, if it survived.
+        let command = format!("(sleep 2; touch {}) & sleep 30", marker.display());
+        let err = run_now(spec(&command, None, 300)).unwrap_err();
+        assert_eq!(err, "Timed out after 300 ms");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(2_500));
+        assert!(!marker.exists(), "the group was killed");
+        // Stop does the same.
+        let flag = Arc::new(AtomicBool::new(false));
+        let running = {
+            let flag = flag.clone();
+            std::thread::spawn(move || execute(&spec("sleep 30", None, 60_000), &flag))
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        flag.store(true, Ordering::Relaxed);
+        assert_eq!(running.join().unwrap().unwrap_err(), "Stopped");
+    }
+
+    #[test]
+    fn a_big_selection_goes_through_stdin_without_deadlock() {
+        let text = "line\n".repeat(400_000); // 2 MB each way
+        let out = run_now(spec("cat", Some(&text), 20_000)).unwrap();
+        assert_eq!(out.stdout.len(), text.len());
+        // Too big for the environment: stdin only.
+        assert!(
+            !environment(None, Path::new("/p"), 1, Some(&text))
+                .iter()
+                .any(|(k, _)| k == "SELECTION")
+        );
+        let env = environment(Some(Path::new("/p/a.go")), Path::new("/p"), 7, Some("hi"));
+        assert!(env.contains(&("SELECTION".into(), "hi".into())));
+        assert!(env.contains(&("FILE".into(), "/p/a.go".into())));
+        assert!(env.contains(&("LINE".into(), "7".into())));
+    }
+
+    #[test]
+    fn run_reports_on_a_channel() {
+        let running = run(spec("echo hi", None, 5_000), || {});
+        let out = running
+            .result
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.stdout, "hi\n");
+    }
+
+    #[test]
+    fn the_smallest_edit_keeps_everything_around_it() {
+        assert_eq!(minimal_edit("same", "same"), None);
+        assert_eq!(
+            minimal_edit("a\nb  \nc\n", "a\nb\nc\n"),
+            Some((3..5, String::new()))
+        );
+        assert_eq!(minimal_edit("abc", "abXc"), Some((2..2, "X".into())));
+        assert_eq!(minimal_edit("", "new"), Some((0..0, "new".into())));
+        assert_eq!(minimal_edit("old", ""), Some((0..3, String::new())));
+        // Chars, not bytes.
+        assert_eq!(minimal_edit("é-é", "é+é"), Some((1..2, "+".into())));
+    }
+
+    #[test]
+    fn the_projects_file_round_trips_and_never_holds_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(load_project(dir.path()), (vec![], String::new(), None));
+        let plugins = vec![
+            Plugin {
+                name: "gofmt".into(),
+                command: "gofmt -w \"$FILE\"".into(),
+                files: "*.go".into(),
+                on_save: true,
+                ..Plugin::default()
+            },
+            Plugin {
+                name: "Wrap".into(),
+                mode: Mode::Selection,
+                command: "echo A\ncat\necho B".into(),
+                shortcut: "Cmd+Alt+W".into(),
+                ..Plugin::default()
+            },
+        ];
+        let text = save_project(dir.path(), &plugins).unwrap();
+        let (loaded, read, error) = load_project(dir.path());
+        assert_eq!((loaded, read, error), (plugins.clone(), text, None));
+        // Secrets are refused, and nothing is written.
+        let mut leaky = plugins.clone();
+        leaky[0].command = "export OPENAI_API_KEY=sk-123\ngofmt".into();
+        let err = save_project(dir.path(), &leaky).unwrap_err();
+        assert!(err.contains("sets a key or password"), "{err}");
+        assert_eq!(load_project(dir.path()).0, plugins);
+        // A command that only reads one is fine.
+        leaky[0].command = "curl -H \"Authorization: $API_KEY\" x".into();
+        assert!(save_project(dir.path(), &leaky).is_ok());
+        // A broken file is reported, not fatal.
+        std::fs::write(
+            dir.path().join(".acky/plugins.toml"),
+            "[[plugins]\nname = 1",
+        )
+        .unwrap();
+        let (none, _, error) = load_project(dir.path());
+        assert!(none.is_empty() && error.unwrap().contains("plugins.toml"));
+    }
+}

@@ -1,0 +1,906 @@
+# ackyDevelop
+
+A small Rust code editor with a layout borrowed from Xcode and IntelliJ IDEA.
+Successor to ackyEdit (Go, command line).
+
+## Run
+
+    cargo run --release
+
+Needs a recent stable Rust (last built with 1.100). On Linux you may need
+`libxkbcommon-x11` and OpenGL/EGL libraries installed.
+
+## Starting a project
+
+On the welcome screen:
+
+- **Open** (⌘O) opens a folder you have.
+- **Clone Repository** asks for an address and a folder, shows Git's progress, and
+  opens the project when it's done. The name is the repository's unless you type
+  another. Git signs in as it does in a terminal, with your SSH keys or credential
+  helper; ackyDevelop never asks for a password, and refuses an address with one in
+  it, because Git would save it in the project.
+- **New Project** makes an empty folder, or a **Go module** with `go.mod`, `main.go`,
+  a Makefile and `.gitignore`. Either can be a Git repository.
+
+The project's folder must be new, so nothing is ever overwritten. If it fails or you
+press **Cancel**, nothing is left behind.
+
+## Layout
+
+Opens on a welcome screen of recent projects, grouped by folder. Pick one,
+press ⌘O, or drop a folder on the window. `cargo run -- <folder>` opens a
+folder directly.
+
+The workspace has a title bar, icon strips down both sides and flush panels
+whose outer corners are rounded. Every side panel (Project, Commit,
+Structure, Bookmarks) shares the editor's background in every theme.
+The bottom panel has one row of tabs (#49): a tab for every terminal,
+then Find in Files, Errors, Git (log and worktrees) and Debug in the
+order you opened them, then **+** for a new terminal. Opening a tool that
+already has a tab selects it. Each tab's × closes it: on a terminal it
+ends the shell; on a tool it closes the tab, which keeps its state
+(search results, Git filters) for when it's opened again. Closing the
+last tab hides the panel; the icons at the bottom of the left strip show
+or hide it without closing tabs. Open tabs are remembered with the
+project.
+
+**Structure** (⌘7) outlines the file you're in: Go declarations and routes,
+Markdown headings, YAML and TOML keys, CSS rules, Makefile targets, and the
+templates and classes in a page. Click an entry to go to it. The one the caret is
+in is highlighted, and the list follows you as you type and move. JavaScript,
+Env and plain text files have no outline.
+
+### Floating tabs
+
+Right-click a tab in the bottom panel and choose **Float** to move it to a
+window of its own, which you can put on another screen. Any number of tabs can
+float: terminals, Find in Files, Errors, Git and Debug. Nothing is restarted
+or lost.
+
+- **Reattach** in the window's title bar, ⌘W or the red button puts the tab
+  back where it was. None of them ends a terminal's program.
+- Opening a tool that's floating (⇧⌘F, ⌘5, its icon in the left strip) brings
+  its window forward. ⌃` does the same when every terminal is floating, and
+  from a floating terminal it goes back to the editor.
+- ⌘F in a floating terminal searches that terminal. ⌘C and ⌘V work in the
+  window you're in.
+- Opening a search result, an error or a diff shows it in the main window.
+- Windows close with their project, and their tabs are back in the panel when
+  you open it again.
+
+### The title bar and shortcuts
+
+The title bar's right side (#24), left to right: the hammer (open or create
+the root Makefile) · **make ▾** (run a target in a new terminal tab) ·
+▶ Run and 🐞 Debug (C), which run the Makefile's `run` and debug targets ·
+■ Stop while either runs · the beetle (D: show or hide the Debug window, ⌘5) · ⋮
+(the Plugin Runner, #40) · the error count from gopls and the YAML checker (H) · 🔍
+find and replace (F) · ⚙ Settings (G).
+
+Click a file in the Project panel to open it in a tab. A line runs down from
+each open folder's arrow to the last thing in it. Files and tabs show
+coloured file-type icons. The macOS menu bar (File, Edit, View, Go, Run,
+Window, Help) lists every command with its shortcut; items that can't run
+yet are greyed out. ⌘S save, ⇧⌘S save as, ⌥⌘S save all, ⌘W close tab,
+⇧⌘W close project, ⌘N new buffer, ⌘1 the Project panel, ⌘2 Bookmarks,
+⌃` Terminal, ⌘= / ⌘- zoom the editor text, ⇧⌘] / ⇧⌘[ next and previous
+tab, ⇧⌘P the command palette, ⇧⌘O go to file. File › Open Recent lists recent projects. The editor colours Go, Go templates,
+HTML, CSS, JavaScript, Markdown, YAML, TOML, Env files and Makefiles. `cargo run -- path/to/file.go` opens the
+file's folder with the file in a tab.
+
+A project reopens where you left it: the same tabs in the same order,
+each at its caret and scroll position, the same active tab, and the same
+side and bottom panels. Files deleted since are skipped. This is kept per
+project in `.acky/cache/session.toml`, which git ignores.
+
+Settings (⌘,) use a macOS System Settings layout and save to
+`~/Library/Application Support/ackyDevelop/settings.toml` as you change
+them. **Appearance** chooses a theme: duplicate one to make your own,
+with its colours, interface, editor and terminal fonts, and spacing (see
+[themes](themes.md)). Font sizes and the editor's **Line height** (a scale, default 1.10,
+0.05 per click) use − / + steppers. The caret and current-line look is
+signed off: see the [visual design](2026-12-12-look-and-feel.md). Every page's layout, and the sizes and shades
+the app is built from, are in [design.md](design.md).
+
+## Project file operations
+
+Right-click a file or folder in **Project**. Choose **Open**, **Reveal in
+Finder**, **Copy Path** or **Copy Relative Path**. Relative paths start
+at the project root.
+
+- **New** appears on folders, including the project root. Pick Go File,
+  Go Test File, Go Template, HTML, CSS, JavaScript, Markdown, Makefile,
+  .env, Plain File or New Folder. Type a name over the selected suggestion
+  and press Enter. New files open in a tab. For example, creating a Go file
+  called `invoice` inside `internal/orders` gives you `invoice.go` with
+  `package orders`.
+- **Rename** edits the name in the tree. Press Enter to apply or Esc to
+  cancel. F2 and Shift+F6 also work while the row has focus. Renaming or
+  moving a folder updates all its open tabs, including unsaved changes.
+- **Cut** and **Copy** use a clipboard inside the current project. Paste
+  into a folder or beside a file. Copying `main.go` in place creates
+  `main copy.go`, then `main copy 2.go`. If the name exists in a different
+  destination, review the proposed name and press Enter or Esc. Copy uses
+  the saved version on disk.
+- **Move to Trash** (⌘⌫ on a focused row) sends the item to the system
+  Trash. **Delete Permanently** asks for confirmation and bypasses Trash.
+  Open tabs keep their text. ⌘S recreates the file and missing parent
+  folders.
+
+The project root stays in place.
+
+In a repository, the menu's **Git** submenu has:
+
+- **Compare with HEAD** opens a file's side-by-side comparison.
+- **Rollback Changes…** puts a file or folder back as it was at the last
+  commit, staged changes included. It asks first, listing by name the files
+  that lose changes and the deleted ones that come back. A file that's open
+  goes back as one edit, unsaved changes and all, so ⌘Z in its tab undoes it;
+  for the others it can't be undone. Files that aren't in the last commit are
+  never deleted: one you'd added to Git stays, unversioned. For a deleted
+  file, use its folder. If it's greyed out, hover over it to see why (the file
+  isn't in Git, nothing has changed, or a merge is in progress).
+- **Show History** opens the Git tool's log for that file or folder.
+
+## Syntax colouring
+
+Highlighting is incremental: the editor reuses the syntax tree as you edit
+and colours the visible rows, including CSS and JavaScript inside HTML.
+This works with wrapping on or off. Files over 2 MiB are left uncoloured.
+
+Go templates (`.gohtml`, `.tmpl`, `.gotmpl`; status bar "Go Template")
+are coloured as HTML with the `{{ … }}` actions on top: delimiters,
+keywords, built-in functions, `.Fields` and `$vars`, strings and comments.
+
+Markdown (`.md`, `.markdown`, including uppercase extensions) shows headings,
+emphasis, links, list and quote markers, inline code and fenced blocks in
+the active palette. All source delimiters stay visible. Fenced code uses
+one colour and preserves literal Markdown characters.
+
+Configuration files use the active palette. With the default colours,
+keys are cyan, strings pink, comments green and separators dimmed.
+
+| Status bar | Files | Additional highlighting |
+|---|---|---|
+| YAML | `.yaml`, `.yml` | Nested mappings, lists, numbers and booleans |
+| TOML | `.toml`, `Cargo.lock` | Purple `[table]` and `[[array]]` headers, numbers, booleans and dates |
+| Env | `.env`, `.env.*`, `*.env` | Optional `export`, quoted values, comments and `${VAR}` references |
+| Makefile | `Makefile`, `makefile`, `GNUmakefile`, `*.mk` | See below |
+
+Env highlighting reads one line at a time. A quoted `#` stays part of the
+value. Single quotes keep references literal. The editor never expands
+variables or runs the file.
+
+In Makefiles, targets are cyan and what they depend on is orange. Variables
+and references such as `$(NAME)`, `$@` and `$$HOME` are purple, values pink,
+and directives (`include`, `ifeq`, `export`…) and special targets such as
+`.PHONY` red. Recipe commands stay plain, with their strings, references and
+comments coloured.
+
+## Completions and highlights
+
+In a Go file, type
+`fmt.Pr` and choose `Println`, then press Enter. If the
+caret is just before `(message)`, the result is `fmt.Println(message)`.
+Press ⌘Z once to restore `fmt.Pr` and the original caret position.
+
+- Type two characters of a word for suggestions, or press **Ctrl+Space**
+  to open the list immediately. Use a single caret with no selection.
+- Use ↑ and ↓ to choose an item. Press Enter or Tab, or click the item,
+  to accept. Esc closes the list without changing the text.
+- Select a short piece of text on one line to outline other visible
+  matches. Red wavy lines mark syntax errors found by the parser.
+
+In a Go file that imports `strings`, type `strings.` to browse the package's
+exported functions, types, constants and variables. Type `Rep` to filter
+for prefix matches such as `Repeat` and fuzzy matches such as `NewReplacer`. Each row shows a kind
+icon and signature. Hover for the full signature in a narrow window.
+An alias such as `str "strings"` works the same way with `str.`.
+
+In Go files, suggestions combine functions, types, variables and constants from the current
+package with gopls results for variables, methods, fields, packages and
+keywords. Try `RH` for a project function named `ReadHeader`. Exact prefixes
+rank first, then matches at word starts, then other letters in order.
+Within each group the editor favours local scope and recently accepted
+names in the current tab. Matched letters are highlighted. A completion
+that adds an import can be undone together with the inserted name.
+
+Without gopls, same-package declarations remain available. For imported
+packages the editor uses `go doc` and caches results in
+`.acky/cache/godoc.toml`.
+
+Click **Index** in the bottom status bar for counts of Go functions
+(including methods), Go types, CSS class definitions, routes and templates.
+The spinner indicates a scan in progress. Open tabs contribute unsaved declarations, and the
+workspace checks for external changes every two seconds.
+
+## Inline code suggestions
+
+[Configure an OpenAI-compatible endpoint](suggestions.md) in Settings › Code
+Suggestions for dim previews after a configurable pause in typing.
+Choose a model from the dropdown or configure an optional immediate-trigger shortcut. Tab accepts and Esc
+dismisses. The API key stays in your global settings file. This feature
+starts disabled and sends nearby code to the endpoint you configure.
+
+## MCP server
+
+ackyDevelop can be an MCP server, so a client such as Claude Code can work in the
+editor you have open. It's off until you turn it on in **Settings › MCP Server**,
+or by clicking **MCP off** in the status bar. That page shows how to connect:
+
+- **With a command**, for clients that start one: `ackydevelop --mcp`. It finds the
+  open window whose project the client is working in. Nothing else to set up.
+- **With a URL**, on this computer only: `http://127.0.0.1:47600/mcp`, sending the
+  token as `Authorization: Bearer <token>`. With several windows open, the first has
+  the port. The status bar says **MCP on, no HTTP** in the others.
+
+A client can read without asking: files as they are in the editor, with your unsaved
+edits; your tabs, cursor and selection; search, errors and symbols. It can also show
+you a file.
+
+It has to ask before it **edits**, **saves** or **runs** anything. A card shows exactly
+what it wants to do, with **Deny**, **Always for this session** and **Allow**. "Always"
+covers that one kind (edits, saves or commands) from any client, until you close the
+project or turn the server off. Edits go in the file's tab as one undo step, unsaved.
+Commands run in a terminal tab you can watch.
+
+**Secrets.** A client's model sees what the client reads. `.env` files, private keys,
+credential files and `.git` are never given out, and lines that look like they set a
+key or password are replaced with a note, also in search results and command output.
+That can't catch every secret. A command you allow can read anything you can.
+
+The token is kept only in your own `settings.toml`, never in `.acky/`.
+
+## Go, HTML and HTMX
+
+**Go (gopls).** When you open a Go file, ackyDevelop starts
+[gopls](https://pkg.go.dev/golang.org/x/tools/gopls) for the project
+(Settings › Go, HTML & HTMX › **Use gopls**, on by default; set **gopls path** if
+it isn't on your PATH or in `~/go/bin`). It gives:
+
+- Completions as above.
+- **Go to Definition**: **⌘-click** a name, or press **F12** (Go menu,
+  palette). It opens the file at the definition.
+- **Errors**: errors and warnings for the whole project in the Errors
+  tab (grouped by file, errors first; click one to go there), wavy
+  underlines in the editor (red errors, orange warnings; hover for the
+  message), and a count in the title bar (red ⊗ for errors, orange ⚠ for
+  warnings, a green tick when clean). Click the count to open Errors.
+
+If gopls isn't installed, Errors says how to install it:
+`go install golang.org/x/tools/gopls@latest`.
+
+**YAML errors, explained** (#48, #52). A YAML tab is checked as a whole file
+a moment after you stop typing (and when you first open it), with no
+gopls needed. A problem is underlined; hover for what's wrong and how to
+fix it ("There's a second ':' on this line… Put the value in quotes"),
+and it appears in the Errors tab with its position (click to go there)
+and in the title bar's count. It recognises tabs for indentation, a
+missing `:`, over-indented lines, unclosed quotes and brackets, list
+items at the wrong level, characters that need quoting and undefined
+aliases; anything else shows the parser's own message. Every problem in
+a file is listed, up to 20. One that might only be a consequence of
+another shows up once that's fixed.
+
+*Fixes.* Where there's a sure way to fix a problem (tabs, a missing `:`,
+an unclosed quote or bracket, a value that needs quotes), **Fix…** beside
+it in the Errors tab, or ⌥↩ (Edit › Fix Problem…) with the caret on or
+above it, shows the lines before and after. **Apply Fix** (or Enter) makes
+the change as one undo step; Esc leaves the file alone.
+
+*Repeated keys.* The same key twice in one mapping is a warning: it's
+allowed by most tools, but only one of the values counts.
+
+*Files that aren't open.* Every `.yaml` and `.yml` file in the project is
+checked in the background, including `.github` and `.circleci`, and its
+problems are in the Errors tab too. `node_modules`, `vendor`, build
+folders, other hidden folders and `testdata` are skipped; files there are
+checked when you open them.
+
+Helm charts and other YAML with Go template actions (`{{ .Values.x }}`,
+`{{- range … }}`) aren't flagged for the template syntax: the actions are
+blanked out and the YAML around them is checked. The branches of an
+`if … else …` are checked one at a time, so they can have different
+indentation or the same keys. What a template produces, and the text
+inside a `define`, isn't checked.
+
+**HTML and Go templates.** ackyDevelop keeps an index of the project (in
+the background, saved to `.acky/cache/index.toml`, kept up to date as files
+change, including unsaved tabs):
+
+| Where | Suggestions | ⌘-click / F12 goes to |
+| --- | --- | --- |
+| `class="wide bt…"` | CSS classes from `.css`/`.scss`/`.less` files and `<style>` blocks, each with the file it comes from on the right (`site.css +1` when more files define it) | the rule |
+| `hx-get="/…"` (and post, put, patch, delete) | routes registered in Go: `http.HandleFunc`, `ServeMux` (including Go 1.22 `"GET /orders/{id}"`), chi, echo, gin | the registration (`/orders/12` finds `/orders/{id}`) |
+| `{{template "…"` / `{{block "…"` | template names from `{{define}}` and `{{block}}` | the definition |
+| `hx-…` attribute names, `hx-swap`, `hx-trigger`, `hx-target`… values | the HTMX attributes and keywords | — |
+
+Lists open as you type (or with Ctrl+Space) and replace only the word being
+typed, so other classes and the quotes stay put. The opening quote is
+enough: `class="` lists every class straight away, and `hx-get="` every
+route. Settings › Go, HTML & HTMX turns
+**HTMX completions** and **Index CSS classes** on or off separately.
+
+## Git change markers
+
+In a Git repository, the gutter marks lines that differ from the last
+commit (HEAD), GoLand style: a **green** bar beside added lines, an
+**orange** bar beside changed ones, and a small **grey** notch where lines
+were deleted. They follow your typing (unsaved edits count), and a folded
+block shows a bar if anything inside it changed. Untracked files have no
+markers; a newly added file is all green.
+
+Click a marker to see the lines as they were at the last commit, with
+**Rollback** to put them back (one ⌘Z undoes the rollback). Esc or a click
+elsewhere closes it.
+
+The title bar's branch follows checkouts made outside the app. Markers
+refresh when HEAD moves (a commit or checkout), checked on focus and every
+two seconds.
+
+## Git diff and blame
+
+Choose **Git › Show Git Diff…** to compare the active file with HEAD. The
+diff opens as a **tab** in the editor ("Diff: plugins/Plugin.ToString.go",
+with the two branches or commits for a comparison); it closes like any tab
+(⌘W), asking the same comparison again reuses it, and its text is read-only. In the
+Commit sidebar, **Show Changed Files…** opens the same viewer with a file
+selector that includes added and deleted files. The right side uses the
+saved working tree or a snapshot of an unsaved tab, as labelled. **Refresh**
+reloads the comparison. A missing file has an empty side, and binary files
+show an explanation. Comparing or rolling back a gutter hunk leaves the
+staged index untouched.
+
+Both sides have syntax colours, and changed lines are tinted (red on the
+old side, green on the new; a gap where the other side has no line). Long
+lines don't wrap: **both sides scroll across together**, with the scroll bar
+under them, shift+wheel or a sideways swipe. **↑ ↓** (or **⇧F7** / **F7**)
+jump to the previous and next change, with how many there are beside them.
+
+When comparing the working tree with HEAD, each change has a **Rollback**
+button (↺) between the two sides. Hovering it outlines the lines and says
+what will happen; clicking puts them back exactly as they were at the last
+commit. It's **one undoable edit in the file's own tab** (opened behind the
+diff if it has none): nothing is written until you save, and ⌘Z in that tab
+brings the change back. If the file has changed since the diff was made,
+nothing is rolled back and the diff reloads. Comparisons with a branch or
+another commit, and files added or deleted since HEAD, have no Rollback.
+
+Choose **Git › Toggle Git Blame** in a file tab to show the short commit ID
+and author beside each logical line. New and edited lines show
+**Uncommitted**. Wrapped continuations share the first row’s attribution.
+Toggle the command again to hide the annotations for that tab.
+
+## Branches
+
+Click the branch in the title bar or the status bar (or Git › Branches…,
+⌃⇧\`) for the branch popup, as in GoLand:
+
+- **Search** at the top filters branches and actions together (letters in
+  order, like the palette). **↻** fetches every remote.
+- **Actions**: New Branch… (⌥⌘N), Checkout Tag or Revision… (detached).
+  Update Project, Commit, Push and New Worktree do what they do in the Git
+  menu.
+- Long branch and upstream names are shortened with an ellipsis in separate
+  columns. Hover over a row for the full names and ahead/behind counts.
+- **Recent**: the current branch, your ★ favourites (click the star; saved
+  per project) and recently checked-out branches.
+- **Local** and **Remote**: trees grouped by prefix (`feat/`, `fix/`);
+  click a folder to fold it. Each branch shows its upstream and ↓incoming
+  ↑outgoing commits.
+- **›** on a branch (or →): Checkout, New Branch from…, Checkout and
+  Rebase onto Current, Rebase Current onto…, Merge into Current, Update,
+  Push, Rename…, Delete. **Compare with** compares the selected branch to the
+  current commit. **Show Diff with Working Tree** includes local changes.
+- Keyboard: ↑/↓, Enter checks out (or runs), → opens the submenu, Esc
+  closes.
+
+Checking out a remote branch creates a local branch tracking it. After a
+checkout, merge or rebase, unchanged tabs reload and tabs with unsaved
+edits offer the usual Keep/Reload choice. When git refuses (local changes
+in the way, a branch not merged), its reason appears above the editor and
+nothing changes; deleting an unmerged branch asks before forcing it.
+
+## Run and debug
+
+The Makefile is the only configuration. Everything runs in a terminal tab
+named after its target, so output, prompts and typing work as they do in any
+terminal, and the shell stays open afterwards.
+
+- **▶ Run** runs the `run` target. Running it again stops the first one.
+- **🐞 Debug** runs the target that starts the debugger: `debug`, or else the
+  first one that runs `dlv … --headless`. Edited files are saved first.
+- **■ Stop** (⌘.) ends what ▶ or 🐞 started. A program still going three
+  seconds after Ctrl-C is killed.
+- **Build** (⌘B) runs the `build` target, or `go build ./...` without one.
+
+In a Go project with no `run` or debug target, ▶ and 🐞 offer to add one (so
+does **Add “debug” target…** in `make ▾`). They show the lines first and add
+them as one edit that ⌘Z undoes. The package, arguments and flags come from
+the Makefile's own `go run` or `gow run`. With neither, and several programs,
+it asks which. With no Makefile it offers to create one.
+
+### `make debug`
+
+This is what gets added:
+
+```makefile
+# Debugging: `make debug` in ackyDevelop opens the Debug window.
+DEBUG_PKG   ?= .
+DEBUG_ARGS  ?=
+DEBUG_FLAGS ?=
+DEBUG_BIN   ?= $(or $(TMPDIR),/tmp)/myapp-debug-$$$$
+DLV         ?= dlv
+DLV_LISTEN  ?= 127.0.0.1:0
+
+.PHONY: debug
+debug: ## Run under the debugger
+	$(DLV) debug $(DEBUG_PKG) --headless --listen=$(DLV_LISTEN) --output="$(DEBUG_BIN)" --build-flags="$(DEBUG_FLAGS)" -- $(DEBUG_ARGS)
+```
+
+| Variable | What it sets | Example |
+| --- | --- | --- |
+| `DEBUG_PKG` | The package to debug | `./cmd/api` |
+| `DEBUG_ARGS` | The program's arguments | `--port 8080` |
+| `DEBUG_FLAGS` | Go build flags | `-tags=integration` |
+| `DEBUG_BIN` | Where the debug build goes; Delve deletes it at the end | |
+| `DLV` | Which Delve to use | |
+| `DLV_LISTEN` | Delve's address; port 0 means any free port | |
+
+Change one for a single run with `make debug DEBUG_ARGS="--port 9090"`.
+
+You can start it from `make ▾`, with 🐞, or by typing it in any ackyDevelop
+terminal. When Delve says it's ready, the Debug window opens. A target you
+write yourself works under any name if it runs `dlv` with `--headless`.
+Don't add `--accept-multiclient`: Delve would keep running after Stop. Only a
+Delve on this Mac (127.0.0.1) is connected to, and one session runs at a
+time: starting another ends the first.
+
+| To set | In the Makefile |
+| --- | --- |
+| Arguments | `DEBUG_ARGS`, or the `run` recipe |
+| Environment variables | `export LOG_LEVEL = debug` |
+| A `.env` file | `include .env` and `export` on its own line. Simple `KEY=value` lines only: Make keeps quotes as part of the value |
+| Something to do first | `debug: generate` |
+| Debugging tests | A target such as `debug-test` that runs `$(DLV) test ./mypackage --headless --listen=127.0.0.1:0` |
+
+Debugging needs [Delve](https://github.com/go-delve/delve) (`dlv`). If it
+isn't found, 🐞 offers to install it in a terminal. ackyDevelop looks on your
+PATH and in `~/go/bin`, or use Settings › Go, HTML & HTMX › Delve path. Its
+terminals get the one it found as `DLV`, unless you've set that yourself.
+
+### The Debug window
+
+- **Breakpoints**: click a line number, or the gutter just right of it, in a
+  Go file for a red dot; click again to remove it. Ones in start-up code such
+  as `init` work too. They're saved per project. A breakpoint stays with its
+  line as you edit above it, undo, or the file changes on disk while it's
+  open; deleting the line removes it. If you edit while debugging, the
+  program still running is the old one: it keeps stopping at the same code,
+  and the editor shows where that code is now. A breakpoint on a line you've
+  added works from the next Debug.
+- When the program stops, the editor shows the file with the line
+  highlighted, and the **Debug** window (⌘5) shows Resume, Pause, Step Over,
+  Step Into, Step Out and Stop, the call stack (click a frame to see its
+  variables and line) and the variables (expand structs, slices and maps).
+  Long values are cut to fit; hover to see all of one.
+- **Output in “debug”** goes to the terminal the program is running in.
+- **Watches**: type an expression such as `user.Name` or `len(items)` to see
+  its value at every stop. One that isn't in the current function says so.
+  Watches can't call functions. They're kept per project. To add one without
+  typing, right-click a variable under **Variables** and choose **Add to
+  Watches**, or, while debugging, right-click it in the code. In the code,
+  `user.Name` is added whole from `Name`; select something longer, such as
+  `len(items)`, to add exactly that.
+
+## Commit, push and update
+
+**Commit** (the Commit tool in the left strip, ⌘0; ⌘K starts a commit
+with the cursor in the message): changed files under **Changes**
+(ticked) and **Unversioned Files** (not ticked), with tick boxes for each
+file and each group. Files you've edited but not saved are listed too.
+What you tick is committed exactly as it is on screen: open files are
+saved first, other staged files stay staged, and a file with both staged
+and unstaged edits goes in whole. Click a file to open it, double-click
+for its diff. **Amend** rewrites the last commit (filling in its message);
+the clock button offers recent messages. **Commit** (⌘Enter in the
+message) or **Commit and Push**. If a hook or anything else stops the
+commit, your message and ticks stay for another go, and nothing is pushed.
+
+**Push** (⇧⌘K, Git › Push…): the commits the current branch would push,
+each with its files. A branch never pushed before offers **Set upstream**
+(ticked); **Force push (with lease)** only overwrites the remote if nobody
+else pushed since your last fetch. A rejected push shows git's message; it
+is never retried with force.
+
+**Update Project** (Git menu, the Commit tool's ⤓, or the branch popup):
+saves open files, stashes local changes (including new files), pulls with
+a merge (or a rebase: Settings › Version Control › **Rebase when
+updating**), and restores them. Older stashes are left alone. If the
+update stops with conflicts, the notification names the files and says how
+to resolve them, and that your changes are still in the stash. It's described
+under [conflicts](#git-log-conflicts-and-worktrees).
+
+**Stash** (the Commit tool's other tab) puts your changes aside and lists every
+stash in the repository, newest first, with its branch and age.
+
+- **Stash Changes** takes every change, staged or not, with a message if you type
+  one. Tick **Include unversioned files** to take those too. Files you've edited
+  but not saved are named and saved first.
+- Pick a stash to see its files; click one for its diff.
+- **Apply** puts the changes back and keeps the stash, **Pop** puts them back and
+  deletes it, and **Drop…** deletes it, after asking.
+- If a stash would overwrite files you've changed since, nothing is applied and the
+  message names them. If it conflicts with newer commits, the files go to
+  [the resolver](#git-log-conflicts-and-worktrees) and the stash is kept, even with
+  Pop.
+- You can't stash or apply during a merge or rebase.
+
+The **bell** at the top of the right-hand strip lists this session's messages,
+newest first, with **Clear All**. A dot means there are some you haven't read:
+opening the list reads them, and so does closing a message with its ×. The list
+belongs to the open project and isn't kept when you close it.
+
+Git results appear as notifications in the bottom-right corner: successes
+fade after a few seconds; failures stay, with git's full output, until
+closed.
+
+## Git log, conflicts and worktrees
+
+**Log** (the Git tool, ⌘9): every commit as a graph, newest first, with
+branch and tag badges (green local, purple remote, orange tags) and hollow
+circles for merges. Filter by branch, author, path and text (or a hash
+prefix); **Clear** resets them. Select a commit for its message, author,
+date, parents and files; click a file for its diff against the commit's
+first parent.
+
+**Conflicts**: when a merge, rebase or update stops with conflicts, the
+Commit tool opens with a banner ("A merge is in progress") and the files
+under **Merge Conflicts**. Click one (or **Resolve…**) for the resolver:
+**theirs | result | yours**, labelled with the real sides (during a merge
+your branch and theirs; during a rebase the upstream and your commit being
+replayed). For each conflict take theirs, yours or both, then edit the
+result if needed. **Apply** saves the file and marks it resolved (only
+once every conflict has a result); **Cancel** or closing leaves the file
+untouched and still in conflict. **Continue merge/rebase** is offered once
+nothing is left in conflict; **Abort** goes back to before it.
+
+**Worktrees** (the Git tool's Worktrees tab, or **New Worktree…** in the
+Git menu): a folder per extra checkout. Add one on a new
+or existing branch (in a folder beside the project by default), **Open in
+New Window**, or **Remove…**: the main worktree and the one this window is
+using can't be removed, and one with uncommitted changes asks before
+deleting them.
+
+## Status bar
+
+Along the bottom, right to left as in GoLand: background work (a spinner:
+a running git action, gopls starting) · the branch (click for the popup) ·
+a lock for read-only files · the file type · the indent (click to choose
+Tab or 2/4/8 spaces for this file) · line endings · encoding · `line:col`
+(click for Go to Line) · whether the [MCP server](#mcp-server) is on (click for
+its settings) · the project index (click for counts).
+
+## Code folding
+
+Hover over the gutter to see a chevron (⌄) beside every block that folds;
+click it to fold the block into one line, GoLand style: `func main() {…}`,
+`import (…)`. A folded line keeps its › chevron; click it, or the `…`, to
+unfold. From the keyboard: **⌥⌘[** folds the block around the cursor,
+**⌥⌘]** unfolds it, **⇧⌥⌘[** folds everything and **⇧⌥⌘]** unfolds
+everything (also in View and the command palette).
+
+What folds: Go function bodies, `import (…)`, structs, interfaces,
+composite literals, `var`/`const`/`type (…)` groups, `switch`/`select`
+bodies, raw strings and multi-line comments; HTML elements; CSS blocks;
+JavaScript blocks, objects, arrays and classes; Markdown sections and code
+blocks; YAML and TOML blocks. `} else {` lines stay visible.
+
+The cursor steps over folded lines. Anything that takes you into a folded
+block (find, go to line, bookmarks, selecting with VoiceOver) unfolds it,
+and so does editing inside it. Folds are remembered per file in
+`.acky/cache/folds.toml`.
+
+The gutter has GoLand's lanes: line numbers, breakpoints (#30), the fold
+chevrons, and a thin lane for change markers (#25).
+
+## Nesting guides
+
+Turn on **Show nesting guides** under **Settings › Editor** to mark indentation
+levels. The switch applies immediately and is off by default.
+
+## Wrap long lines
+
+In **Settings › Editor**, enable **Wrap long lines** (off by default). Long lines now fit the editor width.
+Resizing the window or Project pane changes the wrapping without adding
+line breaks to your file.
+
+The editor numbers the first row of each file line. Continuation rows have
+a blank gutter. ↑ and ↓ move one display row and Shift extends a selection.
+The status bar always shows the position in the file. Turn off wrapping
+to scroll horizontally.
+
+## Editing lines
+
+These work on the caret's line, or on every line a selection touches, with
+several carets too. Each is one undo step, and they're in the Edit menu.
+
+- **Comment Line** (⌘/) comments the lines out, or back in if they all are. It
+  uses the language's own marks: `//` for Go and JavaScript, `#` for YAML,
+  TOML, Env files and Makefiles, `/* */` for CSS, `<!-- -->` for HTML and
+  Markdown, and `{{/* */}}` for Go templates, so the actions in the line don't
+  run. Scripts and styles in an HTML page get `//` and `/* */`. A comment
+  already on the line is kept: its end is written `*\/` or `--\>` until you
+  uncomment the line.
+- **Duplicate Line** (⌘D) copies the lines below themselves and moves to the
+  copy. A folded block is copied whole.
+- **Indent** (⌘]) and **Outdent** (⌘[) move the lines by the file's own indent.
+  Tab and ⇧Tab do the same to a selection of several lines.
+
+They're greyed out while the terminal has the keyboard and in files you can't
+write to, and Comment Line is in plain text, which has no comments.
+
+## Find and replace
+
+⌘F opens a find bar above the editor; ⌥⌘F adds the replace row. A
+one-line selection becomes the search text. Matches are selected as you
+type, counted (`3 of 12`), highlighted in the text and marked beside the
+scroll bar. Enter / ⇧Enter or ⌘G / ⇧⌘G move between them, wrapping round;
+Esc returns to the text with the match selected. **Aa** matches case, **W**
+whole words, **.\*** regular expressions (errors show in the bar; `$1` in
+the replacement inserts a group). **Replace All** is one undo step. ⌘L goes
+to a line.
+
+⇧⌘F opens **Find in Files** in the bottom area: results grouped by file
+with the matches highlighted; click a line to open it there. Open files
+with unsaved edits are searched as they are in the editor. Hidden folders
+(`.git`, `.acky`), `node_modules`, `vendor`, `target` and binary files are
+skipped. **Replace** shows a replace field and a tick per file; after you
+confirm, open files change in the editor (⌘Z undoes) and other files are
+written, except any changed on disk since the search, which are listed as
+skipped. The magnifying glass at the top right offers all three.
+
+## Plugins
+
+A **plugin** is a shell command that runs on the current file or the
+selected text (#40). Reformatting is one: **gofmt**, **goimports** and
+**prettier** are offered as examples.
+
+**Make one** in **Settings › Plugins**: a name; whether it works on the
+**File** or the **Selection**; the command (or a small script of several
+lines); optionally a shortcut (click the button and press the keys),
+"Only for" file patterns (`*.go, *.html`), and **Run on save**. Click the
+button before the name to choose an icon. Your plugins
+are kept in `settings.toml` and apply to every project. A project can
+share its own in `.acky/plugins.toml`, edited in the same page.
+
+**Run one** from the **⋮** menu at the top right, the command palette
+(⇧⌘P, by name; "Plugin" rows), or its shortcut. Tick **Show in right tool
+strip** to have a button for it below **Notifications** as well; if there are
+more than fit, scroll them. One that can't run now is greyed out and says why
+("Select some text first", "Only for *.go").
+
+- **On the file**, it's saved first (so the command sees what's on screen),
+  `$FILE` is its path, the command edits it, and the tab takes the result as
+  **one undo step** (only the changed lines, so your caret and folds stay).
+  With **Run on save** it runs after every save of a matching file.
+- **On the selection**, the text is on stdin and in `$SELECTION` (up to
+  64 KB; stdin always has all of it), and what the command prints replaces
+  it, selected, as one undo step. One trailing newline is dropped if your
+  selection didn't end with one, so `echo PREFIX; cat; echo POSTFIX` wraps
+  text without adding a blank line.
+- Commands run in the project folder with `$FILE`, `$PROJECT`, `$LINE`
+  (the caret's) and `$SELECTION`, one at a time. If one fails (non-zero
+  exit, or it prints nothing usable), you get a message with its error
+  output and **nothing changes**. A command is ended after the **Plugin
+  timeout** (30 s by default, in Settings), or with **Stop** in the ⋮ menu.
+
+**Projects' plugins stay off until you approve them.** A project's
+`.acky/plugins.toml` can come from someone else's repository, and plugins
+run shell commands (some on save). So they're listed but disabled until you
+read them in Settings › Plugins and press **Approve these plugins**, and
+they're disabled again if the file changes. A plugin you edit yourself in
+an approved file stays approved. A plugin in the project with the same name
+as one of yours is shown as "name (project)". Keys and passwords never go
+in `.acky/plugins.toml`: saving refuses a command that sets one
+(`API_KEY=…`); read secrets from the environment instead.
+
+## Command palette
+
+**⇧⌘P** (or **⇧⌘A**) opens a box at the top of the window that runs any
+command by name. Letters only need to appear in order: `svall` finds
+**Save All**, `tgterm` **Toggle Terminal**. Each row shows the menu it
+lives in and its shortcut, so the palette also teaches shortcuts.
+Commands that can't run now stay in the list, dimmed, with the reason on
+the right ("No file open"); Enter on one does nothing. ↑/↓ choose, Enter
+runs, Esc closes and puts the cursor back where it was. With nothing
+typed, recently run commands come first (remembered in `settings.toml`).
+
+The same box has other modes, picked by the first character:
+
+| Typed | Shows |
+| --- | --- |
+| `>` | Commands (⇧⌘P starts with it), and settings once you've typed something |
+| `:12` | Line 12 of the current file |
+| anything else | Files in the project (**⇧⌘O**); `server:40` opens at line 40 |
+| anything, after **⌘E** | **Recent files**: the ones you've had showing in this project, newest first |
+| `@save` | Symbols in the current file, in file order until you type |
+| `#save` | Symbols in the whole project, each with its kind and file |
+
+**Symbols** are Go functions, methods, types, variables and constants, HTTP
+routes, Go templates and CSS classes. Enter goes to the line. A method is listed
+with its type (`Store.Get`) and a route with its verb (`GET /orders`). Unsaved
+edits count. `#` shows the best 50, so type more to narrow it down. Other
+languages don't have symbols yet.
+
+**⌘E then Enter goes back to the previous file**, and again to return: the
+file you're in isn't listed. Type to filter. Files you've closed are there too;
+ones that no longer exist aren't. Up to 50 are kept per project, in
+`.acky/cache/recent.toml`, which git ignores. It's also Go › Recent Files.
+
+Press **Shift twice** quickly for **Search Everywhere**: commands, files
+and settings together.
+
+**Settings are found by name** (#39): type `terminal font` and the row
+"Terminal font · Settings › Appearance" appears (the gear icon). A match
+in a setting's help text counts too (`gofmt` finds *Insert spaces for
+tabs*), though lower in the list; commands win close calls. Enter opens
+Settings on that pane, scrolls to the row and flashes it. Nothing shows
+until you type, so `>` alone stays the plain command list.
+
+## Makefiles
+
+The hammer at the top right opens the project's root Makefile
+(`GNUmakefile`, `makefile` or `Makefile`); if there isn't one it offers to
+create one, with `build`, `run`, `test`, `vet`, `tidy` and `debug` targets
+for a Go module. **make ▾** next to it lists the Makefile's targets (a `## comment`
+after a target shows as its tooltip). Picking one opens a **new** terminal
+tab named after the target and types `make <target>` at its prompt, so the
+shell stays open afterwards for you to rerun or inspect.
+
+For a target that needs arguments, put this comment on the line directly
+above it:
+
+```makefile
+# ackyDevelop: param
+commit: ## Commit everything, with M="message"
+	git commit -am "$(M)"
+```
+
+The menu then shows **✓ Edit before running** beside it. Picking it leaves
+`make commit` at the prompt of its new tab, so you can add `M="…"` and press
+Enter. Make ignores the comment.
+
+Run › Open Makefile does the same as the hammer. In Makefiles the Tab key always
+inserts a real tab, whatever Settings › Editor says.
+
+## Terminal
+
+The bottom panel's **Terminal** (⌃`, or the terminal icon at the bottom
+of the left strip) runs your login shell in the project folder, using
+Ghostty's terminal engine. The first shell starts when you first show the
+panel. **+** opens another tab; **×** closes one and ends its process.
+Hiding the panel keeps shells running; closing the project ends them.
+
+Colours follow your palette. Drag to select, ⌘C to copy, ⌘V to paste,
+the trackpad scrolls back through the output, and typing jumps back to the
+bottom. The scroll bar on the right shows where you are; drag it (or click
+its track) to move through the history. When a shell exits, the tab
+shows its exit code and a **Restart** button.
+
+⌃` shows the terminal and puts the cursor in it; pressed in the terminal,
+it hides the panel and returns to the editor. ⌘T opens a new terminal tab
+in the folder your shell is in; ⌘W in a terminal closes that tab (not the
+editor's). Programs that use the mouse (`vim` with `set mouse=a`, `htop`,
+`tmux`) get clicks, drags and the wheel; hold ⇧ to select text instead.
+Full-screen programs without mouse support (`less`, `man`) scroll with the
+wheel. The bell flashes the panel's edge and marks background tabs with
+a bell. The app never bounces its Dock icon.
+
+Settings › Terminal sets the shell (empty means `$SHELL`) and
+**Shell integration** (on by default); the font comes from the
+[theme](themes.md). With integration on, zsh, bash and fish load a small script of
+ours that reports the shell's folder and marks its prompts, so a new tab opens where
+you are. Programs run with `sudo` recognise the terminal too. Your own start-up files
+run as usual. With it off, or in another shell, the app asks the shell process where
+it is. bash needs `PROMPT_COMMAND` for this: if your `.bash_profile` sets it, keep
+what was there (`PROMPT_COMMAND="yours; $PROMPT_COMMAND"`), or bash is treated as
+another shell.
+
+**Find** (⌘F in a terminal) opens the same find bar as the editor, over
+the tab's whole scrollback. It matches plain text, ignoring case for
+ASCII letters, so the match-case, whole-word and regex options aren't
+shown. Typing selects the newest match; Enter or ⌘G goes up to older
+output, ⇧Enter or ⇧⌘G back down, wrapping round. Matches on screen are
+highlighted and the view scrolls to the selected one. Esc closes the bar
+and returns to the shell.
+
+**Notifications**: a program can post a desktop notification with OSC 9
+or OSC 777, e.g. at the end of a long test run:
+
+```sh
+go test ./... ; printf '\e]9;Tests finished\a'
+printf '\e]777;notify;Build;Done\a'   # with a title
+```
+
+They appear only while ackyDevelop is in the background, and only from
+the packaged app (`make app`); macOS asks once for permission. A
+`cargo run` build shows nothing (it never bounces the Dock icon). Turn them off in
+Settings › Terminal › **Notifications**.
+
+**Japanese, Chinese and accents**: what you're composing is underlined at the
+cursor, with the candidates beside it. Only finished text goes to the program: Esc
+cancels, and Enter, the arrows and other keys stay with the input method until you're
+done. Clicking elsewhere or changing tabs drops it.
+
+Holding a key repeats it, here and in the editor, instead of offering accents. To
+have the accents back:
+`defaults write -g ApplePressAndHoldEnabled -bool true`, then restart the app.
+
+Wide characters (CJK, emoji) take two cells and glyphs that are too wide
+for their cells are shrunk, so columns line up. Emoji joined with ZWJ
+(👨‍👩‍👧) take two cells as the terminal expects, but egui draws them as
+one glyph or as their parts, since it has no text shaping.
+
+## Bookmarks, TODOs and links
+
+Add comments like these to any file in the project (also with `#`, `/*`
+or `<!--`, at the start of a line):
+
+    // BOOKMARK: Order submission
+    // TODO: Validate totals, Check tax, discounts and rounding
+    // LINK: templates/orders.gohtml
+
+Press ⌘2 (or the bookmark icon in the left strip) for the Bookmarks pane:
+three collapsible sections, each entry with its file and line. Click to
+jump there; links open the file they name (from the project root, or next
+to the file the link is in). Closed files are found too, and unsaved edits
+show at once. The index is cached in the project's `.acky/` folder.
+
+In the code, a link's destination is underlined: click it to open the file.
+Drag across it to select it as usual. One inside a string (an example, say)
+is ordinary text.
+
+## Project folder `.acky/`
+
+Opening a project creates `.acky/` at its root (like `.idea/` or
+`.vscode/`). `.acky/cache/` holds personal state and anything that can be
+rebuilt: bookmark and language indexes, cached Go package suggestions, open
+tabs, folds, breakpoints, watches, and branch and commit-message history. Git ignores
+it through `.acky/.gitignore`. Files meant to be shared sit directly in
+`.acky/`: for now that's `plugins.toml` (the project's plugins). A `run.toml`
+left over from run configurations is no longer read; you can delete it.
+
+## Documentation
+
+Keep all project documentation in `docs/`, including this README, plans,
+design notes and contributor guidance. Link new documents from this index
+using relative paths. Agent instructions, memory and handoffs belong in
+the Git-ignored `_ai/` directory at the repository root.
+
+- [Issue status and delivery order](plan.md)
+- [Release document](release.md): website features, hero pictures and the full feature list (draft)
+- [Inline code suggestions](suggestions.md)
+- [Architecture and development workflow](architecture.md)
+- [Third-party licences](third-party-licences.md), including Ghostty and its GPLv3 shell scripts
+- [Visual design](2026-12-12-look-and-feel.md)
+- [Themes](themes.md): making your own, a complete example, fonts
+- [Custom editor design and progress](2026-12-12-editor-widget-design.md)
+- [Original feature designs](2026-12-12-features-plan.md)
+- [Original shell design](2026-12-12-shell-design.md)
+
+## Make targets
+
+    make run          # debug build and run
+    make test         # tests
+    make mcp-test     # drive the real app, without a window, as an MCP client
+    make check        # clippy (warnings as errors), format check, tests
+    make app          # macOS: dist/ackyDevelop.app (icon compiled with Xcode's actool)
+    make dist         # macOS: dist/ackyDevelop.app plus a zip; elsewhere: a tarball
+    make install      # macOS: copy the app to /Applications
+    make icons        # re-render assets/icon-*.png from assets/ackyDevelop.icon
+    make clean        # remove target/ and dist/
+
+`make help` lists everything. The macOS app is ad-hoc signed, so the first
+launch of a copy downloaded from elsewhere may need right-click > Open.

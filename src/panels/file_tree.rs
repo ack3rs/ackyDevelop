@@ -1,0 +1,353 @@
+//! The Project panel's file tree. Folders are read when first expanded and
+//! cached; the refresh button re-reads them.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use egui::{Align2, CornerRadius, FontId, Sense, Ui, vec2};
+use egui_phosphor::regular as icon;
+
+use crate::file_ops::Operation;
+use crate::git::Repo;
+use crate::git::work::Change;
+use crate::{theme, widgets};
+mod menu;
+#[cfg(test)]
+pub use menu::CHECKING;
+
+/// Names never shown in the tree.
+const HIDDEN: &[&str] = &[".git", ".DS_Store", ".idea", "node_modules"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub name: String,
+    pub is_dir: bool,
+}
+
+pub struct FileTree {
+    root: PathBuf,
+    clipboard: Option<menu::Clipboard>,
+    draft: Option<menu::Draft>,
+    confirm: Option<PathBuf>,
+    pub git_enabled: bool,
+    /// The repository, and what has changed in it, while a menu is open.
+    pub git: Option<(Repo, Option<Vec<Change>>)>,
+    pub diff_request: Option<Option<PathBuf>>,
+    /// Git › Rollback Changes… or Show History was picked on a path (#66).
+    pub rollback_request: Option<PathBuf>,
+    pub history_request: Option<PathBuf>,
+    /// A menu opened: the list of changes should be up to date.
+    pub status_request: bool,
+    pub pending: Option<Operation>,
+    expanded: HashSet<PathBuf>,
+    cache: HashMap<PathBuf, Vec<Entry>>,
+}
+
+impl FileTree {
+    pub fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            clipboard: None,
+            draft: None,
+            confirm: None,
+            git_enabled: false,
+            git: None,
+            diff_request: None,
+            rollback_request: None,
+            history_request: None,
+            status_request: false,
+            pending: None,
+            expanded: HashSet::from([root.to_path_buf()]),
+            cache: HashMap::new(),
+        }
+    }
+
+    pub fn refresh(&mut self) {
+        self.cache.clear();
+    }
+
+    fn children(&mut self, dir: &Path) -> &[Entry] {
+        self.cache
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| list(dir))
+    }
+
+    /// Draw the tree. Returns a file the user clicked.
+    pub fn show(&mut self, ui: &mut Ui, active: Option<&Path>) -> Option<PathBuf> {
+        let mut clicked = None;
+        let root = self.root.clone();
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| root.display().to_string());
+        let root_entry = Entry {
+            path: root.clone(),
+            name,
+            is_dir: true,
+        };
+        egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            self.node(ui, &root_entry, 0, active, &mut clicked);
+        });
+        self.confirm_delete(ui);
+        clicked
+    }
+
+    pub fn report_error(&mut self, error: String) -> Option<String> {
+        if let Some(draft) = &mut self.draft {
+            draft.error = Some(error);
+            draft.focus = true;
+            None
+        } else {
+            Some(error)
+        }
+    }
+
+    pub fn applied(&mut self, op: &Operation) {
+        self.refresh();
+        self.draft = None;
+        match op {
+            Operation::Move(old, new) => {
+                self.expanded = self
+                    .expanded
+                    .drain()
+                    .map(|p| crate::file_ops::relocated(&p, old, new).unwrap_or(p))
+                    .collect();
+                if let Some(clip) = &mut self.clipboard
+                    && clip.source.starts_with(old)
+                {
+                    self.clipboard = None;
+                }
+            }
+            Operation::Remove { path, .. } => {
+                self.expanded.retain(|p| !p.starts_with(path));
+                if self
+                    .clipboard
+                    .as_ref()
+                    .is_some_and(|c| c.source.starts_with(path))
+                {
+                    self.clipboard = None;
+                }
+            }
+            Operation::Create(crate::file_ops::Template::Folder, path) => {
+                self.expanded.insert(path.clone());
+            }
+            _ => {}
+        }
+    }
+
+    fn node(
+        &mut self,
+        ui: &mut Ui,
+        entry: &Entry,
+        depth: usize,
+        active: Option<&Path>,
+        clicked: &mut Option<PathBuf>,
+    ) {
+        let open = entry.is_dir && self.expanded.contains(&entry.path);
+        let selected = active == Some(entry.path.as_path());
+        if self
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.anchor == entry.path && d.rename())
+        {
+            self.edit_name(ui, depth);
+        } else {
+            let response = row(ui, entry, depth, open, selected);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &entry.name));
+            if response.clicked() {
+                response.request_focus();
+                if entry.is_dir {
+                    if open {
+                        self.expanded.remove(&entry.path);
+                    } else {
+                        self.expanded.insert(entry.path.clone());
+                    }
+                } else {
+                    *clicked = Some(entry.path.clone());
+                }
+            }
+            if response.has_focus() {
+                self.shortcuts(ui, entry);
+                // Keep typing into a file just opened by click, while the
+                // Project row owns F2 and the destructive Trash shortcut.
+                if !entry.is_dir
+                    && self.draft.is_none()
+                    && ui.input(|i| {
+                        i.events.iter().any(|event| {
+                            matches!(
+                                event,
+                                egui::Event::Text(_)
+                                    | egui::Event::Paste(_)
+                                    | egui::Event::Key { pressed: true, .. }
+                            )
+                        })
+                    })
+                {
+                    response.surrender_focus();
+                    *clicked = Some(entry.path.clone());
+                }
+            }
+            self.status_request |= response.secondary_clicked();
+            response.context_menu(|ui| self.menu(ui, entry, clicked));
+        }
+        if open {
+            if self
+                .draft
+                .as_ref()
+                .is_some_and(|d| d.anchor == entry.path && !d.rename())
+            {
+                self.edit_name(ui, depth + 1);
+            }
+            let children = self.children(&entry.path).to_vec();
+            for child in &children {
+                self.node(ui, child, depth + 1, active, clicked);
+            }
+        }
+    }
+}
+
+fn row(ui: &mut Ui, entry: &Entry, depth: usize, open: bool, selected: bool) -> egui::Response {
+    let c = theme::c();
+    let width = ui.available_width().max(200.0);
+    let (_, rect) = ui.allocate_space(vec2(width, 22.0));
+    // A refresh can reorder rows while a context menu is open.
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("project_row", &entry.path)),
+        Sense::click(),
+    );
+    let painter = ui.painter();
+    if selected || response.has_focus() || response.context_menu_opened() {
+        painter.rect_filled(rect, CornerRadius::same(4), c.accent_fill);
+    } else if response.hovered() {
+        painter.rect_filled(rect, CornerRadius::same(4), c.hover_bg);
+    }
+
+    widgets::tree_guides(painter, rect, rect.left() + 10.0, 14.0, depth);
+    let mut x = rect.left() + 4.0 + depth as f32 * 14.0;
+    let y = rect.center().y;
+    if entry.is_dir {
+        let caret = if open {
+            icon::CARET_DOWN
+        } else {
+            icon::CARET_RIGHT
+        };
+        painter.text(
+            egui::pos2(x + 6.0, y),
+            Align2::CENTER_CENTER,
+            caret,
+            FontId::proportional(11.0),
+            c.text_dim,
+        );
+    }
+    x += 14.0;
+    let icon = if entry.is_dir {
+        crate::file_icons::for_folder(&entry.name, open)
+    } else {
+        crate::file_icons::for_file(&entry.name)
+    };
+    crate::file_icons::paint(painter, egui::pos2(x + 7.0, y), 14.0, icon);
+    x += 20.0;
+    painter.text(
+        egui::pos2(x, y),
+        Align2::LEFT_CENTER,
+        &entry.name,
+        FontId::proportional(13.0),
+        c.project_text,
+    );
+    response
+}
+
+/// A folder's entries: folders first, then files, each sorted case-insensitively.
+pub fn list(dir: &Path) -> Vec<Entry> {
+    let Ok(read) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<Entry> = read
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if HIDDEN.contains(&name.as_str()) {
+                return None;
+            }
+            let path = e.path();
+            // Follows symlinks, so a linked folder shows as a folder.
+            let is_dir = path.is_dir();
+            Some(Entry { path, name, is_dir })
+        })
+        .collect();
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where the rows' guide lines are, as (x, top, bottom).
+    fn guides(tree: &mut FileTree) -> Vec<(i32, i32, i32)> {
+        let ctx = egui::Context::default();
+        let mut shapes = Vec::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                tree.show(ui, None);
+            });
+            shapes = std::mem::take(&mut out.shapes);
+            out.drop_without_applying_deltas();
+        }
+        let mut lines: Vec<_> = shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::LineSegment { points: [a, b], .. } if a.x == b.x => {
+                    Some((a.x as i32, a.y as i32, b.y as i32))
+                }
+                _ => None,
+            })
+            .collect();
+        lines.sort();
+        lines
+    }
+
+    #[test]
+    fn open_folders_have_a_line_down_to_their_last_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("cmd/app")).unwrap();
+        fs::write(root.join("cmd/app/main.go"), "").unwrap();
+        fs::write(root.join("go.mod"), "").unwrap();
+        let mut tree = FileTree::new(root);
+        // Rows: root, cmd, go.mod. Only the root is open.
+        let closed = guides(&mut tree);
+        assert_eq!(closed.len(), 2);
+        assert_eq!(closed[0].0, closed[1].0, "under the root's arrow");
+        assert_eq!(closed[0].2, closed[1].1, "with no gap between rows");
+        // Rows: root, cmd, app, main.go, go.mod.
+        tree.expanded.insert(root.join("cmd"));
+        tree.expanded.insert(root.join("cmd/app"));
+        let open = guides(&mut tree);
+        let x = open[0].0;
+        let at = |i: i32| open.iter().filter(|l| l.0 == x + i * 14).count();
+        assert_eq!([at(0), at(1), at(2)], [4, 2, 1]);
+    }
+
+    #[test]
+    fn lists_folders_first_and_hides_noise() {
+        let dir = std::env::temp_dir().join(format!("acky-tree-test-{}", std::process::id()));
+        fs::create_dir_all(dir.join("web")).unwrap();
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::write(dir.join("main.go"), "").unwrap();
+        fs::write(dir.join("Makefile"), "").unwrap();
+        fs::write(dir.join(".DS_Store"), "").unwrap();
+        let names: Vec<_> = list(&dir).into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["web", "main.go", "Makefile"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

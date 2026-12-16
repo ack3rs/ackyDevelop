@@ -1,0 +1,788 @@
+//! User settings, saved as TOML next to the recent-projects list.
+//! Missing fields fall back to defaults, so old files keep working.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use egui::Color32;
+use serde::{Deserialize, Serialize};
+
+/// The folder for settings and the recent-projects list.
+pub fn config_dir() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    Some(if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/ackyDevelop")
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"))
+            .join("ackydevelop")
+    })
+}
+
+/// settings.toml.
+pub fn settings_file() -> Option<PathBuf> {
+    Some(config_dir()?.join("settings.toml"))
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub appearance: Appearance,
+    pub editor: Editor,
+    pub terminal: Terminal,
+    pub languages: Languages,
+    pub palette: PaletteHistory,
+    pub git: Git,
+    pub suggestions: Suggestions,
+    pub mcp: Mcp,
+    /// Tokens code suggestions have used (kept apart from `suggestions`,
+    /// whose changes restart the request service).
+    pub suggestion_usage: SuggestionUsage,
+    /// Notices closed with their ×, by id ("suggestions-warning").
+    pub dismissed: Vec<String>,
+    /// Your own plugins (#40); a project's are in its `.acky/plugins.toml`.
+    pub plugins: Vec<crate::plugins::Plugin>,
+    /// Seconds before a plugin's command is ended.
+    pub plugin_timeout_secs: u32,
+    /// Project plugin files you've approved, by project folder: the text
+    /// that was approved. A changed file needs approving again.
+    pub approved_plugins: BTreeMap<String, String>,
+    /// Every theme by name (#11). Always has [`DEFAULT_THEME`]. Read by
+    /// [`Settings::from_toml`], which forgives bad values in a theme.
+    #[serde(skip_deserializing)]
+    pub themes: BTreeMap<String, Theme>,
+    /// What was wrong in the file's themes, and the fallback used.
+    #[serde(skip)]
+    pub problems: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            appearance: Appearance::default(),
+            editor: Editor::default(),
+            terminal: Terminal::default(),
+            languages: Languages::default(),
+            palette: PaletteHistory::default(),
+            git: Git::default(),
+            suggestion_usage: SuggestionUsage::default(),
+            dismissed: Vec::new(),
+            plugins: Vec::new(),
+            plugin_timeout_secs: 30,
+            approved_plugins: BTreeMap::new(),
+            suggestions: Suggestions::default(),
+            mcp: Mcp::default(),
+            themes: BTreeMap::from([(DEFAULT_THEME.to_owned(), Theme::default())]),
+            problems: Vec::new(),
+        }
+    }
+}
+
+/// The built-in theme: the signed-off look. Always present.
+pub const DEFAULT_THEME: &str = "Default";
+
+/// The font egui bundles, used when a theme names none or one that isn't
+/// installed.
+pub const BUNDLED_FONT: &str = "Hack";
+
+/// A theme (#11): colours, fonts and spacing for the whole interface.
+/// Editing preferences (tab width, line height) are not part of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Theme {
+    /// Labels, tabs and buttons. An installed font's name, or a path.
+    pub ui_font: String,
+    pub ui_font_size: f32,
+    /// The editor, diffs and other code.
+    pub editor_font: String,
+    pub editor_font_size: f32,
+    pub terminal_font: String,
+    pub terminal_font_size: f32,
+    /// Gap between widgets, [horizontal, vertical], in points.
+    pub item_spacing: [f32; 2],
+    /// Space inside buttons, [horizontal, vertical], in points.
+    pub button_padding: [f32; 2],
+    pub palette: Palette,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            ui_font: BUNDLED_FONT.to_owned(),
+            ui_font_size: 13.0,
+            editor_font: BUNDLED_FONT.to_owned(),
+            editor_font_size: 13.0,
+            terminal_font: BUNDLED_FONT.to_owned(),
+            terminal_font_size: 13.0,
+            item_spacing: [6.0, 4.0],
+            button_padding: [8.0, 3.0],
+            palette: Palette::default(),
+        }
+    }
+}
+
+/// Tokens used by code suggestions, as the endpoint reported them, since
+/// `since` (Unix seconds; 0 = never reset).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SuggestionUsage {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub requests: u64,
+    pub since: u64,
+}
+
+impl SuggestionUsage {
+    pub fn add(&mut self, prompt: u64, completion: u64, requests: u64) {
+        self.prompt_tokens += prompt;
+        self.completion_tokens += completion;
+        self.requests += requests;
+    }
+
+    /// Back to zero, counting from now.
+    pub fn reset(&mut self) {
+        *self = Self {
+            since: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+            ..Self::default()
+        };
+    }
+}
+
+/// Stored only in the user's global settings file.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Suggestions {
+    pub enabled: bool,
+    /// Ask after a pause in typing. Off: only the trigger shortcut asks.
+    pub automatic: bool,
+    pub endpoint: String,
+    pub api_key: String,
+    pub model: String,
+    pub delay_ms: u32,
+    pub trigger_shortcut: String,
+    /// Lines of code sent from before and after the caret. The file's
+    /// package and imports are always sent too.
+    pub lines_before: u32,
+    pub lines_after: u32,
+}
+impl Default for Suggestions {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            automatic: true,
+            endpoint: String::new(),
+            api_key: String::new(),
+            model: String::new(),
+            delay_ms: 650,
+            trigger_shortcut: String::new(),
+            lines_before: 80,
+            lines_after: 20,
+        }
+    }
+}
+impl std::fmt::Debug for Suggestions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Suggestions")
+            .field("enabled", &self.enabled)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The MCP server (#34). The token is kept only here, in your own
+/// settings.toml.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mcp {
+    pub enabled: bool,
+    /// For HTTP, on this computer only.
+    pub port: u16,
+    /// Made the first time the server is turned on.
+    pub token: String,
+}
+impl Default for Mcp {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 47600,
+            token: String::new(),
+        }
+    }
+}
+impl std::fmt::Debug for Mcp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mcp")
+            .field("enabled", &self.enabled)
+            .field("port", &self.port)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Version control (#15).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Git {
+    /// Update Project rebases local commits onto the upstream instead of
+    /// merging (off: merge, GoLand's default).
+    pub rebase_on_update: bool,
+}
+
+/// What the command palette (#9) remembers.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaletteHistory {
+    /// Ids of recently run commands, newest first. Unknown ids (commands
+    /// renamed or removed) are ignored.
+    pub recent: Vec<String>,
+}
+
+impl PaletteHistory {
+    /// Most remembered.
+    const KEEP: usize = 20;
+
+    /// Note that `id` ran: it moves to the front.
+    pub fn ran(&mut self, id: &str) {
+        self.recent.retain(|r| r != id);
+        self.recent.insert(0, id.to_owned());
+        self.recent.truncate(Self::KEEP);
+    }
+}
+
+/// The palette colours. Every other UI shade is derived from these
+/// (see `theme::Colours::from_palette`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Palette {
+    #[serde(with = "hex")]
+    pub text: Color32,
+    #[serde(with = "hex")]
+    pub background: Color32,
+    #[serde(with = "hex")]
+    pub deleted: Color32,
+    #[serde(with = "hex")]
+    pub comments: Color32,
+    #[serde(with = "hex")]
+    pub variables: Color32,
+    #[serde(with = "hex")]
+    pub strings: Color32,
+    #[serde(with = "hex")]
+    pub parameters: Color32,
+    #[serde(with = "hex")]
+    pub cyan: Color32,
+    /// File and folder names in the Project panel. The default matches
+    /// the dim text of the editor's start-up hints ("Search Everywhere").
+    #[serde(with = "hex")]
+    pub project_text: Color32,
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Self {
+            text: Color32::from_rgb(0xFC, 0xFC, 0xFA),
+            background: Color32::from_rgb(0x2D, 0x2A, 0x2E),
+            deleted: Color32::from_rgb(0xFF, 0x61, 0x88),
+            comments: Color32::from_rgb(0xA9, 0xDC, 0x76),
+            variables: Color32::from_rgb(0xAB, 0x9D, 0xF2),
+            strings: Color32::from_rgb(0xFF, 0x66, 0xF0),
+            parameters: Color32::from_rgb(0xFC, 0x98, 0x67),
+            cyan: Color32::from_rgb(0x78, 0xDC, 0xE8),
+            project_text: Color32::from_rgb(0x9F, 0x9E, 0x9E),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Appearance {
+    /// The chosen theme's name.
+    pub theme: String,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            theme: DEFAULT_THEME.to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Editor {
+    pub tab_width: u8,
+    pub insert_spaces: bool,
+    pub wrap_lines: bool,
+    pub nesting_guides: bool,
+    /// Row height as a multiple of the font's line height.
+    pub line_height: f32,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self {
+            tab_width: 4,
+            insert_spaces: false, // gofmt uses tabs
+            wrap_lines: false,
+            nesting_guides: false,
+            line_height: 1.1, // 10% more than the font's own spacing
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Terminal {
+    /// Empty means the login shell from `$SHELL`.
+    pub shell: String,
+    /// Load our shell integration into zsh, bash and fish, so the shell
+    /// reports its folder (new tabs open there) and prompt marks.
+    pub shell_integration: bool,
+    /// Programs may post desktop notifications (OSC 9 / OSC 777) while
+    /// the window is in the background.
+    pub notifications: bool,
+}
+
+impl Default for Terminal {
+    fn default() -> Self {
+        Self {
+            shell: String::new(),
+            shell_integration: true,
+            notifications: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Languages {
+    pub use_gopls: bool,
+    /// Empty means find `gopls` on the PATH.
+    pub gopls_path: String,
+    /// Empty means find `dlv` on the PATH or in ~/go/bin (#30).
+    pub dlv_path: String,
+    pub htmx_completions: bool,
+    pub index_css_classes: bool,
+}
+
+impl Default for Languages {
+    fn default() -> Self {
+        Self {
+            use_gopls: true,
+            gopls_path: String::new(),
+            dlv_path: String::new(),
+            htmx_completions: true,
+            index_css_classes: true,
+        }
+    }
+}
+
+impl Settings {
+    /// When `file` last changed, to notice edits made elsewhere.
+    pub fn modified(file: &Path) -> Option<std::time::SystemTime> {
+        fs::metadata(file).and_then(|m| m.modified()).ok()
+    }
+
+    /// Load `file`. A missing or unreadable file gives the defaults.
+    pub fn load_from(file: &Path) -> Self {
+        let Ok(text) = fs::read_to_string(file) else {
+            return Self::default();
+        };
+        match Self::from_toml(&text) {
+            Ok(settings) => {
+                for problem in &settings.problems {
+                    eprintln!("ackyDevelop: {}: {problem}", file.display());
+                }
+                settings
+            }
+            Err(err) => {
+                eprintln!(
+                    "ackyDevelop: ignoring invalid settings {} (parse offset {:?})",
+                    file.display(),
+                    err.span()
+                );
+                Self::default()
+            }
+        }
+    }
+
+    /// Read a settings file. Themes are forgiving: a bad value in one is
+    /// reported in `problems` and replaced by the default, so it never
+    /// loses the rest of the file. Files from before themes (#11) keep
+    /// their colours and font sizes: they become the Default theme.
+    pub fn from_toml(text: &str) -> Result<Self, toml::de::Error> {
+        let mut table: toml::Table = toml::from_str(text)?;
+        let mut problems = Vec::new();
+        let raw_themes = table.remove("themes");
+        // Before #11: [appearance.palette], appearance.ui_font_size,
+        // editor.font_size and terminal.font_size.
+        let mut take = |section: &str, key: &str| {
+            table
+                .get_mut(section)
+                .and_then(|v| v.as_table_mut())
+                .and_then(|t| t.remove(key))
+        };
+        let old_palette = take("appearance", "palette");
+        let old_sizes = [
+            take("appearance", "ui_font_size"),
+            take("editor", "font_size"),
+            take("terminal", "font_size"),
+        ];
+
+        let mut settings: Self = toml::Value::Table(table).try_into()?;
+        settings.themes.clear();
+        match raw_themes {
+            Some(toml::Value::Table(themes)) => {
+                for (name, value) in themes {
+                    let theme = theme_from(value, &format!("themes.{name}"), &mut problems);
+                    settings.themes.insert(name, theme);
+                }
+            }
+            Some(_) => problems.push("themes should be a table of themes".to_owned()),
+            None => {
+                let mut theme = Theme::default();
+                if let Some(palette) = old_palette {
+                    theme.palette = lenient(palette, "appearance.palette", &mut problems);
+                }
+                let [ui, editor, terminal] = old_sizes.map(|v| v.and_then(|v| size(&v)));
+                theme.ui_font_size = ui.unwrap_or(theme.ui_font_size);
+                theme.editor_font_size = editor.unwrap_or(theme.editor_font_size);
+                theme.terminal_font_size = terminal.unwrap_or(theme.terminal_font_size);
+                settings.themes.insert(DEFAULT_THEME.to_owned(), theme);
+            }
+        }
+        settings.themes.entry(DEFAULT_THEME.to_owned()).or_default();
+        if !settings.themes.contains_key(&settings.appearance.theme) {
+            problems.push(format!(
+                "no theme called “{}”; using {DEFAULT_THEME}",
+                settings.appearance.theme
+            ));
+            settings.appearance.theme = DEFAULT_THEME.to_owned();
+        }
+        settings.problems = problems;
+        Ok(settings)
+    }
+
+    /// The chosen theme.
+    pub fn theme(&self) -> &Theme {
+        self.themes
+            .get(&self.appearance.theme)
+            .or_else(|| self.themes.get(DEFAULT_THEME))
+            .unwrap_or_else(|| default_theme())
+    }
+
+    /// The chosen theme, to change it. Creates it if it's missing.
+    pub fn theme_mut(&mut self) -> &mut Theme {
+        self.themes
+            .entry(self.appearance.theme.clone())
+            .or_default()
+    }
+
+    /// Copy the chosen theme under a new, unused name and choose the copy.
+    pub fn duplicate_theme(&mut self) -> String {
+        let base = format!("{} copy", self.appearance.theme);
+        let mut name = base.clone();
+        let mut n = 2;
+        while self.themes.contains_key(&name) {
+            name = format!("{base} {n}");
+            n += 1;
+        }
+        let copy = self.theme().clone();
+        self.themes.insert(name.clone(), copy);
+        self.appearance.theme = name.clone();
+        name
+    }
+
+    /// Rename the chosen theme. The Default theme keeps its name.
+    pub fn rename_theme(&mut self, to: &str) -> Result<(), String> {
+        let to = to.trim();
+        let from = self.appearance.theme.clone();
+        if from == DEFAULT_THEME {
+            return Err(format!("{DEFAULT_THEME} can't be renamed; duplicate it"));
+        }
+        if to.is_empty() {
+            return Err("A theme needs a name".to_owned());
+        }
+        if to == from {
+            return Ok(());
+        }
+        if self.themes.contains_key(to) {
+            return Err(format!("There's already a theme called “{to}”"));
+        }
+        if let Some(theme) = self.themes.remove(&from) {
+            self.themes.insert(to.to_owned(), theme);
+        }
+        self.appearance.theme = to.to_owned();
+        Ok(())
+    }
+
+    /// Delete the chosen theme (not Default) and go back to Default.
+    pub fn delete_theme(&mut self) {
+        if self.appearance.theme != DEFAULT_THEME {
+            self.themes.remove(&self.appearance.theme);
+            self.appearance.theme = DEFAULT_THEME.to_owned();
+        }
+    }
+
+    pub fn save_to(&self, file: &Path) {
+        if let Some(dir) = file.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        match toml::to_string_pretty(self) {
+            Ok(text) => {
+                if let Err(err) = write_private(file, &text) {
+                    eprintln!("ackyDevelop: could not save {}: {err}", file.display());
+                }
+            }
+            Err(err) => eprintln!("ackyDevelop: could not encode settings: {err}"),
+        }
+    }
+}
+
+/// The file holds keys and tokens, so only its owner may read it.
+fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut out = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(file)?;
+    // One made by an earlier version may be readable by others.
+    out.set_permissions(fs::Permissions::from_mode(0o600))?;
+    out.write_all(text.as_bytes())
+}
+
+fn default_theme() -> &'static Theme {
+    static DEFAULT: std::sync::OnceLock<Theme> = std::sync::OnceLock::new();
+    DEFAULT.get_or_init(Theme::default)
+}
+
+/// An old font size: a number, whole or not.
+fn size(v: &toml::Value) -> Option<f32> {
+    v.as_float()
+        .map(|f| f as f32)
+        .or_else(|| v.as_integer().map(|i| i as f32))
+}
+
+/// One theme from the file, dropping (and reporting) any bad values.
+fn theme_from(value: toml::Value, path: &str, problems: &mut Vec<String>) -> Theme {
+    let toml::Value::Table(mut table) = value else {
+        problems.push(format!("{path} should be a table; using the defaults"));
+        return Theme::default();
+    };
+    let palette = table.remove("palette");
+    let mut theme: Theme = lenient(toml::Value::Table(table), path, problems);
+    if let Some(palette) = palette {
+        theme.palette = lenient(palette, &format!("{path}.palette"), problems);
+    }
+    theme
+}
+
+/// Read `value` as a `T`, keeping every key that reads and reporting the
+/// rest, which keep their defaults.
+fn lenient<T>(value: toml::Value, path: &str, problems: &mut Vec<String>) -> T
+where
+    T: serde::de::DeserializeOwned + Default,
+{
+    if let Ok(t) = value.clone().try_into() {
+        return t;
+    }
+    let toml::Value::Table(table) = value else {
+        problems.push(format!("{path} should be a table; using the defaults"));
+        return T::default();
+    };
+    let mut good = toml::Table::new();
+    for (key, v) in table {
+        let one = toml::Table::from_iter([(key.clone(), v)]);
+        match toml::Value::Table(one.clone()).try_into::<T>() {
+            Ok(_) => good.extend(one),
+            Err(e) => problems.push(format!(
+                "{path}.{key}: {}; using the default",
+                e.message().trim()
+            )),
+        }
+    }
+    toml::Value::Table(good).try_into().unwrap_or_default()
+}
+
+/// Colours as `"#RRGGBB"` strings in the file.
+mod hex {
+    use egui::Color32;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(c: &Color32, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b()))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Color32, D::Error> {
+        let text = String::deserialize(d)?;
+        parse(&text).ok_or_else(|| D::Error::custom(format!("not a #RRGGBB colour: {text}")))
+    }
+
+    pub fn parse(text: &str) -> Option<Color32> {
+        let digits = text.trim().trim_start_matches('#');
+        if digits.len() != 6 {
+            return None;
+        }
+        let v = u32::from_str_radix(digits, 16).ok()?;
+        Some(Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_through_toml() {
+        let mut s = Settings::default();
+        s.theme_mut().palette.strings = Color32::from_rgb(0xFF, 0xD8, 0x66);
+        s.editor.tab_width = 2;
+        s.duplicate_theme();
+        s.theme_mut().editor_font = "Menlo".into();
+        s.theme_mut().item_spacing = [8.0, 6.0];
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert!(text.contains("strings = \"#FFD866\""), "{text}");
+        assert!(text.contains("[themes.\"Default copy\"]"), "{text}");
+        assert_eq!(Settings::from_toml(&text).unwrap(), s);
+    }
+
+    #[test]
+    fn old_files_with_removed_settings_still_load() {
+        // `editor.new_editor` existed until the custom editor became the
+        // only editor (#2 phase 6); existing settings files still have it.
+        let s = Settings::from_toml("[editor]\nfont_size = 16.0\nnew_editor = true\n").unwrap();
+        assert_eq!(s.theme().editor_font_size, 16.0);
+    }
+
+    #[test]
+    fn settings_from_before_themes_become_the_default_theme() {
+        let s = Settings::from_toml(
+            "[appearance]\nui_font_size = 15\n\n[appearance.palette]\nbackground = \"#102030\"\n\n\
+             [editor]\nfont_size = 14.0\ntab_width = 2\n\n[terminal]\nfont_size = 12.0\n",
+        )
+        .unwrap();
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        assert_eq!(s.appearance.theme, DEFAULT_THEME);
+        let t = s.theme();
+        assert_eq!(t.palette.background, Color32::from_rgb(0x10, 0x20, 0x30));
+        assert_eq!(t.palette.text, Palette::default().text);
+        assert_eq!(
+            (t.ui_font_size, t.editor_font_size, t.terminal_font_size),
+            (15.0, 14.0, 12.0)
+        );
+        assert_eq!(s.editor.tab_width, 2);
+        // Saved again, the old keys are gone and it reads back the same.
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert!(!text.contains("[appearance.palette]"), "{text}");
+        assert_eq!(Settings::from_toml(&text).unwrap(), s);
+    }
+
+    #[test]
+    fn missing_fields_use_defaults() {
+        let s = Settings::from_toml("[editor]\ntab_width = 8\n").unwrap();
+        assert_eq!(s.editor.tab_width, 8);
+        assert_eq!(
+            s,
+            Settings {
+                editor: Editor {
+                    tab_width: 8,
+                    ..Editor::default()
+                },
+                ..Settings::default()
+            }
+        );
+        // A theme with only a name and one colour gets every other default.
+        let s = Settings::from_toml(
+            "[appearance]\ntheme = \"Mine\"\n[themes.Mine.palette]\ncyan = \"#00FFFF\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.theme().palette.cyan, Color32::from_rgb(0, 255, 255));
+        assert_eq!(s.theme().editor_font_size, 13.0);
+        assert!(s.themes.contains_key(DEFAULT_THEME));
+    }
+
+    #[test]
+    fn a_bad_theme_falls_back_and_keeps_the_other_settings() {
+        let s = Settings::from_toml(
+            "[appearance]\ntheme = \"Mine\"\n[editor]\ntab_width = 2\n\
+             [themes.Mine]\nui_font_size = \"big\"\neditor_font_size = 15.0\n\
+             [themes.Mine.palette]\ntext = \"red\"\ncyan = \"#00FFFF\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.editor.tab_width, 2);
+        assert_eq!(s.appearance.theme, "Mine");
+        let t = s.theme();
+        assert_eq!(
+            t.palette.text,
+            Palette::default().text,
+            "bad colour → default"
+        );
+        assert_eq!(t.palette.cyan, Color32::from_rgb(0, 255, 255));
+        assert_eq!((t.ui_font_size, t.editor_font_size), (13.0, 15.0));
+        assert_eq!(s.problems.len(), 2, "{:?}", s.problems);
+        assert!(
+            s.problems
+                .iter()
+                .any(|p| p.contains("themes.Mine.palette.text"))
+        );
+        assert!(
+            s.problems
+                .iter()
+                .any(|p| p.contains("themes.Mine.ui_font_size"))
+        );
+
+        // A missing theme falls back to Default.
+        let s = Settings::from_toml("[appearance]\ntheme = \"Gone\"\n").unwrap();
+        assert_eq!(s.appearance.theme, DEFAULT_THEME);
+        assert_eq!(s.problems.len(), 1);
+        assert_eq!(
+            hex::parse("#78dce8"),
+            Some(Color32::from_rgb(0x78, 0xDC, 0xE8))
+        );
+    }
+
+    #[test]
+    fn the_documented_theme_example_loads_cleanly() {
+        let doc = include_str!("../docs/themes.md");
+        let start = doc.find("```toml\n").expect("a TOML example") + 8;
+        let end = start + doc[start..].find("```").unwrap();
+        let s = Settings::from_toml(&doc[start..end]).unwrap();
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        assert_eq!(s.appearance.theme, "Night");
+        let t = s.theme();
+        assert_eq!(t.editor_font, "Menlo");
+        assert_eq!(t.palette.background, Color32::from_rgb(0x1E, 0x2A, 0x38));
+        assert_eq!(t.palette.cyan, Palette::default().cyan);
+    }
+
+    #[test]
+    fn duplicating_renaming_and_deleting_themes() {
+        let mut s = Settings::default();
+        assert_eq!(s.duplicate_theme(), "Default copy");
+        s.theme_mut().palette.background = Color32::from_rgb(1, 2, 3);
+        assert_eq!(
+            s.themes[DEFAULT_THEME],
+            Theme::default(),
+            "original unchanged"
+        );
+        s.appearance.theme = DEFAULT_THEME.into();
+        assert_eq!(s.duplicate_theme(), "Default copy 2");
+        assert!(s.rename_theme("Default copy").is_err(), "name taken");
+        s.rename_theme("Night").unwrap();
+        assert!(s.themes.contains_key("Night") && !s.themes.contains_key("Default copy 2"));
+        s.delete_theme();
+        assert_eq!(s.appearance.theme, DEFAULT_THEME);
+        assert!(!s.themes.contains_key("Night"));
+        assert!(s.rename_theme("X").is_err(), "Default keeps its name");
+        s.delete_theme();
+        assert!(
+            s.themes.contains_key(DEFAULT_THEME),
+            "Default can't be deleted"
+        );
+    }
+}

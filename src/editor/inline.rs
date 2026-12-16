@@ -1,0 +1,722 @@
+//! Per-tab debounce, cancellation and stale-response checks for ghost text.
+use super::EditorCore;
+use crate::{
+    settings::Suggestions,
+    suggestions::{Key, Request, Service},
+};
+
+#[derive(Default)]
+pub struct State {
+    config: Suggestions,
+    service: Option<Service>,
+    key: Option<Key>,
+    due: Option<f64>,
+    requested: bool,
+    triggered: bool,
+    pub text: Option<String>,
+    pub error: Option<String>,
+    reported_error: Option<String>,
+}
+impl State {
+    pub fn configure(&mut self, config: &Suggestions) {
+        if self.config != *config {
+            self.config = config.clone();
+            self.service = None;
+            self.clear();
+            self.key = None;
+            self.error = None;
+            self.reported_error = None;
+        }
+    }
+    pub fn clear(&mut self) {
+        if let Some(service) = &self.service {
+            service.request(None);
+        }
+        self.requested = false;
+        self.triggered = false;
+        self.text = None;
+        self.due = None;
+    }
+    /// `path` is the file relative to the project, for the model's context.
+    pub fn update(
+        &mut self,
+        ui: &egui::Ui,
+        core: &EditorCore,
+        eligible: bool,
+        language: &str,
+        path: &str,
+    ) {
+        let now = ui.input(|i| i.time);
+        let triggered = std::mem::take(&mut self.triggered);
+        let key = Key {
+            version: core.buffer.version(),
+            caret: core.primary().head,
+        };
+        let changed = self.key != Some(key);
+        let edited = self.key.is_some_and(|old| old.version != key.version);
+        if changed {
+            self.clear();
+            self.key = Some(key);
+            if edited && self.config.automatic {
+                self.due = Some(now + f64::from(self.config.delay_ms.min(10_000)) / 1000.0);
+                self.error = None;
+            }
+        }
+        if triggered {
+            self.due = Some(now);
+        }
+        if !eligible || !self.config.enabled {
+            self.clear();
+            return;
+        }
+        if self.config.endpoint.trim().is_empty() || self.config.model.trim().is_empty() {
+            self.clear();
+            self.error =
+                Some("Configure an endpoint and model in Settings › Code Suggestions".into());
+            return;
+        }
+        if let Err(e) = shortcut(&self.config.trigger_shortcut) {
+            self.clear();
+            self.error = Some(e);
+            return;
+        }
+        if let Some(due) = self.due {
+            if now < due {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(due - now));
+            } else {
+                self.due = None;
+                let window = context(
+                    core.buffer.rope(),
+                    key.caret,
+                    self.config.lines_before as usize,
+                    self.config.lines_after as usize,
+                    language,
+                );
+                let service = self
+                    .service
+                    .get_or_insert_with(|| Service::new(self.config.clone(), ui.ctx().clone()));
+                self.requested = true;
+                service.request(Some(Request {
+                    key,
+                    language: language.into(),
+                    path: path.into(),
+                    header: window.header,
+                    before: window.before,
+                    after: window.after,
+                }));
+            }
+        }
+        if let Some(service) = &self.service {
+            while let Ok(reply) = service.replies.try_recv() {
+                if self.requested && reply.key == key {
+                    self.requested = false;
+                    match reply.result {
+                        Ok(text) => {
+                            let (before, after) = line_around(core, key.caret);
+                            let text = fit(&text, &before, &after);
+                            self.text = (!text.trim().is_empty()).then_some(text);
+                            self.error = None;
+                            self.reported_error = None;
+                        }
+                        Err(error) => self.error = Some(error),
+                    }
+                }
+            }
+        }
+    }
+    pub fn trigger(&mut self, event: &egui::Event, now: f64) -> bool {
+        if !self.config.enabled {
+            return false;
+        }
+        let Ok(Some(shortcut)) = shortcut(&self.config.trigger_shortcut) else {
+            return false;
+        };
+        if let egui::Event::Key {
+            key,
+            physical_key,
+            modifiers,
+            pressed: true,
+            repeat: false,
+        } = event
+            && shortcut_pressed(shortcut, *key, *physical_key, *modifiers)
+        {
+            self.clear();
+            self.due = Some(now);
+            self.triggered = true;
+            return true;
+        }
+        false
+    }
+
+    pub fn take_error(&mut self) -> Option<String> {
+        if !self.config.enabled {
+            return None;
+        }
+        let error = self.error.as_ref()?;
+        if self.reported_error.as_ref() == Some(error) {
+            return None;
+        }
+        self.reported_error = Some(error.clone());
+        Some(error.clone())
+    }
+
+    pub fn accept(&mut self, core: &mut EditorCore) -> bool {
+        if self.key
+            != Some(Key {
+                version: core.buffer.version(),
+                caret: core.primary().head,
+            })
+            || core.selections.len() != 1
+            || !core.primary().is_empty()
+        {
+            self.clear();
+            return false;
+        }
+        let Some(text) = self.text.take() else {
+            return false;
+        };
+        self.clear();
+        let at = core.primary().head;
+        core.replace_ranges(&[(at..at, text)], Some(0));
+        true
+    }
+}
+
+/// The trigger shortcut from Settings: None when empty. It must use Cmd,
+/// Ctrl or Alt, or it would fire while typing.
+fn shortcut(text: &str) -> Result<Option<egui::KeyboardShortcut>, String> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    let shortcut = crate::commands::egui_shortcut(text).ok_or_else(|| {
+        format!("Suggestion shortcut “{text}” isn't a shortcut; try Cmd+? or Cmd+Alt+Space")
+    })?;
+    let m = shortcut.modifiers;
+    if !(m.command || m.mac_cmd || m.ctrl || m.alt) {
+        return Err(format!(
+            "Suggestion shortcut “{text}” needs Cmd, Ctrl or Alt, or it would fire while you type"
+        ));
+    }
+    Ok(Some(shortcut))
+}
+
+/// Whether a key press is `shortcut`. Shifted punctuation is reported
+/// either as itself or as its unshifted key with Shift, depending on the
+/// platform and other modifiers: Cmd+? may arrive as Cmd+Shift+/.
+fn shortcut_pressed(
+    shortcut: egui::KeyboardShortcut,
+    key: egui::Key,
+    physical: Option<egui::Key>,
+    modifiers: egui::Modifiers,
+) -> bool {
+    use egui::Key;
+    if !modifiers.matches_logically(shortcut.modifiers) {
+        return false;
+    }
+    let shifted = |k: Key| match k {
+        Key::Questionmark => Some(Key::Slash),
+        Key::Plus => Some(Key::Equals),
+        Key::Colon => Some(Key::Semicolon),
+        Key::Pipe => Some(Key::Backslash),
+        _ => None,
+    };
+    key == shortcut.logical_key
+        || shifted(shortcut.logical_key)
+            .is_some_and(|base| modifiers.shift && (key == base || physical == Some(base)))
+}
+
+/// What's sent around the caret.
+#[derive(Debug, PartialEq)]
+struct Window {
+    header: String,
+    before: String,
+    after: String,
+}
+
+/// At most this many characters of each part, whatever the line counts
+/// (a minified line or a generated file can't blow the budget).
+const MAX_BEFORE: usize = 12_000;
+const MAX_AFTER: usize = 4_000;
+const MAX_HEADER: usize = 4_000;
+
+/// `lines_before` whole lines up to the caret (plus the caret line's start),
+/// the rest of the caret line and `lines_after` lines after it, and the
+/// file's package and imports when they're above that window.
+fn context(
+    text: &ropey::Rope,
+    caret: usize,
+    lines_before: usize,
+    lines_after: usize,
+    language: &str,
+) -> Window {
+    let line = text.char_to_line(caret);
+    let first = line.saturating_sub(lines_before);
+    let last = (line + lines_after).min(text.len_lines().saturating_sub(1));
+    let start = text.line_to_char(first);
+    let end = text.line_to_char(last) + text.line(last).len_chars();
+    let tail = |s: String, max: usize| {
+        let n = s.chars().count();
+        if n > max {
+            s.chars().skip(n - max).collect()
+        } else {
+            s
+        }
+    };
+    let head = |s: String, max: usize| s.chars().take(max).collect::<String>();
+    Window {
+        header: head(header(text, first, language), MAX_HEADER),
+        before: tail(text.slice(start..caret).to_string(), MAX_BEFORE),
+        after: head(text.slice(caret..end).to_string(), MAX_AFTER),
+    }
+}
+
+/// The file's package clause and imports (Go), or import lines
+/// (JavaScript), from the lines above `until`. Empty for other languages
+/// and when the window already starts at the top.
+fn header(text: &ropey::Rope, until: usize, language: &str) -> String {
+    let go = language == "Go";
+    let js = language == "JavaScript";
+    if until == 0 || !(go || js) {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut in_block = false;
+    for line in text.lines().take(until.min(400)) {
+        let line = line.to_string();
+        let t = line.trim();
+        let keep = if in_block {
+            if (go && t.starts_with(')')) || (js && (t.contains(" from ") || t.ends_with(';'))) {
+                in_block = false;
+            }
+            true
+        } else if t.is_empty() || t.starts_with("//") || t.starts_with("/*") || t.starts_with('*') {
+            false
+        } else if go && t.starts_with("package ") {
+            true
+        } else if go && t.starts_with("import") {
+            in_block = t.ends_with('(');
+            true
+        } else if js && t.starts_with("import") {
+            in_block = !(t.contains(" from ")
+                || t.ends_with(';')
+                || t.starts_with("import \"")
+                || t.starts_with("import '"));
+            true
+        } else if js && (t.starts_with("\"use strict") || t.starts_with("'use strict")) {
+            false
+        } else {
+            // The first real code: the header is over.
+            break;
+        };
+        if keep {
+            out.push_str(&line);
+        }
+    }
+    out
+}
+
+/// The caret's line: the text before the caret and after it.
+fn line_around(core: &EditorCore, caret: usize) -> (String, String) {
+    let rope = core.buffer.rope();
+    let line = rope.char_to_line(caret);
+    let start = rope.line_to_char(line);
+    let end = start + rope.line(line).len_chars();
+    let after: String = rope
+        .slice(caret..end)
+        .chars()
+        .take_while(|c| *c != '\n' && *c != '\r')
+        .collect();
+    (rope.slice(start..caret).to_string(), after)
+}
+
+fn word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Fit a model's answer to the caret: models often repeat what's already
+/// typed ("environment.VERSION = VERSION" after "environment.VER") or the
+/// closing text after the caret. Drop the longest start of the answer that
+/// repeats the end of the line before the caret, when that repeat starts
+/// on a word boundary (the current word, or more); and drop an end of the
+/// answer that repeats punctuation already after the caret.
+fn fit(answer: &str, before: &str, after: &str) -> String {
+    let answer_chars: Vec<char> = answer.chars().collect();
+    let line: Vec<char> = before.chars().collect();
+    let mut skip = 0;
+    for k in (1..=answer_chars.len().min(line.len())).rev() {
+        let start = line.len() - k;
+        let at_boundary = start == 0 || !word_char(line[start - 1]) || !word_char(line[start]);
+        if at_boundary && line[start..] == answer_chars[..k] {
+            skip = k;
+            break;
+        }
+    }
+    // Indented answers repeating the whole line, indentation and all, are
+    // covered above; an answer that repeats it without the indentation
+    // is too.
+    if skip == 0 {
+        let trimmed: Vec<char> = before.trim_start().chars().collect();
+        if !trimmed.is_empty() && answer_chars.starts_with(&trimmed) {
+            skip = trimmed.len();
+        }
+    }
+    let rest: Vec<char> = answer_chars[skip..].to_vec();
+    let tail: Vec<char> = after.chars().collect();
+    let mut cut = 0;
+    for k in (1..=rest.len().min(tail.len())).rev() {
+        let repeated = &tail[..k];
+        if rest[rest.len() - k..] == *repeated && repeated.iter().all(|c| !word_char(*c)) {
+            cut = k;
+            break;
+        }
+    }
+    rest[..rest.len() - cut].iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::{
+        selection::Selection,
+        view::{self, ViewState},
+    };
+    use egui::{Event, Key, Modifiers};
+    fn frame(
+        ctx: &egui::Context,
+        core: &mut EditorCore,
+        state: &mut ViewState,
+        time: f64,
+        events: Vec<Event>,
+    ) {
+        let input = egui::RawInput {
+            time: Some(time),
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(500., 300.),
+            )),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            view::show(
+                ui,
+                901,
+                core,
+                state,
+                crate::highlight::Lang::Plain,
+                egui::FontId::monospace(13.),
+                true,
+            );
+        })
+        .drop_without_applying_deltas();
+    }
+    fn key(key: Key) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+    #[test]
+    fn http_ghost_does_not_edit_until_tab_and_undo_restores_caret() {
+        let (endpoint, wire, server) = crate::suggestions::tests::mock();
+        let ctx = egui::Context::default();
+        let mut core = EditorCore::new("αtail", Default::default());
+        core.set_cursor(Selection::cursor(1), false);
+        let mut state = ViewState::default();
+        state.inline.configure(&Suggestions {
+            enabled: true,
+            endpoint,
+            api_key: "fixture-key".into(),
+            model: "fixture-model".into(),
+            ..Default::default()
+        });
+        frame(&ctx, &mut core, &mut state, 0., vec![]);
+        frame(&ctx, &mut core, &mut state, 0.1, vec![]);
+        frame(
+            &ctx,
+            &mut core,
+            &mut state,
+            0.2,
+            vec![Event::Text(" ".into())],
+        );
+        assert!(wire.try_recv().is_err(), "debounced");
+        frame(&ctx, &mut core, &mut state, 1., vec![]);
+        let request = wire
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+        assert_eq!(request["model"], "fixture-model");
+        let context: serde_json::Value =
+            serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(context["before_caret"], "α ");
+        assert_eq!(context["after_caret"], "tail");
+        for i in 0..100 {
+            frame(&ctx, &mut core, &mut state, 1.1 + i as f64 * 0.01, vec![]);
+            if state.inline.text.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        server.join().unwrap();
+        assert_eq!(state.inline.text.as_deref(), Some("suggested()"));
+        assert_eq!(core.text(), "α tail");
+        frame(&ctx, &mut core, &mut state, 3., vec![key(Key::Tab)]);
+        assert_eq!(core.text(), "α suggested()tail");
+        core.undo();
+        assert_eq!(core.text(), "α tail");
+        assert_eq!(core.primary().head, 2);
+    }
+    /// Type `typed` into an empty tab, let the mock endpoint answer with
+    /// `answer`, press Tab and return the text.
+    fn accept_answer(typed: &str, after: &str, answer: &str) -> String {
+        let (endpoint, _wire, server) = crate::suggestions::tests::mock_reply(answer);
+        let ctx = egui::Context::default();
+        let mut core = EditorCore::new(after, Default::default());
+        let mut state = ViewState::default();
+        state.inline.configure(&Suggestions {
+            enabled: true,
+            endpoint,
+            api_key: "fixture-key".into(),
+            model: "fixture-model".into(),
+            ..Default::default()
+        });
+        frame(&ctx, &mut core, &mut state, 0., vec![]);
+        frame(
+            &ctx,
+            &mut core,
+            &mut state,
+            0.1,
+            vec![Event::Text(typed.into())],
+        );
+        for i in 0..200 {
+            frame(&ctx, &mut core, &mut state, 1.0 + i as f64 * 0.01, vec![]);
+            if state.inline.text.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        server.join().unwrap();
+        frame(&ctx, &mut core, &mut state, 5., vec![key(Key::Tab)]);
+        core.text()
+    }
+
+    #[test]
+    fn a_model_repeating_what_was_typed_inserts_only_the_rest() {
+        // Ackers' case: "environment.VER" with the whole line suggested.
+        assert_eq!(
+            accept_answer("environment.VER", "", "environment.VERSION = VERSION"),
+            "environment.VERSION = VERSION"
+        );
+        // Just the word being typed repeated.
+        assert_eq!(
+            accept_answer("environment.VER", "", "VERSION = VERSION"),
+            "environment.VERSION = VERSION"
+        );
+        // A clean answer is left alone.
+        assert_eq!(
+            accept_answer("environment.VER", "", "SION = VERSION"),
+            "environment.VERSION = VERSION"
+        );
+    }
+
+    #[test]
+    fn trigger_shortcuts_need_a_modifier_and_match_shifted_keys() {
+        assert_eq!(shortcut(""), Ok(None));
+        assert!(shortcut("?").unwrap_err().contains("needs Cmd"));
+        assert!(shortcut("cmd+nonsense").is_err());
+        let s = shortcut("cmd+?").unwrap().unwrap();
+        let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        // As "?" or as Shift+/; plain "?" while typing never matches.
+        assert!(shortcut_pressed(s, Key::Questionmark, None, cmd_shift));
+        assert!(shortcut_pressed(s, Key::Slash, Some(Key::Slash), cmd_shift));
+        assert!(!shortcut_pressed(
+            s,
+            Key::Questionmark,
+            None,
+            Modifiers::SHIFT
+        ));
+        assert!(!shortcut_pressed(s, Key::Slash, None, Modifiers::COMMAND));
+    }
+
+    #[test]
+    fn manual_only_waits_for_the_shortcut() {
+        let (endpoint, wire, server) = crate::suggestions::tests::mock();
+        let ctx = egui::Context::default();
+        let mut core = EditorCore::new("", Default::default());
+        let mut state = ViewState::default();
+        state.inline.configure(&Suggestions {
+            enabled: true,
+            automatic: false,
+            endpoint,
+            api_key: "fixture-key".into(),
+            model: "fixture-model".into(),
+            delay_ms: 0,
+            trigger_shortcut: "cmd+?".into(),
+            ..Default::default()
+        });
+        frame(&ctx, &mut core, &mut state, 0., vec![]);
+        frame(
+            &ctx,
+            &mut core,
+            &mut state,
+            0.1,
+            vec![Event::Text("x".into())],
+        );
+        frame(&ctx, &mut core, &mut state, 2., vec![]);
+        assert!(wire.try_recv().is_err(), "no automatic request");
+        frame(
+            &ctx,
+            &mut core,
+            &mut state,
+            2.1,
+            vec![Event::Key {
+                key: Key::Slash,
+                physical_key: Some(Key::Slash),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND | Modifiers::SHIFT,
+            }],
+        );
+        wire.recv_timeout(std::time::Duration::from_secs(3))
+            .expect("the shortcut asks");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn context_is_lines_around_the_caret_plus_the_header() {
+        let mut go = String::from("package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\n");
+        for i in 0..50 {
+            go.push_str(&format!("// line {i}\n"));
+        }
+        let text = ropey::Rope::from_str(&go);
+        // The caret mid "// line 30".
+        let line = 7 + 30;
+        let caret = text.line_to_char(line) + 4;
+        let w = context(&text, caret, 5, 2, "Go");
+        assert_eq!(w.header, "package main\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n");
+        assert!(w.before.starts_with("// line 25\n"), "{:?}", w.before);
+        assert!(w.before.ends_with("// l"), "{:?}", w.before);
+        assert_eq!(w.after, "ine 30\n// line 31\n// line 32\n");
+        // A window from the top already has the header: not sent twice.
+        assert_eq!(context(&text, caret, 100, 0, "Go").header, "");
+        // Other languages have no header; JavaScript keeps its imports.
+        assert_eq!(context(&text, caret, 5, 2, "Plain Text").header, "");
+        let js = ropey::Rope::from_str(
+            "import a from \"a\";\nimport {\n  b,\n} from \"b\";\nconst x = 1;\nx;\nx;\n",
+        );
+        assert_eq!(
+            context(&js, js.line_to_char(6), 1, 0, "JavaScript").header,
+            "import a from \"a\";\nimport {\n  b,\n} from \"b\";\n"
+        );
+        // Huge lines are capped.
+        let wide = ropey::Rope::from_str(&"x".repeat(50_000));
+        let w = context(&wide, 50_000, 80, 20, "Go");
+        assert_eq!(w.before.chars().count(), MAX_BEFORE);
+    }
+
+    #[test]
+    fn fitting_answers_to_the_line() {
+        // The whole line again, with or without its indentation.
+        assert_eq!(fit("\tx := f(a)", "\tx := f(", ""), "a)");
+        assert_eq!(fit("x := f(a)", "\tx := f(", ""), "a)");
+        // Closing text already after the caret isn't doubled.
+        assert_eq!(fit("\"hi\")", "fmt.Println(", ")"), "\"hi\"");
+        // A repeat that starts mid-word is a real continuation: "VER" +
+        // "ERSION" isn't "VER" repeated.
+        assert_eq!(fit("ERSION", "VER", ""), "ERSION");
+        // Letters after the caret are never trimmed from the answer.
+        assert_eq!(fit("name", "", "e"), "name");
+        assert_eq!(fit("", "abc", ""), "");
+    }
+
+    #[test]
+    fn optional_shortcut_requests_without_waiting_for_delay() {
+        let (endpoint, wire, server) = crate::suggestions::tests::mock();
+        let ctx = egui::Context::default();
+        let mut core = EditorCore::new("", Default::default());
+        let mut state = ViewState::default();
+        state.inline.configure(&Suggestions {
+            enabled: true,
+            endpoint,
+            api_key: "fixture-key".into(),
+            model: "fixture-model".into(),
+            delay_ms: 10_000,
+            trigger_shortcut: "Cmd+Alt+Space".into(),
+            ..Default::default()
+        });
+        frame(&ctx, &mut core, &mut state, 0., vec![]);
+        frame(&ctx, &mut core, &mut state, 0.1, vec![]);
+        frame(
+            &ctx,
+            &mut core,
+            &mut state,
+            0.2,
+            vec![Event::Text(" ".into())],
+        );
+        frame(&ctx, &mut core, &mut state, 1., vec![]);
+        assert!(wire.try_recv().is_err());
+        frame(
+            &ctx,
+            &mut core,
+            &mut state,
+            1.1,
+            vec![Event::Key {
+                key: Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND | Modifiers::ALT,
+            }],
+        );
+        wire.recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(core.text(), " ");
+    }
+
+    #[test]
+    fn dismiss_and_configuration_changes_discard_preview() {
+        let mut core = EditorCore::new("x", Default::default());
+        let mut state = State {
+            key: Some(crate::suggestions::Key {
+                version: core.buffer.version(),
+                caret: core.primary().head,
+            }),
+            text: Some("y".into()),
+            ..Default::default()
+        };
+        state.clear();
+        assert!(!state.accept(&mut core));
+        assert_eq!(core.text(), "x");
+        state.text = Some("old".into());
+        state.configure(&Suggestions {
+            enabled: true,
+            model: "other".into(),
+            ..Default::default()
+        });
+        assert!(state.text.is_none());
+    }
+}
+
+#[cfg(test)]
+mod stale_tests {
+    use super::*;
+    #[test]
+    fn edits_and_movement_refuse_old_text() {
+        let mut core = EditorCore::new("first", Default::default());
+        let mut state = State {
+            key: Some(Key {
+                version: core.buffer.version(),
+                caret: core.primary().head,
+            }),
+            text: Some("old answer".into()),
+            ..Default::default()
+        };
+        core.insert("new");
+        assert!(!state.accept(&mut core));
+        assert!(!core.text().contains("old answer"));
+    }
+}

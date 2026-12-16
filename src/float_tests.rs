@@ -1,0 +1,522 @@
+//! Floating bottom tabs (#57). Other app tests draw extra windows inside the
+//! main one; these give each its own input, focus and contents, as macOS
+//! does.
+
+use std::cell::{Cell, RefCell};
+
+use egui::{FullOutput, ImmediateViewport};
+
+use super::*;
+
+struct Window {
+    id: ViewportId,
+    title: String,
+    nodes: Vec<(accesskit::NodeId, accesskit::Node)>,
+    /// For its next frame.
+    events: Vec<Event>,
+    close: bool,
+    drawn: bool,
+}
+
+thread_local! {
+    static WINDOWS: RefCell<Vec<Window>> = const { RefCell::new(Vec::new()) };
+    static FOCUSED: Cell<Option<ViewportId>> = const { Cell::new(None) };
+    static TIME: Cell<f64> = const { Cell::new(0.0) };
+    /// Every command sent to a window this frame.
+    static COMMANDS: RefCell<Vec<(ViewportId, ViewportCommand)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The window with keyboard focus, if it isn't the main one.
+pub(super) fn focused() -> Option<ViewportId> {
+    FOCUSED.get()
+}
+
+pub(super) fn before_frame(time: f64) {
+    TIME.set(time);
+    COMMANDS.take();
+    WINDOWS.with_borrow_mut(|all| all.iter_mut().for_each(|w| w.drawn = false));
+}
+
+pub(super) fn after_frame(out: &FullOutput) {
+    note_commands(out);
+    WINDOWS.with_borrow_mut(|all| all.retain(|w| w.drawn));
+    let gone = |id| WINDOWS.with_borrow(|all| all.iter().all(|w| w.id != id));
+    if focused().is_some_and(gone) {
+        FOCUSED.set(None);
+    }
+    // Focus moves when the app asks, like a real window.
+    for (id, command) in COMMANDS.with_borrow(Clone::clone) {
+        if command == ViewportCommand::Focus {
+            FOCUSED.set((id != ViewportId::ROOT).then_some(id));
+        }
+    }
+}
+
+fn note_commands(out: &FullOutput) {
+    COMMANDS.with_borrow_mut(|all| {
+        for (id, v) in &out.viewport_output {
+            all.extend(v.commands.iter().map(|c| (*id, c.clone())));
+        }
+    });
+}
+
+fn render(ctx: &egui::Context, mut window: ImmediateViewport<'_>) {
+    let id = window.ids.this;
+    let title = window.builder.title.clone().unwrap_or_default();
+    let (events, close) = WINDOWS.with_borrow_mut(|all| {
+        if !all.iter().any(|w| w.id == id) {
+            all.push(Window {
+                id,
+                title: String::new(),
+                nodes: Vec::new(),
+                events: Vec::new(),
+                close: false,
+                drawn: false,
+            });
+        }
+        let w = all.iter_mut().find(|w| w.id == id).unwrap();
+        assert!(!w.drawn, "“{title}” drawn twice in a frame");
+        w.drawn = true;
+        w.title = title;
+        (std::mem::take(&mut w.events), std::mem::take(&mut w.close))
+    });
+    let mut input = RawInput {
+        viewport_id: id,
+        screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(700., 400.))),
+        time: Some(TIME.get()),
+        events,
+        ..Default::default()
+    };
+    input.viewports.entry(ViewportId::ROOT).or_default().focused = Some(focused().is_none());
+    let info = input.viewports.entry(id).or_default();
+    info.focused = Some(focused() == Some(id));
+    if close {
+        info.events.push(ViewportEvent::Close);
+    }
+    let out = ctx.run_ui(input, |ui| (window.viewport_ui_cb)(ui));
+    note_commands(&out);
+    let nodes = out.platform_output.accesskit_update.as_ref();
+    let nodes = nodes.map(|u| u.nodes.clone()).unwrap_or_default();
+    WINDOWS.with_borrow_mut(|all| all.iter_mut().find(|w| w.id == id).unwrap().nodes = nodes);
+    out.drop_without_applying_deltas();
+}
+
+fn titles() -> Vec<String> {
+    WINDOWS.with_borrow(|all| all.iter().map(|w| w.title.clone()).collect())
+}
+
+fn with_window<T>(title: &str, f: impl FnOnce(&mut Window) -> T) -> T {
+    WINDOWS.with_borrow_mut(|all| {
+        let w = all.iter_mut().find(|w| w.title == title);
+        f(w.unwrap_or_else(|| panic!("no “{title}” window")))
+    })
+}
+
+fn is_focused(title: &str) -> bool {
+    focused() == Some(with_window(title, |w| w.id))
+}
+
+fn enter() -> Event {
+    Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+impl Harness {
+    /// With separate windows.
+    fn windowed(name: &str, files: &[(&str, &str)]) -> Self {
+        let h = Self::with_files(name, files);
+        egui::Context::set_immediate_viewport_renderer(render);
+        h.ctx.set_embed_viewports(false);
+        h
+    }
+
+    /// Where a tab is in the bottom strip (the title bar has a Debug too).
+    fn strip(&self, label: &str) -> Option<accesskit::Rect> {
+        let tabs = self.nodes.iter().filter(|(_, n)| {
+            n.role() == accesskit::Role::Button && n.label().or(n.value()) == Some(label)
+        });
+        tabs.filter_map(|(_, n)| n.bounds()).find(|b| b.y0 > 100.0)
+    }
+
+    /// Right-click a tab and choose Float.
+    fn float(&mut self, label: &str) {
+        self.settle();
+        let b = self
+            .strip(label)
+            .unwrap_or_else(|| panic!("no {label} tab"));
+        let pos = pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32);
+        for pressed in [true, false] {
+            self.frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        self.settle();
+        self.click("Float");
+        for _ in 0..4 {
+            self.frame(vec![]);
+        }
+    }
+
+    /// Send events to a floating window.
+    fn window(&mut self, title: &str, events: Vec<Event>) {
+        with_window(title, |w| w.events.extend(events));
+        self.frame(vec![]);
+        self.frame(vec![]);
+    }
+
+    /// Press the button in a floating window whose label contains `label`.
+    fn window_click(&mut self, title: &str, label: &str) {
+        let node = with_window(title, |w| {
+            let pressable = [accesskit::Role::Button, accesskit::Role::CheckBox];
+            let label_of = |n: &accesskit::Node| {
+                let l = n.label().or(n.value()).unwrap_or_default().to_owned();
+                pressable.contains(&n.role()).then_some(l)
+            };
+            let exact = |(_, n): &&(_, _)| label_of(n).as_deref() == Some(label);
+            let part = |(_, n): &&(_, _)| label_of(n).is_some_and(|l| l.contains(label));
+            let found = w.nodes.iter().find(exact);
+            found.or(w.nodes.iter().find(part)).map(|(id, _)| *id)
+        });
+        let request = accesskit::ActionRequest {
+            action: accesskit::Action::Click,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: node.unwrap_or_else(|| panic!("no “{label}” in “{title}”")),
+            data: None,
+        };
+        self.window(title, vec![Event::AccessKitActionRequest(request)]);
+    }
+
+    fn focus(&mut self, title: Option<&str>) {
+        FOCUSED.set(title.map(|t| with_window(t, |w| w.id)));
+        self.frame(vec![]);
+        self.frame(vec![]);
+    }
+
+    /// Terminals running `cat`, which repeats each line.
+    fn cats(&mut self, names: &[&str]) -> Vec<u64> {
+        let ctx = self.ctx.clone();
+        let settings = self.app.settings.terminal.clone();
+        let mut ids = Vec::new();
+        for name in names {
+            let term = &mut self.ws().terminal;
+            ids.push(term.open_session(&ctx, name, None, Some("cat"), &settings));
+        }
+        self.ws().layout.show_bottom(BottomTool::Terminal);
+        self.frame(vec![]);
+        ids
+    }
+
+    fn close_other_terminals(&mut self, keep: &[u64]) {
+        let ids: Vec<u64> = self.ws().terminal.tabs.iter().map(|t| t.id).collect();
+        for id in ids.into_iter().filter(|id| !keep.contains(id)) {
+            self.ws().terminal.close(id);
+        }
+        self.frame(vec![]);
+    }
+}
+
+#[test]
+fn a_tool_tab_floats_and_comes_back_to_its_place() {
+    let mut h = Harness::windowed("float-tool", &[]);
+    for tool in [BottomTool::Find, BottomTool::Problems, BottomTool::Debug] {
+        h.ws().layout.show_bottom(tool);
+    }
+    h.ws().search.query.text = "needle".into();
+    h.ws().layout.show_bottom(BottomTool::Problems);
+    h.float("Errors");
+    assert_eq!(titles(), ["Errors"]);
+    assert!(!h.has_button("Errors"), "gone from the strip");
+    assert_eq!(h.ws().layout.bottom, Some(BottomTool::Debug), "neighbour");
+    h.float("Find in Files");
+    assert_eq!(titles(), ["Errors", "Find in Files"], "several at once");
+    assert_eq!(h.ws().layout.bottom, Some(BottomTool::Debug), "not shown");
+    for _ in 0..2 {
+        h.window_click("Errors", "Reattach");
+        assert_eq!(titles(), ["Find in Files"]);
+        assert_eq!(h.ws().layout.bottom, Some(BottomTool::Problems), "selected");
+        assert_eq!(focused(), None, "the main window comes forward");
+        h.float("Errors");
+        h.ws().layout.show_bottom(BottomTool::Debug);
+        assert_eq!(titles(), ["Find in Files", "Errors"], "no duplicates");
+    }
+    h.window_click("Errors", "Reattach");
+    h.window_click("Find in Files", "Reattach");
+    let tabs = [BottomTool::Find, BottomTool::Problems, BottomTool::Debug];
+    assert_eq!(h.ws().layout.tools, tabs, "in their old places");
+    assert_eq!(h.ws().search.query.text, "needle");
+}
+
+#[test]
+fn floating_the_last_tab_hides_the_panel_and_closing_its_window_brings_it_back() {
+    let mut h = Harness::windowed("float-last", &[]);
+    let ids = h.cats(&["solo"]);
+    h.close_other_terminals(&ids);
+    h.float("solo");
+    assert_eq!(h.ws().layout.bottom, None);
+    assert_eq!(titles(), ["solo"]);
+    // The red button doesn't end the program.
+    with_window("solo", |w| w.close = true);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(titles().is_empty());
+    assert_eq!(h.ws().layout.bottom, Some(BottomTool::Terminal));
+    assert!(h.has_button("solo"));
+    assert!(h.tab_exit("solo").is_none());
+    assert_eq!(h.ws().terminal.tabs.len(), 1);
+    // ⌃` brings a floating terminal forward when that's all there is,
+    // and from there goes back to the editor.
+    h.float("solo");
+    h.focus(None);
+    h.menu(Cmd::ToggleTerminal);
+    h.frame(vec![]);
+    assert!(is_focused("solo"));
+    assert_eq!(h.ws().layout.bottom, None);
+    h.menu(Cmd::ToggleTerminal);
+    h.frame(vec![]);
+    assert_eq!(focused(), None);
+    assert_eq!(titles(), ["solo"]);
+    // A new terminal opens in the panel.
+    h.menu(Cmd::NewTerminal);
+    h.frame(vec![]);
+    assert_eq!(h.ws().layout.bottom, Some(BottomTool::Terminal));
+    assert_eq!(h.ws().terminal.tabs.len(), 2);
+    assert_eq!(titles(), ["solo"]);
+}
+
+#[test]
+fn floating_terminals_keep_their_own_input_and_output() {
+    let mut h = Harness::windowed("float-terminals", &[]);
+    h.cats(&["one", "two", "three"]);
+    h.tab_type("one", "before\n");
+    h.until("output", |h| h.tab_text("one").contains("before"));
+    h.float("one");
+    h.float("two");
+    assert_eq!(titles(), ["one", "two"]);
+    // A new window's terminal is ready to type in.
+    h.focus(Some("one"));
+    h.window("one", vec![Event::Text("first".into()), enter()]);
+    h.focus(Some("two"));
+    h.window("two", vec![Event::Text("second".into()), enter()]);
+    h.focus(None);
+    h.click("three");
+    let ctx = h.ctx.clone();
+    h.ws().terminal.focus(&ctx);
+    h.frame(vec![]);
+    h.type_line("third");
+    h.until("all three", |h| {
+        let twice = |t: String, s: &str| t.matches(s).count() == 2;
+        twice(h.tab_text("one"), "first")
+            && twice(h.tab_text("two"), "second")
+            && twice(h.tab_text("three"), "third")
+    });
+    assert!(h.tab_text("one").contains("before"), "scrollback kept");
+    for (name, others) in [("one", ["second", "third"]), ("two", ["first", "third"])] {
+        let text = h.tab_text(name);
+        assert!(others.iter().all(|o| !text.contains(o)), "{name}: {text}");
+    }
+    // Back in order, whichever comes back first.
+    h.window_click("two", "Reattach");
+    h.window_click("one", "Reattach");
+    let names: Vec<_> = h
+        .ws()
+        .terminal
+        .tabs
+        .iter()
+        .map(|t| t.spec.name.clone())
+        .collect();
+    assert!(names.ends_with(&["one".into(), "two".into(), "three".into()]));
+    let active = h.ws().terminal.active;
+    assert_eq!(h.ws().terminal.tabs[active].spec.name, "one");
+    assert!(h.tab_text("one").contains("first"));
+}
+
+#[test]
+fn commands_reach_the_floating_window_they_are_for() {
+    let mut h = Harness::windowed("float-commands", &[]);
+    h.cats(&["one", "two"]);
+    h.float("one");
+    h.focus(Some("one"));
+    let docs = h.docs();
+    // ⌘F searches that terminal.
+    h.menu(Cmd::Find);
+    h.window("one", vec![Event::Text("zz".into())]);
+    assert!(!h.ws().editor.find.open && !h.ws().terminal.find.open);
+    let labels = with_window("one", |w| format!("{:?}", w.nodes));
+    assert!(
+        labels.contains("No results") || labels.contains("\"zz\""),
+        "{labels}"
+    );
+    h.window(
+        "one",
+        vec![Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    // Typing goes back to the terminal once the bar has closed.
+    h.window("one", vec![Event::Text("after".into()), enter()]);
+    h.until("the line", |h| {
+        h.tab_text("one").matches("after").count() == 2
+    });
+    // ⌘W puts the tab back; it doesn't end the program or close a file.
+    h.menu(Cmd::CloseTab);
+    h.frame(vec![]);
+    assert!(titles().is_empty());
+    assert_eq!(h.docs(), docs);
+    assert!(h.tab_exit("one").is_none());
+    assert!(h.has_button("one"));
+}
+
+#[test]
+fn opening_a_floating_tool_brings_its_window_forward() {
+    let mut h = Harness::windowed("float-open", &[("notes.txt", "a needle here\n")]);
+    h.menu(Cmd::FindInFiles);
+    h.frame(vec![]);
+    h.float("Find in Files");
+    h.focus(None);
+    let bottom = h.ws().layout.bottom;
+    h.menu(Cmd::FindInFiles);
+    h.frame(vec![]);
+    assert!(is_focused("Find in Files"));
+    assert_eq!(h.ws().layout.bottom, bottom, "the panel stays as it was");
+    assert!(!h.has_button("Find in Files"));
+    // Its own field has the keyboard.
+    h.window("Find in Files", vec![Event::Text("needle".into())]);
+    assert_eq!(h.ws().search.query.text, "needle");
+    h.until("results", |h| {
+        !h.ws().search.results.is_empty() && !h.ws().search.is_running()
+    });
+    h.frame(vec![]);
+    // A result opens in the main window, which comes forward.
+    h.window_click("Find in Files", "needle");
+    let open = h.ws().editor.active_path().map(Path::to_path_buf);
+    assert_eq!(open, Some(h.dir.join("notes.txt")));
+    assert_eq!(focused(), None);
+    h.type_text("X");
+    assert!(h.doc_text().contains('X'), "ready to type in the editor");
+    assert_eq!(titles(), ["Find in Files"], "still floating");
+    // The tick and the strip's icon say it's showing.
+    h.menu(Cmd::ToggleProblems);
+    h.frame(vec![]);
+    h.float("Errors");
+    assert!(h.app.menu_checks().problems);
+    h.focus(None);
+    h.menu(Cmd::ToggleProblems);
+    h.frame(vec![]);
+    assert!(is_focused("Errors"), "brought forward, not hidden");
+    assert_eq!(titles().len(), 2);
+}
+
+#[test]
+fn a_reopened_project_has_its_floating_tabs_docked() {
+    let mut h = Harness::windowed("float-session", &[]);
+    h.ws().layout.show_bottom(BottomTool::Find);
+    h.ws().layout.show_bottom(BottomTool::Problems);
+    h.float("Find in Files");
+    let (ctx, dir) = (h.ctx.clone(), h.dir.clone());
+    h.app.handle(&ctx, Action::CloseProject);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(matches!(h.app.screen, Screen::Welcome(_)));
+    assert!(titles().is_empty(), "windows go with their project");
+    h.app.handle(&ctx, Action::OpenProject(dir));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(titles().is_empty());
+    let tools = [BottomTool::Find, BottomTool::Problems];
+    assert_eq!(h.ws().layout.tools, tools);
+    assert!(h.has_button("Find in Files"));
+}
+
+#[test]
+fn the_debug_window_and_its_terminal_work_floating() {
+    if crate::dap::find_dlv("").is_none() {
+        return;
+    }
+    let go = "package main\n\nfunc main() {\n\tname := \"ada\"\n\tprintln(name)\n}\n";
+    let mut h = Harness::windowed(
+        "float-debug",
+        &[
+            ("go.mod", "module example.com/r\n\ngo 1.21\n"),
+            ("Makefile", DEBUG_MAKEFILE),
+        ],
+    );
+    fs::write(h.dir.join("main.go"), go).unwrap();
+    h.wait(3.0);
+    h.ws().watches.list.push("name".into());
+    let path = h.dir.join("main.go");
+    h.ws().breakpoints.entry(path).or_default().insert(4);
+    h.ws().layout.show_bottom(BottomTool::Debug);
+    h.frame(vec![]);
+    h.float("Debug");
+    h.focus(None);
+    h.menu(Cmd::Debug);
+    h.debug_until("stop", |h| h.paused_at() == Some(4));
+    assert_eq!(titles(), ["Debug"], "stays where it is");
+    assert!(h.strip("Debug").is_none());
+    assert_eq!(focused(), None, "and doesn't take the keyboard");
+    h.debug_until("the watch", |_| {
+        with_window("Debug", |w| format!("{:?}", w.nodes).contains("ada"))
+    });
+    // The link finds the terminal docked…
+    h.ws().layout.bottom = None;
+    h.window_click("Debug", "Output in");
+    assert_eq!(h.ws().layout.bottom, Some(BottomTool::Terminal));
+    assert_eq!(focused(), None);
+    // …and floating.
+    let tab = h.ws().terminal.tabs.last().unwrap().label();
+    h.float(&tab);
+    h.focus(Some("Debug"));
+    h.window_click("Debug", "Output in");
+    h.frame(vec![]);
+    assert!(is_focused(&tab));
+    h.window_click("Debug", "Reattach");
+    assert_eq!(h.paused_at(), Some(4), "the session carries on");
+    h.menu(Cmd::Stop);
+    h.debug_until("the end", |h| h.debug_ended() && !h.tab_busy("debug"));
+}
+
+#[test]
+fn a_plugins_icon_and_pin_are_chosen_in_settings() {
+    let mut h = Harness::windowed("plugin-icon-picker", &[]);
+    h.app.settings.plugins = vec![crate::plugins::Plugin {
+        name: "Shout".into(),
+        command: "cat".into(),
+        ..Default::default()
+    }];
+    h.app.handle(&h.ctx.clone(), Action::PluginSettings);
+    h.settle();
+    let title = titles().pop().expect("the Settings window");
+    let shows = |label: &str| {
+        with_window(&title, |w| {
+            w.nodes.iter().any(|(_, n)| n.label() == Some(label))
+        })
+    };
+    h.window_click(&title, "Show in right tool strip");
+    assert!(h.app.settings.plugins[0].pinned);
+    assert!(h.has_button("Shout"), "in the strip at once");
+    h.window_click(&title, "Icon: Plugin");
+    h.window_click(&title, "Lightning");
+    assert_eq!(h.app.settings.plugins[0].icon, "lightning");
+    h.settle();
+    assert!(shows("Icon: Lightning"));
+    assert!(!shows("Wrench"), "the picker closes");
+    // Back to the generic one.
+    h.window_click(&title, "Icon: Lightning");
+    h.window_click(&title, "Plugin");
+    assert_eq!(h.app.settings.plugins[0].icon, "");
+}
