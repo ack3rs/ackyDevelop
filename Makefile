@@ -63,7 +63,7 @@ check: lint test ## Everything CI would run
 ifeq ($(OS),Darwin)
 dist: app ## Release build packaged in dist/ (.app zip on macOS, tarball elsewhere)
 	cd $(DIST) && rm -f $(APP)-$(VERSION)-macos-$(ARCH).zip && \
-		ditto -c -k --keepParent $(APP).app $(APP)-$(VERSION)-macos-$(ARCH).zip
+		ditto -c -k --norsrc --noextattr --noqtn --keepParent $(APP).app $(APP)-$(VERSION)-macos-$(ARCH).zip
 	@echo "Packaged $(DIST)/$(APP)-$(VERSION)-macos-$(ARCH).zip"
 
 app: release ## Build dist/ackyDevelop.app (macOS)

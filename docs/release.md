@@ -14,7 +14,7 @@ slips, remove its lines. The wording is a first draft.
 > ackyDevelop is a native code editor for Go, HTML and HTMX, written in
 > Rust, with Git, a terminal and a debugger built in.
 
-macOS and Linux · free and open source (GPLv3) 🔜 #19 · `brew install` or download 🔜 #7
+macOS and Linux · licensed under [GPLv3](../LICENSE) · Homebrew and public downloads planned for [#2](https://github.com/ack3rs/ackyDevelop/issues/2)
 
 ## Top-line features for the website
 

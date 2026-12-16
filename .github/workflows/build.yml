@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
@@ -97,10 +101,14 @@ jobs:
           git diff --exit-code -- Cargo.lock
           mkdir -p packages
           if [[ "${RUNNER_OS}" == macOS ]]; then
-            codesign --verify --deep --strict dist/ackyDevelop.app
-            test -s dist/ackyDevelop.app/Contents/Resources/Assets.car
-            file dist/ackyDevelop.app/Contents/MacOS/ackydevelop
-            cp dist/*.zip packages/
+            archive=(dist/*.zip)
+            test "${#archive[@]}" -eq 1
+            ditto -x -k "${archive[0]}" "${RUNNER_TEMP}/ackydevelop-package"
+            app="${RUNNER_TEMP}/ackydevelop-package/ackyDevelop.app"
+            codesign --verify --deep --strict "${app}"
+            test -s "${app}/Contents/Resources/Assets.car"
+            file "${app}/Contents/MacOS/ackydevelop"
+            cp "${archive[0]}" packages/
           else
             ldd target/release/ackydevelop | tee "${RUNNER_TEMP}/ackydevelop-ldd"
             if grep -q 'not found' "${RUNNER_TEMP}/ackydevelop-ldd"; then

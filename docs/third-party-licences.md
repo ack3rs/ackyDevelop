@@ -1,8 +1,7 @@
 # Third-party licences
 
 Licences of the code ackyDevelop builds in or ships. It matters for
-releases (#7) and the public launch (#19). ackyDevelop itself will be GPLv3
-(Ackers, 2026-12-14); its own `LICENSE` file is added as part of #19.
+releases (#7) and the public launch (#19). ackyDevelop is licensed under [GPLv3](../LICENSE).
 
 Last checked 2026-12-13 against the crate sources in `~/.cargo/registry`.
 

@@ -7,8 +7,7 @@ Successor to ackyEdit (Go, command line).
 
     cargo run --release
 
-Needs a recent stable Rust (last built with 1.100). On Linux you may need
-`libxkbcommon-x11` and OpenGL/EGL libraries installed.
+See the [project README](../README.md#quick-start) for toolchain and platform dependencies.
 
 ## Starting a project
 
@@ -873,6 +872,8 @@ it through `.acky/.gitignore`. Files meant to be shared sit directly in
 left over from run configurations is no longer read; you can delete it.
 
 ## Documentation
+
+- [Contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md)
 
 Keep all project documentation in `docs/`, including this README, plans,
 design notes and contributor guidance. Link new documents from this index
