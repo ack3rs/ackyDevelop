@@ -10,11 +10,14 @@
 //!
 //! Other platforms get no menu bar yet; the app's own shortcuts still work.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 
 use crate::commands::{Cmd, State};
 
 /// Something the user picked in the menu bar.
+#[cfg(target_os = "macos")]
 #[derive(Debug, PartialEq, Eq)]
 pub enum MenuAction {
     Cmd(Cmd),
@@ -150,7 +153,8 @@ pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
 };
 
 /// View commands shown with a tick.
-pub fn is_check(cmd: Cmd) -> bool {
+#[cfg(target_os = "macos")]
+fn is_check(cmd: Cmd) -> bool {
     matches!(
         cmd,
         Cmd::ToggleProject
@@ -163,6 +167,7 @@ pub fn is_check(cmd: Cmd) -> bool {
     )
 }
 
+#[cfg(target_os = "macos")]
 fn checked(cmd: Cmd, c: &Checks) -> bool {
     match cmd {
         Cmd::ToggleProject => c.project,
@@ -410,9 +415,6 @@ pub struct MenuBar;
 impl MenuBar {
     pub fn install(_ctx: &egui::Context) -> Self {
         Self
-    }
-    pub fn poll(&self) -> Vec<MenuAction> {
-        Vec::new()
     }
     pub fn sync(&mut self, _state: &State, _checks: &Checks, _recent: &[&Path]) {}
 }

@@ -11,7 +11,9 @@ use egui_phosphor::regular as icon;
 use crate::commands::{self, Cmd};
 use crate::editor::changes;
 use crate::find::Query;
-use crate::menu::{self, MenuAction};
+use crate::menu;
+#[cfg(target_os = "macos")]
+use crate::menu::MenuAction;
 use crate::panels::editor::EditorState;
 use crate::panels::settings_window::{self, SettingsUi};
 use crate::panels::target_offer::{self, Offer, Wanted};
@@ -2521,6 +2523,7 @@ impl AckyDevelop {
         // (tests, other platforms, disabled menu items). Run before the
         // panels so forwarded edit events reach the focused widget.
         let mut cmds: Vec<Cmd> = std::mem::take(&mut self.queued);
+        #[cfg(target_os = "macos")]
         if let Some(menu) = &self.menu {
             for pick in menu.poll() {
                 match pick {

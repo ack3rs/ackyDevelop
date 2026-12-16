@@ -81,13 +81,20 @@ jobs:
       - name: Select Xcode and install fish
         if: matrix.platform == 'macos'
         env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
+          FISH_VERSION: '4.9.3'
+          FISH_SHA256: 3619fa92d540ed0dff4816594429290550d21b92226e0523457e5f0242c5e9a8
         run: |
           developer_dir="$(xcode-select -p)"
           test -x "${developer_dir}/usr/bin/actool"
           xcodebuild -version
           printf 'XCODE_DEV=%s\n' "${developer_dir}" >> "${GITHUB_ENV}"
-          brew install fish
+          archive="fish-${FISH_VERSION}.app"
+          curl --fail --show-error --silent --location --retry 3 \
+            "https://github.com/fish-shell/fish-shell/releases/download/${FISH_VERSION}/${archive}.zip" \
+            --output "${RUNNER_TEMP}/${archive}.zip"
+          printf '%s  %s\n' "${FISH_SHA256}" "${RUNNER_TEMP}/${archive}.zip" | shasum -a 256 -c
+          ditto -x -k "${RUNNER_TEMP}/${archive}.zip" "${RUNNER_TEMP}"
+          printf '%s\n' "${RUNNER_TEMP}/${archive}/Contents/Resources/base/usr/local/bin" >> "${GITHUB_PATH}"
 
       - name: Check
         run: |
