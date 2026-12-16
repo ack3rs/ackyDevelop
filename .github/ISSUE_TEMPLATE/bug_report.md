@@ -1,7 +1,10 @@
 ---
 name: Bug report
 about: Report a problem you can reproduce
-labels: bug
+title: ''
+labels: bug, enhancement
+assignees: ''
+
 ---
 
 **Version or commit, OS and architecture**
