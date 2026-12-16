@@ -1,0 +1,123 @@
+name: Build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.platform }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos
+            arch: arm64
+            runner: macos-26
+          - platform: macos
+            arch: x86_64
+            runner: macos-26-intel
+          - platform: linux
+            arch: x86_64
+            runner: ubuntu-24.04
+            zig_arch: x86_64
+            zig_sha256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+          - platform: linux
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            zig_arch: aarch64
+            zig_sha256: a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          rustc --version
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'linux'
+        env:
+          ZIG_VERSION: '0.17.1'
+          ZIG_ARCH: ${{ matrix.zig_arch }}
+          ZIG_SHA256: ${{ matrix.zig_sha256 }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libegl1-mesa-dev libgl1-mesa-dri libfontconfig1-dev fish xvfb xauth
+          archive="zig-${ZIG_ARCH}-linux-${ZIG_VERSION}"
+          curl --fail --show-error --silent --location --retry 3 \
+            "https://ziglang.org/download/${ZIG_VERSION}/${archive}.tar.xz" \
+            --output "${RUNNER_TEMP}/${archive}.tar.xz"
+          printf '%s  %s\n' "${ZIG_SHA256}" "${RUNNER_TEMP}/${archive}.tar.xz" | sha256sum --check
+          tar -xJf "${RUNNER_TEMP}/${archive}.tar.xz" -C "${RUNNER_TEMP}"
+          printf '%s\n' "${RUNNER_TEMP}/${archive}" >> "${GITHUB_PATH}"
+
+      - name: Select Xcode and install fish
+        if: matrix.platform == 'macos'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          developer_dir="$(xcode-select -p)"
+          test -x "${developer_dir}/usr/bin/actool"
+          xcodebuild -version
+          printf 'XCODE_DEV=%s\n' "${developer_dir}" >> "${GITHUB_ENV}"
+          brew install fish
+
+      - name: Check
+        run: |
+          cargo fetch --locked
+          fish --version
+          make check
+
+      - name: Package
+        run: |
+          make dist XCODE_DEV="${XCODE_DEV:-}"
+          git diff --exit-code -- Cargo.lock
+          mkdir -p packages
+          if [[ "${RUNNER_OS}" == macOS ]]; then
+            codesign --verify --deep --strict dist/ackyDevelop.app
+            test -s dist/ackyDevelop.app/Contents/Resources/Assets.car
+            file dist/ackyDevelop.app/Contents/MacOS/ackydevelop
+            cp dist/*.zip packages/
+          else
+            ldd target/release/ackydevelop | tee "${RUNNER_TEMP}/ackydevelop-ldd"
+            if grep -q 'not found' "${RUNNER_TEMP}/ackydevelop-ldd"; then
+              exit 1
+            fi
+            smoke_status=0
+            xvfb-run -a timeout 10s target/release/ackydevelop || smoke_status=$?
+            test "${smoke_status}" -eq 124
+            cp dist/*.tar.gz packages/
+          fi
+          cd packages
+          shasum -a 256 -- ackyDevelop-* > SHA256SUMS
+          shasum -a 256 -c SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ackyDevelop-${{ matrix.platform }}-${{ matrix.arch }}
+          path: packages/
+          if-no-files-found: error
+          compression-level: 0
