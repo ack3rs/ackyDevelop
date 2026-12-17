@@ -2680,6 +2680,41 @@ fn the_options_menu_is_driven_by_the_keyboard() {
 }
 
 #[test]
+fn the_tree_colours_files_by_git_status_without_the_commit_panel() {
+    use crate::git::work::Status;
+    use crate::panels::file_tree::tints::Tint;
+    let mut h = branch_project("tree-tints");
+    h.ws().layout.side = Some(SideTool::Project);
+    let dir = h.dir.clone();
+    fs::write(dir.join(".gitignore"), "build/\n").unwrap();
+    fs::create_dir(dir.join("build")).unwrap();
+    fs::write(dir.join("build/out.bin"), "x").unwrap();
+    fs::write(dir.join("b.go"), "package b // changed\n").unwrap();
+    fs::write(dir.join("new.go"), "package n\n").unwrap();
+    h.wait(2.5); // the disk check
+    let tint = |h: &mut Harness, name: &str, is_dir: bool| {
+        h.ws().file_tree.tint_for_test(&dir.join(name), is_dir)
+    };
+    h.until("the colours", |h| {
+        tint(h, "b.go", false) == Some(Tint::Status(Status::Modified))
+    });
+    assert_eq!(
+        tint(&mut h, "new.go", false),
+        Some(Tint::Status(Status::Untracked))
+    );
+    assert_eq!(tint(&mut h, "build", true), Some(Tint::Ignored));
+    assert_eq!(tint(&mut h, "a.go", false), None);
+    // An edit not yet saved shows at once, as in the Commit panel.
+    let doc = h.doc_named("a.go");
+    doc.replace_ranges(&[(0..0, "// mine\n".into())], None);
+    h.settle();
+    assert_eq!(
+        tint(&mut h, "a.go", false),
+        Some(Tint::Status(Status::Modified))
+    );
+}
+
+#[test]
 fn a_refused_checkout_keeps_the_branch_and_says_why() {
     let mut h = branch_project("br-refused");
     fs::write(h.dir.join("a.go"), "package a // uncommitted\n").unwrap();

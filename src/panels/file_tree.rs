@@ -43,6 +43,10 @@ pub struct FileTree {
     pub pending: Option<Operation>,
     expanded: HashSet<PathBuf>,
     cache: HashMap<PathBuf, Vec<Entry>>,
+    /// Names in their Git colours (#7); None outside Git.
+    tints: Option<tints::Tints>,
+    /// What `tints` was built from: Git's version and the unsaved files.
+    tints_key: Option<(u64, Vec<PathBuf>)>,
 }
 
 impl FileTree {
@@ -61,7 +65,25 @@ impl FileTree {
             pending: None,
             expanded: HashSet::from([root.to_path_buf()]),
             cache: HashMap::new(),
+            tints: None,
+            tints_key: None,
         }
+    }
+
+    /// Whether the colours were built from something else than `key`.
+    pub fn tints_stale(&self, key: &(u64, Vec<PathBuf>)) -> bool {
+        self.tints_key.as_ref() != Some(key)
+    }
+
+    /// New colours, built from `key`; None (outside Git) clears them.
+    pub fn set_tints(&mut self, key: Option<(u64, Vec<PathBuf>)>, tints: Option<tints::Tints>) {
+        self.tints_key = key;
+        self.tints = tints;
+    }
+
+    #[cfg(test)]
+    pub fn tint_for_test(&self, path: &Path, is_dir: bool) -> Option<tints::Tint> {
+        self.tints.as_ref()?.tint(path, is_dir)
     }
 
     pub fn refresh(&mut self) {
@@ -155,7 +177,11 @@ impl FileTree {
         {
             self.edit_name(ui, depth);
         } else {
-            let response = row(ui, entry, depth, open, selected);
+            let tint = self
+                .tints
+                .as_ref()
+                .and_then(|t| t.tint(&entry.path, entry.is_dir));
+            let response = row(ui, entry, depth, open, selected, tint);
             response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &entry.name));
             if response.clicked() {
@@ -210,7 +236,14 @@ impl FileTree {
     }
 }
 
-fn row(ui: &mut Ui, entry: &Entry, depth: usize, open: bool, selected: bool) -> egui::Response {
+fn row(
+    ui: &mut Ui,
+    entry: &Entry,
+    depth: usize,
+    open: bool,
+    selected: bool,
+    tint: Option<tints::Tint>,
+) -> egui::Response {
     let c = theme::c();
     let width = ui.available_width().max(200.0);
     let (_, rect) = ui.allocate_space(vec2(width, 22.0));
@@ -246,7 +279,7 @@ fn row(ui: &mut Ui, entry: &Entry, depth: usize, open: bool, selected: bool) -> 
         Align2::LEFT_CENTER,
         &entry.name,
         FontId::proportional(13.0),
-        c.project_text,
+        tint.map_or(c.project_text, |t| tints::colour(t, &c)),
     );
     response
 }

@@ -30,13 +30,23 @@ pub struct Tints {
 impl Tints {
     /// `root` is the project folder: folders above it aren't coloured.
     pub fn new(root: &Path, changes: &[Change], ignored: &[PathBuf]) -> Self {
+        // Git names paths from its resolved top folder (/private/var/… on
+        // macOS); the tree from the project's path as opened (/var/…).
+        let resolved = root.canonicalize().ok().filter(|r| r != root);
+        let local = |p: &Path| match &resolved {
+            Some(r) => p
+                .strip_prefix(r)
+                .map_or_else(|_| p.to_path_buf(), |rel| root.join(rel)),
+            None => p.to_path_buf(),
+        };
         let mut files = HashMap::new();
         let mut folders: HashMap<PathBuf, bool> = HashMap::new();
         for change in changes {
-            files.insert(change.path.clone(), change.status);
+            let path = local(&change.path);
+            files.insert(path.clone(), change.status);
             let conflict = change.status == Status::Conflicted;
             let mut seen = HashSet::new();
-            for folder in change.path.ancestors().skip(1) {
+            for folder in path.ancestors().skip(1) {
                 if !folder.starts_with(root) || !seen.insert(folder) {
                     break;
                 }
@@ -47,7 +57,7 @@ impl Tints {
         Self {
             files,
             folders,
-            ignored: ignored.to_vec(),
+            ignored: ignored.iter().map(|p| local(p)).collect(),
         }
     }
 
@@ -156,6 +166,37 @@ mod tests {
             at(&t, "/p/target/keep.go", false),
             Some(Tint::Status(Status::Added))
         );
+    }
+
+    #[test]
+    fn git_paths_match_a_project_opened_through_a_link() {
+        // Git names the resolved folder; the tree, the path as opened.
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir_all(real.join("src")).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let resolved = real.canonicalize().unwrap();
+        let t = Tints::new(
+            &link,
+            &[Change {
+                path: resolved.join("src/a.go"),
+                from: None,
+                status: Status::Modified,
+                staged: false,
+                unstaged: true,
+            }],
+            &[resolved.join("target")],
+        );
+        assert_eq!(
+            t.tint(&link.join("src/a.go"), false),
+            Some(Tint::Status(Status::Modified))
+        );
+        assert_eq!(
+            t.tint(&link.join("src"), true),
+            Some(Tint::Status(Status::Modified))
+        );
+        assert_eq!(t.tint(&link.join("target"), true), Some(Tint::Ignored));
     }
 
     #[test]

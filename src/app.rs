@@ -1470,8 +1470,11 @@ impl Workspace {
             self.index.scanner.request();
             self.yaml.request();
             self.git.refresh();
-            if self.layout.side == Some(SideTool::Commit) {
+            // The tree's colours need it too (#7), not only Commit.
+            if self.git.is_repo() == Some(true) {
                 self.git.load_status();
+            }
+            if self.layout.side == Some(SideTool::Commit) {
                 self.commit.stash.reload = true;
             }
         }
@@ -2965,6 +2968,29 @@ fn show_workspace(
             .show(ui, |ui| {
                 let active = ws.editor.active_path().map(Path::to_path_buf);
                 ws.file_tree.git_enabled = ws.git.is_repo() == Some(true);
+                // Names in their Git colours (#7), rebuilt when Git's state
+                // or the set of unsaved files changes.
+                if ws.file_tree.git_enabled {
+                    let mut dirty: Vec<PathBuf> = ws
+                        .editor
+                        .docs
+                        .iter()
+                        .filter(|d| d.is_dirty())
+                        .filter_map(|d| d.path.clone())
+                        .collect();
+                    dirty.sort();
+                    let key = (ws.git.version(), dirty);
+                    if ws.file_tree.tints_stale(&key) {
+                        let tints = crate::panels::file_tree::tints::Tints::new(
+                            &ws.project.path,
+                            &ws.changes().unwrap_or_default(),
+                            &ws.git.ignored().unwrap_or_default(),
+                        );
+                        ws.file_tree.set_tints(Some(key), Some(tints));
+                    }
+                } else {
+                    ws.file_tree.set_tints(None, None);
+                }
                 // Only a menu needs these.
                 ws.file_tree.git =
                     egui::Popup::is_any_open(ui.ctx()).then(|| (ws.git.clone(), ws.changes()));
