@@ -120,6 +120,9 @@ fn every_page() {
     editor.run("edit.find");
     shot(&mut editor, "find");
     editor.press("Escape");
+    editor.run("git.branches");
+    shot(&mut editor, "branches");
+    editor.press("Escape");
     editor.run("go.command_palette");
     shot(&mut editor, "palette");
     editor.press("Escape");

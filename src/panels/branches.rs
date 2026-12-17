@@ -74,7 +74,10 @@ pub struct BranchPopup {
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
     Header(&'static str),
+    /// A thin line between groups.
+    Separator,
     Action {
+        icon: &'static str,
         label: &'static str,
         shortcut: &'static str,
         id: ActionId,
@@ -102,13 +105,24 @@ enum ActionId {
     CheckoutRevision,
 }
 
-const ACTIONS: &[(&str, &str, ActionId)] = &[
-    ("Update Project…", "", ActionId::Update),
-    ("Commit…", "⌘K", ActionId::Commit),
-    ("Push…", "⇧⌘K", ActionId::Push),
-    ("New Branch…", "⌥⌘N", ActionId::NewBranch),
-    ("New Worktree…", "", ActionId::NewWorktree),
-    ("Checkout Tag or Revision…", "", ActionId::CheckoutRevision),
+/// (icon, label, shortcut, action). A line follows Push (#6).
+const ACTIONS: &[(&str, &str, &str, ActionId)] = &[
+    (
+        icon::ARROW_DOWN_LEFT,
+        "Update Project…",
+        "",
+        ActionId::Update,
+    ),
+    (icon::GIT_COMMIT, "Commit…", "⌘K", ActionId::Commit),
+    (icon::ARROW_UP_RIGHT, "Push…", "⇧⌘K", ActionId::Push),
+    (icon::PLUS, "New Branch…", "⌥⌘N", ActionId::NewBranch),
+    (icon::GIT_FORK, "New Worktree…", "", ActionId::NewWorktree),
+    (
+        icon::TAG,
+        "Checkout Tag or Revision…",
+        "",
+        ActionId::CheckoutRevision,
+    ),
 ];
 
 /// Favourites live in `.acky/cache/branches.toml` (personal, not shared).
@@ -193,9 +207,10 @@ impl BranchPopup {
         let mut rows = Vec::new();
         if !query.is_empty() {
             // Flat: matching actions, then matching branches, best first.
-            for (label, shortcut, id) in ACTIONS {
+            for (icon, label, shortcut, id) in ACTIONS {
                 if crate::fuzzy::score(query, label).is_some() {
                     rows.push(Row::Action {
+                        icon,
                         label,
                         shortcut,
                         id: *id,
@@ -216,8 +231,12 @@ impl BranchPopup {
             }
             return rows;
         }
-        for (label, shortcut, id) in ACTIONS {
+        for (icon, label, shortcut, id) in ACTIONS {
+            if *id == ActionId::NewBranch {
+                rows.push(Row::Separator);
+            }
             rows.push(Row::Action {
+                icon,
                 label,
                 shortcut,
                 id: *id,
@@ -244,6 +263,7 @@ impl BranchPopup {
             }
         }
         if !picked.is_empty() {
+            rows.push(Row::Separator);
             rows.push(Row::Header("Recent"));
             for b in picked {
                 rows.push(Row::Branch {
@@ -258,6 +278,7 @@ impl BranchPopup {
             if list.is_empty() {
                 continue;
             }
+            rows.push(Row::Separator);
             rows.push(Row::Header(header));
             self.tree(&mut rows, header, &list);
         }
@@ -444,7 +465,7 @@ pub fn show(
     let selectable: Vec<usize> = rows
         .iter()
         .enumerate()
-        .filter(|(_, r)| !matches!(r, Row::Header(_)))
+        .filter(|(_, r)| !matches!(r, Row::Header(_) | Row::Separator))
         .map(|(i, _)| i)
         .collect();
     // Start on the first branch (the current one, under Recent) rather
@@ -587,18 +608,16 @@ pub fn show(
                 if branches.is_none() {
                     ui.label(widgets::dim("Listing branches…"));
                 }
-                ui.add_space(4.0);
+                ui.add_space(8.0);
                 let max = (screen.height() * 0.6).min(520.0);
                 // Claim the rows' height up front: the list arrives after
                 // the popup first sizes itself.
                 let wanted = rows
                     .iter()
-                    .map(|r| {
-                        if matches!(r, Row::Header(_)) {
-                            22.0
-                        } else {
-                            24.0
-                        }
+                    .map(|r| match r {
+                        Row::Header(_) => 22.0,
+                        Row::Separator => SEPARATOR_HEIGHT,
+                        _ => ROW_HEIGHT,
                     })
                     .sum::<f32>()
                     .min(max);
@@ -611,8 +630,11 @@ pub fn show(
                         let mut index = 0;
                         for row in &rows {
                             if let Row::Header(text) = row {
-                                ui.add_space(4.0);
                                 ui.label(RichText::new(*text).small().color(c.text_dim));
+                                continue;
+                            }
+                            if let Row::Separator = row {
+                                separator(ui, &c);
                                 continue;
                             }
                             let selected = index == p.selected;
@@ -768,6 +790,26 @@ struct Drawn {
     chevron_clicked: bool,
 }
 
+/// A branch or action row's height, and a line's with its space (#6).
+const ROW_HEIGHT: f32 = 26.0;
+const SEPARATOR_HEIGHT: f32 = 17.0;
+
+/// A thin line between groups, with 8px of space above and below.
+fn separator(ui: &mut egui::Ui, c: &theme::Colours) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), SEPARATOR_HEIGHT),
+        egui::Sense::hover(),
+    );
+    let y = rect.center().y;
+    ui.painter().line_segment(
+        [
+            egui::pos2(rect.left() + 8.0, y),
+            egui::pos2(rect.right() - 8.0, y),
+        ],
+        egui::Stroke::new(1.0, c.text_dim.gamma_multiply(0.35)),
+    );
+}
+
 fn draw_row(
     ui: &mut egui::Ui,
     row: &Row,
@@ -775,7 +817,7 @@ fn draw_row(
     p: &BranchPopup,
     c: &theme::Colours,
 ) -> Drawn {
-    let height = 24.0;
+    let height = ROW_HEIGHT;
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
         egui::Sense::click(),
@@ -791,8 +833,9 @@ fn draw_row(
     let mut chevron_clicked = false;
     let label;
     match row {
-        Row::Header(_) => unreachable!(),
+        Row::Header(_) | Row::Separator => unreachable!(),
         Row::Action {
+            icon: glyph,
             label: text,
             shortcut,
             ..
@@ -800,6 +843,13 @@ fn draw_row(
             label = text.to_string();
             painter.text(
                 egui::pos2(rect.left() + 10.0, y),
+                Align2::LEFT_CENTER,
+                glyph,
+                font.clone(),
+                c.text_dim,
+            );
+            painter.text(
+                egui::pos2(rect.left() + 32.0, y),
                 Align2::LEFT_CENTER,
                 text,
                 font.clone(),
@@ -1124,6 +1174,7 @@ mod tests {
         rows.iter()
             .map(|r| match r {
                 Row::Header(h) => format!("# {h}"),
+                Row::Separator => "---".to_owned(),
                 Row::Action { label, .. } => format!("> {label}"),
                 Row::Folder { name, depth, .. } => format!("{}{name}/", "  ".repeat(*depth)),
                 Row::Branch { branch, depth, .. } => {
@@ -1159,6 +1210,7 @@ mod tests {
                 "# Recent",
                 "main",
                 "typo",
+                "---",
                 "# Local",
                 "feat/",
                 "  login",
@@ -1167,6 +1219,7 @@ mod tests {
                 "fix/",
                 "  typo",
                 "main",
+                "---",
                 "# Remote",
                 "origin/",
                 "  feat/",
@@ -1192,6 +1245,46 @@ mod tests {
         assert_eq!(rows, ["login", "login"], "local and remote, flat");
         p.query = "new br".into();
         assert!(labels(&p.rows(&list(), &[])).contains(&"> New Branch…".to_owned()));
+    }
+
+    #[test]
+    fn sections_are_split_by_lines_but_search_is_not() {
+        let p = BranchPopup::default();
+        let rows = labels(&p.rows(&list(), &[]));
+        assert_eq!(
+            rows[..7],
+            [
+                "> Update Project…",
+                "> Commit…",
+                "> Push…",
+                "---",
+                "> New Branch…",
+                "> New Worktree…",
+                "> Checkout Tag or Revision…",
+            ]
+        );
+        for (i, r) in rows.iter().enumerate() {
+            if r.starts_with("# ") {
+                assert_eq!(rows[i - 1], "---", "a line above {r}: {rows:?}");
+            }
+            if r == "---" {
+                assert_ne!(
+                    rows.get(i + 1).map(String::as_str),
+                    Some("---"),
+                    "no double lines: {rows:?}"
+                );
+            }
+        }
+        assert_ne!(rows.last().unwrap(), "---", "no trailing line");
+        let p = BranchPopup {
+            query: "login".into(),
+            ..Default::default()
+        };
+        let found = labels(&p.rows(&list(), &[]));
+        assert!(
+            !found.contains(&"---".to_owned()),
+            "search is flat: {found:?}"
+        );
     }
 
     #[test]
