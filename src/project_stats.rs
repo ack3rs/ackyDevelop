@@ -145,6 +145,15 @@ impl ProjectStats {
             ctx.clone(),
         );
         std::thread::spawn(move || {
+            // Cleared however the worker ends, a panic included, so a
+            // later pass isn't shut out.
+            struct Done(Arc<AtomicBool>);
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::SeqCst);
+                }
+            }
+            let _done = Done(running);
             // Local and quick: every project, one at a time.
             let mut in_git = Vec::new();
             for project in projects.iter().filter(|p| p.is_dir()) {
@@ -180,7 +189,6 @@ impl ProjectStats {
                 write(file.as_deref(), &saved);
                 ctx.request_repaint();
             }
-            running.store(false, Ordering::SeqCst);
         });
     }
 
@@ -206,8 +214,13 @@ fn read(file: &Path) -> BTreeMap<PathBuf, Saved> {
         .unwrap_or_default()
 }
 
+/// One writer at a time (the worker and the UI thread both write), each
+/// writing the latest counts: the temporary file's name is shared.
+static WRITING: Mutex<()> = Mutex::new(());
+
 fn write(file: Option<&Path>, saved: &Mutex<BTreeMap<PathBuf, Saved>>) {
     let Some(file) = file else { return };
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(projects) = saved.lock().map(|s| s.clone()) else {
         return;
     };
@@ -219,8 +232,15 @@ fn write(file: Option<&Path>, saved: &Mutex<BTreeMap<PathBuf, Saved>>) {
     }
 }
 
-/// Uncommitted files and ahead/behind, from `git status`; None outside Git.
+/// Uncommitted files and ahead/behind, from `git status`; None outside Git,
+/// and for a folder inside someone else's repository (its figures would be
+/// the repository's, and scanning it could be scanning a home folder).
 pub fn git_stats(dir: &Path) -> Option<GitStats> {
+    let top = crate::git::git(dir, &["rev-parse", "--show-toplevel"]).ok()?;
+    let top = PathBuf::from(String::from_utf8_lossy(&top).trim());
+    if top.canonicalize().ok()? != dir.canonicalize().ok()? {
+        return None;
+    }
     let out = crate::git::git(
         dir,
         &[
@@ -485,6 +505,42 @@ mod tests {
         );
         let plain = tempfile::tempdir().unwrap();
         assert_eq!(git_stats(plain.path()), None, "not a repository");
+    }
+
+    #[test]
+    fn a_plain_folder_inside_a_repository_has_no_git_stats() {
+        // Its own figures only: not the enclosing repository's (a dotfiles
+        // repo in the home folder would mean scanning all of it).
+        let dir = repo("acky-stats-inside-");
+        let top = dir.path().canonicalize().unwrap();
+        fs::create_dir(top.join("plain")).unwrap();
+        assert_eq!(git_stats(&top.join("plain")), None);
+    }
+
+    #[test]
+    fn writers_at_the_same_time_leave_a_whole_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("project-stats.toml");
+        let stats = ProjectStats::from_file(file.clone());
+        if let Ok(mut s) = stats.saved.lock() {
+            for n in 0..300 {
+                s.insert(PathBuf::from(format!("/w/project-{n}")), Saved::default());
+            }
+        }
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let (file, saved) = (file.clone(), stats.saved.clone());
+                std::thread::spawn(move || {
+                    for _ in 0..20 {
+                        write(Some(&file), &saved);
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(read(&file).len(), 300, "a whole, readable file");
     }
 
     #[test]

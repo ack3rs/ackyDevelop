@@ -2755,6 +2755,21 @@ fn the_welcome_screen_shows_the_problems_a_project_was_closed_with() {
 }
 
 #[test]
+fn leaving_before_the_checks_report_keeps_the_last_problem_count() {
+    let mut h = Harness::with_files("welcome-keep", &[("ok.yaml", "a: b\n")]);
+    let dir = h.dir.clone();
+    h.app.project_stats.record_problems(&dir, (3, 0));
+    h.settle();
+    h.settle();
+    // Nothing has reported (no gopls here, the YAML is clean): the last
+    // known count stands.
+    h.app.handle(&h.ctx.clone(), Action::CloseProject);
+    h.settle();
+    let saved = h.app.project_stats.saved(&dir).and_then(|s| s.problems);
+    assert_eq!(saved, Some((3, 0)));
+}
+
+#[test]
 fn a_refused_checkout_keeps_the_branch_and_says_why() {
     let mut h = branch_project("br-refused");
     fs::write(h.dir.join("a.go"), "package a // uncommitted\n").unwrap();

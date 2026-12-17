@@ -1321,6 +1321,16 @@ impl Workspace {
         all
     }
 
+    /// The counts to remember for the Welcome screen (#5): None until
+    /// gopls, when running, has reported at least once, and None when
+    /// there's nothing to say, so a quick visit keeps the last known count.
+    pub fn problems_to_keep(&self) -> Option<(usize, usize)> {
+        if self.gopls.is_some() && self.problems.0 == 0 {
+            return None;
+        }
+        self.problem_counts()
+    }
+
     /// (errors, warnings) in gopls' report (when it's running) and in
     /// YAML files. None when there's nothing to say: gopls isn't
     /// running and YAML is clean.
@@ -2627,9 +2637,11 @@ impl AckyDevelop {
             }
             Screen::Workspace(ws) => {
                 ws.watch_disk(&ctx);
-                // For the Welcome screen's badge (#5): saved when it changes.
-                self.project_stats
-                    .record_problems(&ws.project.path, ws.problem_counts().unwrap_or((0, 0)));
+                // For the Welcome screen's badge (#5): saved when it changes,
+                // once there's something trustworthy to save.
+                if let Some(counts) = ws.problems_to_keep() {
+                    self.project_stats.record_problems(&ws.project.path, counts);
+                }
                 ws.sync_gopls(&ctx, &self.settings.languages);
                 ws.sync_debug();
                 if let Some(link) = ws.editor.link.take() {
