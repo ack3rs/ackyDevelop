@@ -50,7 +50,8 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ackyDevelop-macos-*
+          # One named artifact unpacks straight into path.
+          name: ackyDevelop-macos-arm64
           path: built
 
       - name: Load the Developer ID certificate
@@ -102,7 +103,7 @@ jobs:
       - name: Sign
         run: |
           mkdir -p signed
-          for zip in built/*/ackyDevelop-*-macos-*.zip; do
+          for zip in built/ackyDevelop-*-macos-arm64.zip; do
             name="$(basename "${zip}" .zip)"
             ditto -x -k "${zip}" "signed/${name}"
             app="signed/${name}/ackyDevelop.app"
@@ -174,6 +175,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: signed-macos
           path: downloaded
 
       - name: Publish
@@ -183,7 +185,7 @@ jobs:
         run: |
           mkdir release
           # The signed Mac app. (Linux, later: its tarballs from the checks.)
-          cp downloaded/signed-macos/ackyDevelop-*.zip release/
+          cp downloaded/ackyDevelop-*.zip release/
           cd release
           files=(ackyDevelop-*)
           test "${#files[@]}" -eq 1
