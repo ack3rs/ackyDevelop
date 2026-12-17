@@ -472,10 +472,16 @@ mod tests {
         let c = egui::pos2(10.0, 10.0);
         let shut = disclosure_points(c, false);
         let tip = shut.iter().max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
-        assert!(tip.x > c.x && (tip.y - c.y).abs() < 0.01, "points right: {shut:?}");
+        assert!(
+            tip.x > c.x && (tip.y - c.y).abs() < 0.01,
+            "points right: {shut:?}"
+        );
         let open = disclosure_points(c, true);
         let tip = open.iter().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
-        assert!(tip.y > c.y && (tip.x - c.x).abs() < 0.01, "points down: {open:?}");
+        assert!(
+            tip.y > c.y && (tip.x - c.x).abs() < 0.01,
+            "points down: {open:?}"
+        );
         for p in shut.iter().chain(&open) {
             assert!(
                 (p.x - c.x).abs() <= 3.5 && (p.y - c.y).abs() <= 3.5,

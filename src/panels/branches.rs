@@ -5,8 +5,9 @@
 //! actions (Update, Commit and Push, #15; worktrees, #17), the recently
 //! checked-out branches with favourites ★, then Local and Remote branches as trees grouped by prefix (`feat/`, `fix/`). Each branch has a
 //! › submenu (Checkout, New Branch from…, rebase and merge, Update, Push,
-//! Rename…, Delete). Arrows move, Enter checks out or runs, → opens the
-//! submenu, Esc closes.
+//! Rename…, Delete). Clicking a branch, resting the pointer on it, Enter or
+//! → opens that submenu rather than checking out (#6); in it the arrows
+//! move and Enter runs. ← or Esc closes the submenu, and Esc again the popup.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -56,6 +57,11 @@ pub struct BranchPopup {
     focus_field: bool,
     /// The branch whose › submenu is open.
     submenu: Option<String>,
+    /// The highlighted item in that submenu.
+    sub_selected: usize,
+    /// The branch row under the pointer, and since when (hovering opens
+    /// its submenu after [`HOVER_SECS`]).
+    hovered: Option<(String, f64)>,
     /// Folders folded shut ("Local/feat").
     collapsed: BTreeSet<String>,
     pub prompt: Option<Prompt>,
@@ -137,6 +143,16 @@ impl BranchPopup {
     pub fn close(&mut self) {
         self.open = false;
         self.submenu = None;
+        self.hovered = None;
+    }
+
+    /// Show `branch`'s options, with the first one that applies highlighted.
+    fn open_submenu(&mut self, branch: &Branch, current: Option<&str>) {
+        self.submenu = Some(branch.name.clone());
+        self.sub_selected = submenu(branch, current)
+            .iter()
+            .position(|(_, what)| what.is_ok())
+            .unwrap_or(0);
     }
 
     fn toggle_favourite(&mut self, name: &str) {
@@ -159,6 +175,12 @@ impl BranchPopup {
     #[cfg(test)]
     pub fn toggle_favourite_for_test(&mut self, name: &str) {
         self.toggle_favourite(name);
+    }
+
+    /// The branch whose options are showing.
+    #[cfg(test)]
+    pub fn submenu_for_test(&self) -> Option<&str> {
+        self.submenu.as_deref()
     }
 
     pub fn is_favourite(&self, name: &str) -> bool {
@@ -291,6 +313,9 @@ impl BranchPopup {
         }
     }
 }
+
+/// How long the pointer rests on a branch before its options open.
+const HOVER_SECS: f64 = 0.3;
 
 /// Branch actions in a branch's › submenu: (label, action or why not).
 fn submenu(b: &Branch, current: Option<&str>) -> Vec<(String, Result<SubPick, &'static str>)> {
@@ -434,6 +459,13 @@ pub fn show(
         p.selected = p.selected.min(selectable.len() - 1);
     }
 
+    // The open submenu's items, if its branch is still listed.
+    let sub_items = p
+        .submenu
+        .as_ref()
+        .and_then(|name| list.iter().find(|b| &b.name == name))
+        .map(|b| submenu(b, current.as_deref()));
+
     // Keys (the search field keeps focus).
     let (up, down, enter, right, left, esc) = ctx.input_mut(|i| {
         (
@@ -454,7 +486,19 @@ pub fn show(
                 return pick;
             }
         }
-        if !selectable.is_empty() {
+        if let Some(items) = &sub_items {
+            // The options are open: the arrows move within them.
+            let enabled: Vec<usize> = (0..items.len()).filter(|i| items[*i].1.is_ok()).collect();
+            if !enabled.is_empty() && (up || down) {
+                let at = enabled
+                    .iter()
+                    .position(|i| *i == p.sub_selected)
+                    .unwrap_or(0);
+                let n = enabled.len();
+                let next = if down { (at + 1) % n } else { (at + n - 1) % n };
+                p.sub_selected = enabled[next];
+            }
+        } else if !selectable.is_empty() {
             let n = selectable.len();
             if p.selected == usize::MAX && (up || down) {
                 p.selected = 0;
@@ -470,17 +514,27 @@ pub fn show(
         }
     }
     let chosen = selectable.get(p.selected).map(|i| rows[*i].clone());
-    if right && let Some(Row::Branch { branch, .. }) = &chosen {
-        p.submenu = Some(branch.name.clone());
+    // Enter in the options runs the highlighted one.
+    let mut chosen_item = match &sub_items {
+        Some(items) if enter && p.prompt.is_none() => items
+            .get(p.sub_selected)
+            .and_then(|(_, what)| what.clone().ok()),
+        _ => None,
+    };
+    let mut activate: Option<Row> = None;
+    if sub_items.is_none() && p.prompt.is_none() {
+        match &chosen {
+            // Enter or → on a branch opens its options (#6).
+            Some(Row::Branch { branch, .. }) if enter || right => {
+                p.open_submenu(branch, current.as_deref());
+            }
+            Some(row) if enter => activate = Some(row.clone()),
+            _ => {}
+        }
     }
     if left {
         p.submenu = None;
     }
-    let mut activate: Option<Row> = if enter && p.submenu.is_none() {
-        chosen.clone()
-    } else {
-        None
-    };
 
     let width = 380.0;
     let pivot = if p.upwards {
@@ -497,6 +551,8 @@ pub fn show(
         p.anchor.y,
     );
     let mut submenu_at: Option<egui::Pos2> = None;
+    let now = ctx.input(|i| i.time);
+    let mut hovering = false;
     let area = egui::Area::new(Id::unique("branch_popup"))
         .order(egui::Order::Foreground)
         .fixed_pos(anchor)
@@ -569,18 +625,38 @@ pub fn show(
                                 if let Row::Branch { branch, .. } = row {
                                     p.toggle_favourite(&branch.name.clone());
                                 }
-                            } else if r.chevron_clicked {
-                                if let Row::Branch { branch, .. } = row {
-                                    p.submenu = Some(branch.name.clone());
-                                    p.selected = index - 1;
-                                }
-                            } else if r.response.clicked() {
+                            } else if r.chevron_clicked || r.response.clicked() {
                                 p.selected = index - 1;
-                                activate = Some(row.clone());
+                                // A branch opens its options; the rest act.
+                                if let Row::Branch { branch, .. } = row {
+                                    p.open_submenu(branch, current.as_deref());
+                                } else {
+                                    activate = Some(row.clone());
+                                }
+                            }
+                            if let Row::Branch { branch, .. } = row
+                                && r.response.hovered()
+                            {
+                                hovering = true;
+                                let since = match &p.hovered {
+                                    Some((name, at)) if *name == branch.name => *at,
+                                    _ => now,
+                                };
+                                p.hovered = Some((branch.name.clone(), since));
+                                if p.submenu.as_deref() != Some(branch.name.as_str()) {
+                                    if now - since >= HOVER_SECS {
+                                        p.selected = index - 1;
+                                        p.open_submenu(branch, current.as_deref());
+                                    } else {
+                                        ctx.request_repaint_after(
+                                            std::time::Duration::from_secs_f64(HOVER_SECS),
+                                        );
+                                    }
+                                }
                             }
                             if let Row::Branch { branch, .. } = row
                                 && p.submenu.as_deref() == Some(branch.name.as_str())
-                                && selected
+                                && p.selected == index - 1
                             {
                                 submenu_at = Some(r.response.rect.right_top());
                             }
@@ -592,23 +668,25 @@ pub fn show(
             });
         });
 
+    if !hovering {
+        p.hovered = None;
+    }
+
     // The › submenu, beside its row.
-    if let (Some(name), Some(at)) = (p.submenu.clone(), submenu_at)
-        && let Some(branch) = list.iter().find(|b| b.name == name)
-    {
-        let items = submenu(branch, current.as_deref());
-        let mut chosen_item = None;
+    if let (Some(items), Some(at)) = (&sub_items, submenu_at) {
         egui::Area::new(Id::unique("branch_submenu"))
             .order(egui::Order::Foreground)
             .fixed_pos(at + egui::vec2(4.0, 0.0))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_min_width(240.0);
-                    for (label, what) in &items {
+                    for (i, (label, what)) in items.iter().enumerate() {
                         let enabled = what.is_ok();
                         let mut b = ui.add_enabled(
                             enabled,
-                            egui::Button::new(label.as_str()).frame_when_inactive(false),
+                            egui::Button::new(label.as_str())
+                                .frame_when_inactive(false)
+                                .selected(enabled && i == p.sub_selected),
                         );
                         if let Err(why) = what {
                             b = b.on_disabled_hover_text(*why);
@@ -619,30 +697,25 @@ pub fn show(
                     }
                 });
             });
-        match chosen_item {
-            Some(SubPick::Compare(a, b)) => {
-                pick = Some(Pick::Compare(a, b));
-                p.close();
-            }
-            Some(SubPick::Run(action)) => {
-                pick = Some(Pick::Run(action));
-                p.close();
-            }
-            Some(SubPick::Prompt(prompt)) => {
-                p.prompt = Some(prompt);
-                p.close();
-            }
-            None => {}
-        }
     }
-
-    match activate {
-        Some(Row::Branch { branch, .. }) => {
-            if !branch.current {
-                pick = Some(Pick::Run(Action::Checkout(branch.name)));
-            }
+    match chosen_item {
+        Some(SubPick::Compare(a, b)) => {
+            pick = Some(Pick::Compare(a, b));
             p.close();
         }
+        Some(SubPick::Run(action)) => {
+            pick = Some(Pick::Run(action));
+            p.close();
+        }
+        Some(SubPick::Prompt(prompt)) => {
+            p.prompt = Some(prompt);
+            p.close();
+        }
+        None => {}
+    }
+
+    // Branches open their options instead (above).
+    match activate {
         Some(Row::Folder { key, .. }) => {
             if !p.collapsed.remove(&key) {
                 p.collapsed.insert(key);

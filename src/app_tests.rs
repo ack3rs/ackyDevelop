@@ -2537,6 +2537,13 @@ fn checking_out_from_the_popup_reloads_clean_tabs_and_guards_edited_ones() {
     assert!(h.has_button("feat/x"), "the branch is listed");
     h.type_text("feat");
     h.key_with(Key::Enter, Modifiers::NONE);
+    h.frame(vec![]);
+    // Enter opens the branch's options; it doesn't check out yet (#6).
+    assert!(h.ws().branch_popup.open);
+    assert_eq!(h.ws().branch_popup.submenu_for_test(), Some("feat/x"));
+    assert_eq!(h.ws().git.branch().as_deref(), Some("main"));
+    // Enter again runs the first option, Checkout.
+    h.key_with(Key::Enter, Modifiers::NONE);
     h.until("the checkout", |h| {
         h.ws().git.branch().as_deref() == Some("feat/x")
     });
@@ -2549,6 +2556,75 @@ fn checking_out_from_the_popup_reloads_clean_tabs_and_guards_edited_ones() {
     let b = h.doc_named("b.go");
     assert!(b.text.contains("// mine"), "edits kept");
     assert_eq!(b.external, Some(crate::panels::editor::External::Changed));
+}
+
+/// The branch popup, open on `branch_project`'s branches.
+fn open_branch_popup(h: &mut Harness) {
+    h.app.handle(&h.ctx.clone(), Action::Branches(None));
+    h.until("the branch list", |h| h.ws().git.branches().is_some());
+    h.settle();
+}
+
+#[test]
+fn clicking_a_branch_opens_its_options_without_checking_out() {
+    let mut h = branch_project("br-click");
+    open_branch_popup(&mut h);
+    h.click("feat/x");
+    assert!(h.ws().branch_popup.open, "the popup stays open");
+    assert_eq!(h.ws().branch_popup.submenu_for_test(), Some("feat/x"));
+    assert_eq!(h.ws().git.branch().as_deref(), Some("main"), "no checkout");
+    h.settle(); // a new popup is measured, unseen, for a frame
+    assert!(h.has_button("Checkout"), "its options are shown");
+    // Esc closes the options first, then the popup.
+    h.key_with(Key::Escape, Modifiers::NONE);
+    assert!(h.ws().branch_popup.open);
+    assert_eq!(h.ws().branch_popup.submenu_for_test(), None);
+    h.key_with(Key::Escape, Modifiers::NONE);
+    assert!(!h.ws().branch_popup.open);
+}
+
+#[test]
+fn hovering_a_branch_opens_its_options() {
+    let mut h = branch_project("br-hover");
+    open_branch_popup(&mut h);
+    let node = h.button("feat/x").expect("the branch row");
+    let b = h
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == node)
+        .unwrap()
+        .1
+        .bounds()
+        .unwrap();
+    let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+    h.frame(vec![Event::PointerMoved(at)]);
+    h.frame(vec![]);
+    assert_eq!(h.ws().branch_popup.submenu_for_test(), None, "not at once");
+    h.wait(0.4);
+    assert_eq!(h.ws().branch_popup.submenu_for_test(), Some("feat/x"));
+    assert_eq!(h.ws().git.branch().as_deref(), Some("main"), "no checkout");
+}
+
+#[test]
+fn the_options_menu_is_driven_by_the_keyboard() {
+    let mut h = branch_project("br-keys");
+    open_branch_popup(&mut h);
+    h.type_text("feat");
+    h.key_with(Key::Enter, Modifiers::NONE);
+    h.frame(vec![]);
+    assert_eq!(h.ws().branch_popup.submenu_for_test(), Some("feat/x"));
+    // The second option: New Branch from 'feat/x'…
+    h.key_with(Key::ArrowDown, Modifiers::NONE);
+    h.key_with(Key::Enter, Modifiers::NONE);
+    h.frame(vec![]);
+    assert!(
+        matches!(
+            &h.ws().branch_popup.prompt,
+            Some(crate::panels::branches::Prompt::NewBranch { from: Some(f), .. }) if f == "feat/x"
+        ),
+        "{:?}",
+        h.ws().branch_popup.prompt
+    );
 }
 
 #[test]
