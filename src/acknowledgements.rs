@@ -100,6 +100,8 @@ mod tests {
         let mut cargo = Command::new(env!("CARGO"));
         cargo.current_dir(env!("CARGO_MANIFEST_DIR"));
         cargo.args(["tree", "--locked", "--edges", "normal", "--prefix", "none"]);
+        // CI sets CARGO_TERM_COLOR=always, which colours the "(*)" marker.
+        cargo.args(["--color", "never"]);
         cargo.args(["--format", "{p}|{l}|{r}"]);
         for system in ["apple-darwin", "unknown-linux-gnu"] {
             for chip in ["aarch64", "x86_64"] {
