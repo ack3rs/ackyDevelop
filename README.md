@@ -1,8 +1,12 @@
-# ackyDevelop
+<p align="center">
+  <img src="assets/icon-256.png" width="128" height="128" alt="ackyDevelop logo: a green robot with antennae">
+</p>
 
-ackyDevelop is a native Rust code editor for Go, HTML and HTMX with Git, a Ghostty terminal and a Go debugger.
+<h1 align="center">ackyDevelop</h1>
 
-![ackyDevelop workspace with Go and HTMX tabs and the project tree](docs/screenshots/workspace.png)
+<p align="center">A native Rust code editor for Go, HTML and HTMX, with Git, a Ghostty terminal and a Go debugger.</p>
+
+![ackyDevelop workspace with Go and HTMX tabs, a terminal, and the project tree coloured by Git status](docs/screenshots/workspace.png)
 
 ## Quick start
 
@@ -32,11 +36,29 @@ The [Build workflow](https://github.com/ack3rs/ackyDevelop/actions/workflows/bui
 brew install --cask ack3rs/tap/ackydevelop
 ```
 
-## Screenshots
+## A quick look
 
-| Welcome | Settings › Appearance |
+**Command palette** (⇧⌘P): every command and setting, filtered as you type.
+
+![Typing “commit” into the command palette narrows it to the Commit commands and settings](docs/screenshots/palette.gif)
+
+**Branches**: pick a branch, then check it out, merge, rebase, compare or push from its options.
+
+![Moving down the branch popup to feat/search and opening its options](docs/screenshots/branches.gif)
+
+**Find in Files** (⇧⌘F): results update as you type.
+
+![Typing “card” into Find in Files shows matches in the CSS and HTML templates](docs/screenshots/find-in-files.gif)
+
+| Welcome | Git log |
 |---|---|
-| ![Welcome screen with Open, New Project and Clone Repository controls](docs/screenshots/welcome.png) | ![Appearance settings with the menu of settings pages and colour controls](docs/screenshots/settings-appearance.png) |
+| ![Welcome screen of recent projects with badges for problems, uncommitted files, ahead and behind, pull requests and issues](docs/screenshots/welcome.png) | ![Git log in the bottom panel with branch labels on each commit](docs/screenshots/git.png) |
+
+| Settings › Appearance |
+|---|
+| ![Appearance settings with the menu of settings pages and colour controls](docs/screenshots/settings-appearance.png) |
+
+The pictures are made by driving the app: `make screenshots` (needs ffmpeg for the animations).
 
 ## Documentation
 

@@ -31,6 +31,16 @@ Opens on a welcome screen of recent projects, grouped by folder. Pick one,
 press ⌘O, or drop a folder on the window. `cargo run -- <folder>` opens a
 folder directly.
 
+Each project on the welcome screen has small badges on the right (#5):
+errors (red) and warnings (orange) from when it was last open, files not
+committed, commits ahead (↑) and behind (↓) its upstream as of the last
+fetch, and open pull requests and issues on GitHub. Hover a badge for what
+it means; a count of zero isn't shown. The Git figures are worked out in
+the background, one project at a time. The GitHub counts come from the
+[GitHub CLI](https://cli.github.com) (`gh`), at most every 15 minutes per
+project, and are kept in the settings folder; ackyDevelop keeps no token.
+When `gh` is missing or signed out, a line under the header says what to do.
+
 The workspace has a title bar, icon strips down both sides and flush panels
 whose outer corners are rounded. Every side panel (Project, Commit,
 Structure, Bookmarks) shares the editor's background in every theme.
@@ -329,6 +339,11 @@ commit (HEAD), GoLand style: a **green** bar beside added lines, an
 were deleted. They follow your typing (unsaved edits count), and a folded
 block shows a bar if anything inside it changed. Untracked files have no
 markers; a newly added file is all green.
+
+In the **Project** tree, files are coloured by their Git status as in
+the Commit tool (#7): changed files cyan, new and untracked ones green,
+renamed purple and conflicted red. A folder takes the colour of what's
+changed inside it, and ignored files and folders are dimmed.
 
 Click a marker to see the lines as they were at the last commit, with
 **Rollback** to put them back (one ⌘Z undoes the rollback). Esc or a click
@@ -896,6 +911,8 @@ the Git-ignored `_ai/` directory at the repository root.
     make run          # debug build and run
     make test         # tests
     make mcp-test     # drive the real app, without a window, as an MCP client
+    make gallery      # pictures of every page, in dist/gallery
+    make screenshots  # the README's pictures and animations (needs ffmpeg)
     make check        # clippy (warnings as errors), format check, tests
     make app          # macOS: dist/ackyDevelop.app (icon compiled with Xcode's actool)
     make dist         # macOS: dist/ackyDevelop.app plus a zip; elsewhere: a tarball

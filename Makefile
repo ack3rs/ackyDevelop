@@ -22,7 +22,7 @@ APP_DIR   := $(DIST)/$(APP).app
 # Licences that must go out with every package (docs/third-party-licences.md).
 LICENCES  := licences
 
-.PHONY: help build build-release release run run-release test mcp-test gallery acknowledgements lint fmt check dist app icons install clean distclean
+.PHONY: help build build-release release run run-release test mcp-test gallery screenshots acknowledgements lint fmt check dist app icons install clean distclean
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-12s %s\n", $$1, $$2}'
@@ -50,6 +50,9 @@ mcp-test: ## Drive the real app, without a window, as an MCP client
 
 gallery: ## Pictures of every page, in dist/gallery (see docs/design.md)
 	$(CARGO) test --test gallery -- --ignored
+
+screenshots: ## The README's pictures and animations, in docs/screenshots (needs ffmpeg)
+	$(CARGO) test --test readme -- --ignored
 
 acknowledgements: ## List the open-source code built in, after changing dependencies
 	WRITE_ACKNOWLEDGEMENTS=1 $(CARGO) test the_list_is_what_cargo_builds_in

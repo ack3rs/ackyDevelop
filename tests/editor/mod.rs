@@ -80,13 +80,23 @@ impl Editor {
 
     /// Like `start`, doing something in the project first.
     pub fn start_after(files: &[(&str, &str)], mcp: bool, first: impl FnOnce(&Path)) -> Self {
+        Self::start_at("shop", files, mcp, first)
+    }
+
+    /// Like `start_after`, the project at `place` in the home folder.
+    pub fn start_at(
+        place: &str,
+        files: &[(&str, &str)],
+        mcp: bool,
+        first: impl FnOnce(&Path),
+    ) -> Self {
         // Short: the server's socket goes in here, and its path has a limit.
         let home = tempfile::Builder::new()
             .prefix("acky")
             .tempdir_in("/tmp")
             .unwrap();
-        let project = home.path().canonicalize().unwrap().join("shop");
-        fs::create_dir(&project).unwrap();
+        let project = home.path().canonicalize().unwrap().join(place);
+        fs::create_dir_all(&project).unwrap();
         for (path, text) in files {
             let path = project.join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -108,7 +118,7 @@ impl Editor {
         let mut process = Command::new(APP)
             .arg("--headless")
             .arg(&project)
-            .env("HOME", home.path())
+            .env("HOME", home.path().canonicalize().unwrap())
             .env_remove("XDG_CONFIG_HOME")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -200,7 +210,7 @@ impl Editor {
     pub fn bridge(&self) -> Client {
         let mut process = Command::new(APP)
             .arg("--mcp")
-            .env("HOME", self.home.path())
+            .env("HOME", self.home.path().canonicalize().unwrap())
             .env_remove("XDG_CONFIG_HOME")
             .current_dir(&self.project)
             .stdin(Stdio::piped())

@@ -1,0 +1,368 @@
+//! The README's pictures and animations, in `docs/screenshots`.
+//! `make screenshots` makes them (the animations need ffmpeg). Not a test
+//! of anything: a script that drives the real app.
+
+#![cfg(debug_assertions)]
+
+// Each test file uses only some of it.
+#[allow(dead_code)]
+mod editor;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use editor::Editor;
+use serde_json::json;
+
+const GO: &str = r#"package main
+
+import (
+	"fmt"
+	"net/http"
+)
+
+// Shop sells a few things.
+type Shop struct {
+	Name  string
+	Items []string
+}
+
+func (s *Shop) list(w http.ResponseWriter, r *http.Request) {
+	for i, item := range s.Items {
+		fmt.Fprintf(w, "%d: %s\n", i, item)
+	}
+}
+
+func main() {
+	shop := &Shop{Name: "Corner", Items: []string{"milk", "eggs"}}
+	http.HandleFunc("GET /items", shop.list)
+	http.HandleFunc("GET /", home)
+	http.ListenAndServe(":8080", nil)
+}
+"#;
+
+const HOME: &str = r#"package main
+
+import (
+	"html/template"
+	"net/http"
+)
+
+var page = template.Must(template.ParseFiles("templates/home.html"))
+
+func home(w http.ResponseWriter, r *http.Request) {
+	page.Execute(w, map[string]string{"Title": "Corner Shop"})
+}
+"#;
+
+const FILES: &[(&str, &str)] = &[
+    ("main.go", GO),
+    ("home.go", HOME),
+    ("go.mod", "module shop\n\ngo 1.24\n"),
+    (
+        "Makefile",
+        "# Run the shop\nrun:\n\tgo run .\n\ntest:\n\tgo test ./...\n",
+    ),
+    ("config.yml", "name: shop\nport: 8080\n"),
+    ("README.md", "# Shop\n\nSells **milk** and eggs.\n"),
+    (
+        "static/site.css",
+        ".card { color: teal; }\n.card-title { font-weight: 600; }\n",
+    ),
+    (
+        "templates/home.html",
+        "<main class=\"card\">\n  <h1 class=\"card-title\">{{ .Title }}</h1>\n  \
+         <button hx-get=\"/items\" hx-target=\"#items\">Show items</button>\n  \
+         <ul id=\"items\"></ul>\n</main>\n",
+    ),
+    (
+        "templates/items.html",
+        "<ul class=\"card\">\n  <li hx-get=\"/items\">Milk</li>\n</ul>\n",
+    ),
+];
+
+fn git(dir: &Path, args: &[&str]) {
+    let who = ["-c", "user.name=Sam", "-c", "user.email=sam@example.com"];
+    let done = Command::new("git")
+        .args(who)
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "git {args:?}: {done:?}");
+}
+
+fn commit(dir: &Path, file: &str, text: &str, message: &str) {
+    let path = dir.join(file);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-q", "-m", message]);
+}
+
+/// The shop: a few commits, branches to pick from, and work in progress
+/// for the project tree's colours.
+fn shop(project: &Path) {
+    git(project, &["init", "-q", "-b", "main"]);
+    git(project, &["add", "."]);
+    git(project, &["commit", "-q", "-m", "Open the shop"]);
+    for branch in ["feat/basket", "feat/search", "fix/prices", "release/1.0"] {
+        git(project, &["branch", branch]);
+    }
+    commit(
+        project,
+        "static/site.css",
+        ".card { color: teal; }\n",
+        "Plainer cards",
+    );
+    // Work in progress: changed, new and ignored files.
+    fs::write(
+        project.join("main.go"),
+        GO.replace("\"Corner\"", "\"Corner Shop\""),
+    )
+    .unwrap();
+    fs::write(project.join("basket.go"), "package main\n\n// Basket holds a customer's items.\ntype Basket struct{ Items []string }\n").unwrap();
+    fs::write(project.join(".gitignore"), "shop\n*.log\n").unwrap();
+    fs::write(project.join("server.log"), "listening on :8080\n").unwrap();
+}
+
+/// Projects for the Welcome screen, with something to say about each:
+/// problems last time, work not committed, ahead and behind, and counts
+/// from GitHub (made up, and fresh, so gh is never asked).
+fn other_projects(dev: &Path) -> Vec<PathBuf> {
+    let mut made = Vec::new();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let mut stats = String::new();
+    for (name, problems, prs, issues) in [
+        ("weather-api", Some((2, 1)), Some(3), Some(12)),
+        ("htmx-todo", None, Some(1), Some(4)),
+        ("notes", Some((0, 3)), None, None),
+        ("blog", None, None, Some(2)),
+    ] {
+        let dir = dev.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q", "-b", "main"]);
+        commit(&dir, "main.go", "package main\n", "Start");
+        git(
+            &dir,
+            &[
+                "remote",
+                "add",
+                "origin",
+                &format!("git@github.com:example/{name}.git"),
+            ],
+        );
+        match name {
+            "weather-api" => {
+                // Two ahead, one behind what it tracks.
+                git(&dir, &["branch", "upstream"]);
+                commit(&dir, "a.go", "package main\n", "Forecasts");
+                commit(&dir, "b.go", "package main\n", "Alerts");
+                git(&dir, &["switch", "-q", "upstream"]);
+                commit(&dir, "c.go", "package main\n", "Fix units");
+                git(&dir, &["switch", "-q", "main"]);
+                git(&dir, &["branch", "-q", "--set-upstream-to=upstream"]);
+                fs::write(dir.join("main.go"), "package main\n\n// changed\n").unwrap();
+            }
+            "htmx-todo" => {
+                for f in ["index.html", "todo.go", "todo_test.go"] {
+                    fs::write(dir.join(f), "\n").unwrap();
+                }
+            }
+            "blog" => {
+                git(&dir, &["branch", "upstream"]);
+                git(&dir, &["branch", "-q", "--set-upstream-to=upstream"]);
+                git(&dir, &["switch", "-q", "upstream"]);
+                for f in ["post-1.md", "post-2.md", "post-3.md"] {
+                    commit(&dir, f, "# Post\n", "Write a post");
+                }
+                git(&dir, &["switch", "-q", "main"]);
+            }
+            _ => {}
+        }
+        stats.push_str(&format!("[projects.{:?}]\n", dir.display().to_string()));
+        if let Some((e, w)) = problems {
+            stats.push_str(&format!("problems = [{e}, {w}]\n"));
+        }
+        if let Some(n) = prs {
+            stats.push_str(&format!("prs = {n}\n"));
+        }
+        if let Some(n) = issues {
+            stats.push_str(&format!("issues = {n}\n"));
+        }
+        stats.push_str(&format!("gh_checked = {now}\n\n"));
+        made.push(dir);
+    }
+    let config = config_dir(dev.parent().unwrap());
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("project-stats.toml"), stats).unwrap();
+    made
+}
+
+fn config_dir(home: &Path) -> PathBuf {
+    home.join(if cfg!(target_os = "macos") {
+        "Library/Application Support/ackyDevelop"
+    } else {
+        ".config/ackydevelop"
+    })
+}
+
+/// Frames for one animation, made into a GIF when it's done.
+struct Animation {
+    frames: tempfile::TempDir,
+    count: usize,
+}
+
+impl Animation {
+    fn new() -> Self {
+        Self {
+            frames: tempfile::tempdir().unwrap(),
+            count: 0,
+        }
+    }
+
+    /// The app as it is now, held for `tenths` tenths of a second.
+    fn frame(&mut self, editor: &mut Editor, tenths: usize) {
+        std::thread::sleep(Duration::from_millis(150));
+        let first = self.path(self.count);
+        editor.picture(&first).unwrap();
+        for n in 1..tenths {
+            fs::copy(&first, self.path(self.count + n)).unwrap();
+        }
+        self.count += tenths;
+    }
+
+    fn path(&self, n: usize) -> PathBuf {
+        self.frames.path().join(format!("{n:04}.png"))
+    }
+
+    fn save(self, to: &Path) {
+        let filter = "scale=1280:-1:flags=lanczos,split[a][b];\
+                      [a]palettegen=stats_mode=diff[p];\
+                      [b][p]paletteuse=dither=none:diff_mode=rectangle";
+        let done = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-framerate", "10", "-i"])
+            .arg(self.frames.path().join("%04d.png"))
+            .args(["-vf", filter, "-loop", "0"])
+            .arg(to)
+            .status()
+            .expect("ffmpeg, for the animations (brew install ffmpeg)");
+        assert!(done.success(), "ffmpeg made {}", to.display());
+    }
+}
+
+#[test]
+#[ignore = "makes the README's pictures: run `make screenshots`"]
+fn readme_pictures() {
+    let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/screenshots");
+    fs::create_dir_all(&to).unwrap();
+    let mut others = Vec::new();
+    let mut editor = Editor::start_at("Developer/shop", FILES, true, |project| {
+        shop(project);
+        let dev = project.parent().unwrap();
+        let home = dev.parent().unwrap();
+        // A plain prompt: not this computer's name and its user's.
+        for profile in [".profile", ".bash_profile", ".bashrc"] {
+            fs::write(home.join(profile), "PS1='\\W $ '\n").unwrap();
+        }
+        others = other_projects(dev);
+        let mut recent: Vec<String> = others.iter().map(|p| p.display().to_string()).collect();
+        recent.insert(0, project.display().to_string());
+        fs::write(
+            config_dir(home).join("recent-projects.txt"),
+            recent.join("\n") + "\n",
+        )
+        .unwrap();
+    });
+    let shot = |editor: &mut Editor, name: &str| {
+        std::thread::sleep(Duration::from_millis(500));
+        editor.picture(&to.join(format!("{name}.png"))).unwrap();
+    };
+
+    // The workspace: Go and an HTMX template open, the tree coloured by Git.
+    let mut client = editor.bridge();
+    client
+        .tool("open_file", json!({"path": "templates/home.html"}))
+        .unwrap();
+    client
+        .tool("open_file", json!({"path": "main.go", "line": 21}))
+        .unwrap();
+    editor.wait_for("the branch", |s| s.says("main"));
+    // Time for Git's status, for the tree's colours.
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(100));
+        editor.look();
+    }
+    shot(&mut editor, "workspace");
+
+    // The command palette, typed into.
+    let mut palette = Animation::new();
+    palette.frame(&mut editor, 8);
+    editor.run("go.command_palette");
+    palette.frame(&mut editor, 5);
+    for typed in ["c", "o", "m", "m", "i", "t"] {
+        editor.type_text(typed);
+        palette.frame(&mut editor, 2);
+    }
+    palette.frame(&mut editor, 6);
+    for _ in 0..2 {
+        editor.press("ArrowDown");
+        palette.frame(&mut editor, 4);
+    }
+    palette.frame(&mut editor, 10);
+    editor.press("Escape");
+    palette.frame(&mut editor, 6);
+    palette.save(&to.join("palette.gif"));
+
+    // The branch popup: down through the branches, into one's options.
+    let mut branches = Animation::new();
+    branches.frame(&mut editor, 6);
+    editor.run("git.branches");
+    branches.frame(&mut editor, 8);
+    // From the current branch to feat/search.
+    for _ in 0..3 {
+        editor.press("ArrowDown");
+        branches.frame(&mut editor, 3);
+    }
+    editor.press("ArrowRight");
+    branches.frame(&mut editor, 16);
+    editor.press("Escape");
+    branches.frame(&mut editor, 4);
+    editor.press("Escape");
+    branches.frame(&mut editor, 6);
+    branches.save(&to.join("branches.gif"));
+
+    // Find in files, typed into.
+    let mut find = Animation::new();
+    find.frame(&mut editor, 6);
+    editor.run("edit.find_in_files");
+    find.frame(&mut editor, 5);
+    for typed in ["c", "a", "r", "d"] {
+        editor.type_text(typed);
+        find.frame(&mut editor, 3);
+    }
+    find.frame(&mut editor, 20);
+    find.save(&to.join("find-in-files.gif"));
+    editor.press("Escape");
+
+    // Git: the log.
+    editor.run("view.git");
+    shot(&mut editor, "git");
+
+    // Settings › Appearance.
+    editor.run("app.settings");
+    editor.click("Appearance");
+    shot(&mut editor, "settings-appearance");
+    editor.press("Escape");
+
+    // The Welcome screen, with every project's badges in.
+    editor.run("file.close_project");
+    editor.wait_for("the badges", |s| s.says("↑2 ↓1") && s.says("↓3"));
+    shot(&mut editor, "welcome");
+    drop(client);
+}
