@@ -4288,8 +4288,9 @@ fn a_merge_conflict_is_resolved_in_the_three_pane_tool_and_continued() {
     m.results[1] = Some("// end main, edited by hand\n".into());
     h.settle();
     h.settle();
-    h.click("Apply");
+    // Cleared first: on a fast machine git is done within the click.
     h.ws().toasts.list.clear();
+    h.click("Apply");
     let toast = h.wait_toast();
     assert_eq!(toast.title, "Marked as resolved", "{toast:?}");
     let text = fs::read_to_string(&file).unwrap();
