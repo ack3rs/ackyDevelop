@@ -19,21 +19,20 @@ sum() {
 
 case "$kind" in
 cask)
-  arm="$(sum macos-arm64.zip)" intel="$(sum macos-x86_64.zip)"
+  arm="$(sum macos-arm64.zip)"
   cat <<RUBY
 # Written by scripts/homebrew.sh in $repo for each release; don't edit by hand.
 cask "ackydevelop" do
-  arch arm: "arm64", intel: "x86_64"
-
   version "$version"
-  sha256 arm:   "$arm",
-         intel: "$intel"
+  sha256 "$arm"
 
-  url "$repo/releases/download/v#{version}/ackyDevelop-#{version}-macos-#{arch}.zip"
+  url "$repo/releases/download/v#{version}/ackyDevelop-#{version}-macos-arm64.zip"
   name "ackyDevelop"
   desc "$desc"
   homepage "$repo"
 
+  # Apple silicon only: the AI features won't run on Intel Macs.
+  depends_on arch: :arm64
   depends_on macos: ">= :big_sur"
 
   app "ackyDevelop.app"

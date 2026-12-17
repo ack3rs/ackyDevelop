@@ -922,15 +922,14 @@ same as GitHub's, or when the tag exists. Building (`make app`, `make dist`,
 The tag starts the [Release workflow](../.github/workflows/release.yml):
 
 1. **Checks:** the Build workflow: `make check` and the packages on macOS
-   and Linux, for both chips.
-2. **macOS:** CI signs both apps with the Developer ID (hardened runtime);
+   on Apple silicon. Intel Macs aren't supported; Linux packages come later.
+2. **macOS:** CI signs the app with the Developer ID (hardened runtime);
    the certificate is used only there, never in the Makefile. Apple
-   notarises them, and CI staples the ticket and checks them with
-   Gatekeeper.
-3. **Release:** the two Mac zips and two Linux tarballs, with `SHA256SUMS`,
+   notarises it, and CI staples the ticket and checks it with Gatekeeper.
+3. **Release:** the Mac zip, with `SHA256SUMS`,
    are published as a GitHub release.
-4. **Homebrew:** `ack3rs/homebrew-tap` gets `Casks/ackydevelop.rb` (macOS) and
-   `Formula/ackydevelop.rb` (Linux), from `scripts/homebrew.sh`.
+4. **Homebrew:** `ack3rs/homebrew-tap` gets `Casks/ackydevelop.rb`, from
+   `scripts/homebrew.sh`. (It also writes the Linux Formula, for later.)
 
 Running the Release workflow by hand (Actions › Release › Run workflow) does
 steps 1 and 2 only: a dry run of signing and notarising that publishes nothing.
@@ -950,5 +949,4 @@ It needs these secrets:
 Installing, once the repository is public (Homebrew can't download from a
 private one):
 
-    brew install --cask ack3rs/tap/ackydevelop   # macOS
-    brew install ack3rs/tap/ackydevelop          # Linux
+    brew install --cask ack3rs/tap/ackydevelop

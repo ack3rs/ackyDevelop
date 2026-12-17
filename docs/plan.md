@@ -181,6 +181,7 @@ Made on 2026-12-14 unless dated otherwise, and recorded on each issue.
 - **Licence:** GPLv3 (#19). Downloads must exist at launch, so #7 comes first.
 - **Shell integration:** our own zsh, fish and bash scripts replace Ghostty's (#38).
 - **Releases (#7):** Homebrew Cask and Formula; notarised macOS app; no Windows, ever.
+- **No Intel Macs (2026-12-17):** macOS is Apple silicon only, from the first release, because the coming AI features won't run on Intel Macs. Linux packages come later (it builds from source today); CI and releases are macOS only until then.
 - **Project View (#41):** GitHub counts from the `gh` CLI; no stored tokens.
 - **MCP (#34):** stdio bridge and local HTTP; edits, saves and runs ask; off by default.
 - **Code suggestions (#35):** any OpenAI-compatible endpoint, configured with an endpoint and key; no embedded model.
@@ -195,7 +196,7 @@ Made on 2026-12-14 unless dated otherwise, and recorded on each issue.
 | [#5 Interactive checks](https://github.com/ack3rs/ackyDevelop/issues/1) | Headless tests cover editing, save prompts and other flows. | Record the on-device results for dialogs, IME, VoiceOver, terminal, menus, find, palette, folding, language tooling and Git. The issue comments contain the individual checks. |
 | [#41 Project View](https://github.com/ack3rs/ackyDevelop/issues/5) | The workspace has Git branch and status information (#14). | Show last-known code issue counts, PR and issue counts, and basic Git statistics on the project view when Git is enabled. |
 | [#38 Own shell integration](https://github.com/ack3rs/ackyDevelop/issues/4) | Our own zsh, bash and fish scripts are in and loaded (2026-12-15). zsh and bash are tested. | Run the fish script in a real fish (3 and 4): `cargo test shell` tests it when `fish` is on the PATH. |
-| [#7 Releases](https://github.com/ack3rs/ackyDevelop/issues/2) | `make release` bumps, tags and pushes; the Release workflow checks, signs and notarises the Mac apps, publishes the release and updates the Homebrew tap (Cask for macOS, Formula for Linux). See the [guide](README.md#releasing-a-version-2). | Add the `APPLE_ID` and `HOMEBREW_TAP_TOKEN` secrets, then a dry run (Run workflow) and a first real release. Homebrew needs the repository public (#3). Full licence texts for every crate (see [third-party licences](third-party-licences.md#everything-else)). |
+| [#7 Releases](https://github.com/ack3rs/ackyDevelop/issues/2) | `make release` bumps, tags and pushes; the Release workflow checks, signs and notarises the Mac app (Apple silicon only), publishes the release and updates the Homebrew Cask. See the [guide](README.md#releasing-a-version-2). | Add the `APPLE_ID` and `HOMEBREW_TAP_TOKEN` secrets, then a dry run (Run workflow) and a first real release. Homebrew needs the repository public (#3). Later: Linux packages and the Formula (ready in `scripts/homebrew.sh`). Full licence texts for every crate (see [third-party licences](third-party-licences.md#everything-else)). |
 | [#19 Public launch](https://github.com/ack3rs/ackyDevelop/issues/3) | The [release document](release.md) is drafted. The root README, screenshots, GPLv3 licence, contribution and security guides and issue templates are in place. | Complete the release and privacy reviews before launch, then confirm the date and visibility change. |
 
 ## Visible but not built

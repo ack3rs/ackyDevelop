@@ -30,22 +30,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # macOS on Apple silicon only: no Intel Macs, ever. Linux comes
+          # later: its steps below are ready, and these entries switch it on:
+          #   - platform: linux
+          #     arch: x86_64
+          #     runner: ubuntu-24.04
+          #     zig_arch: x86_64
+          #     zig_sha256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+          #   - platform: linux
+          #     arch: arm64
+          #     runner: ubuntu-24.04-arm
+          #     zig_arch: aarch64
+          #     zig_sha256: a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
           - platform: macos
             arch: arm64
             runner: macos-26
-          - platform: macos
-            arch: x86_64
-            runner: macos-26-intel
-          - platform: linux
-            arch: x86_64
-            runner: ubuntu-24.04
-            zig_arch: x86_64
-            zig_sha256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
-          - platform: linux
-            arch: arm64
-            runner: ubuntu-24.04-arm
-            zig_arch: aarch64
-            zig_sha256: a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
     env:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: 0

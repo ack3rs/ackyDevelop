@@ -205,7 +205,6 @@ fn building_never_releases() {
 
 const SUMS: &str = "\
 1111111111111111111111111111111111111111111111111111111111111111  ackyDevelop-1.2.3-macos-arm64.zip
-2222222222222222222222222222222222222222222222222222222222222222  ackyDevelop-1.2.3-macos-x86_64.zip
 3333333333333333333333333333333333333333333333333333333333333333  ackyDevelop-1.2.3-linux-x86_64.tar.gz
 4444444444444444444444444444444444444444444444444444444444444444  ackyDevelop-1.2.3-linux-aarch64.tar.gz
 ";
@@ -230,16 +229,17 @@ fn homebrew(kind: &str) -> String {
 }
 
 #[test]
-fn the_cask_installs_the_signed_app_for_each_mac() {
+fn the_cask_installs_the_signed_app_on_apple_silicon_only() {
     let cask = homebrew("cask");
     let release = "https://github.com/ack3rs/ackyDevelop/releases/download/v#{version}";
+    assert!(!cask.contains("intel"), "{cask}");
     for needed in [
         "cask \"ackydevelop\" do",
         "version \"1.2.3\"",
-        "arch arm: \"arm64\", intel: \"x86_64\"",
-        &format!("url \"{release}/ackyDevelop-#{{version}}-macos-#{{arch}}.zip\""),
-        &format!("arm:   \"{}\"", "1".repeat(64)),
-        &format!("intel: \"{}\"", "2".repeat(64)),
+        &format!("sha256 \"{}\"", "1".repeat(64)),
+        &format!("url \"{release}/ackyDevelop-#{{version}}-macos-arm64.zip\""),
+        // No Intel Macs: the AI features won't run there.
+        "depends_on arch: :arm64",
         "app \"ackyDevelop.app\"",
         "~/Library/Application Support/ackyDevelop",
     ] {
@@ -275,11 +275,11 @@ fn a_missing_package_stops_the_homebrew_files() {
     let script = Path::new(ROOT).join("scripts/homebrew.sh");
     let args = [
         script.to_str().unwrap(),
-        "cask",
+        "formula",
         "v1.2.3",
         sums.to_str().unwrap(),
     ];
     let out = run(&dir, "bash", &args, &[]);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("macos-x86_64"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("linux-x86_64"));
 }

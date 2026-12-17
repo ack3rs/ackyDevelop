@@ -1,7 +1,7 @@
 name: Release
 
 # A tag vX.Y.Z (from `make release`) checks and builds every platform, signs
-# the Mac apps with the Developer ID, notarises them, publishes a GitHub
+# the Mac app with the Developer ID, notarises them, publishes a GitHub
 # release and updates ack3rs/homebrew-tap.
 #
 # Run by hand (Actions › Release › Run workflow) it stops after signing and
@@ -23,13 +23,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # make check on macOS and Linux, both chips, and the packages: the Mac
-  # apps ad-hoc signed, the Linux tarballs.
+  # make check and the package: macOS on Apple silicon (no Intel Macs), the
+  # app ad-hoc signed. Linux comes later.
   check:
     uses: ./.github/workflows/build.yml
 
   sign:
-    name: Sign and notarise the Mac apps
+    name: Sign and notarise the Mac app
     needs: check
     runs-on: macos-26
     environment: Apple-Signing
@@ -96,7 +96,7 @@ jobs:
             grep -q 'flags=.*runtime' <<<"${details}"
             echo "${name}: signed, $(lipo -archs "${app}/Contents/MacOS/ackydevelop")"
           done
-          test "$(ls signed | wc -l | tr -d ' ')" -eq 2
+          test "$(ls signed | wc -l | tr -d ' ')" -eq 1
 
       - name: Notarise
         env:
@@ -162,12 +162,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           mkdir release
-          # The signed Mac apps, and the Linux tarballs from the checks.
+          # The signed Mac app. (Linux, later: its tarballs from the checks.)
           cp downloaded/signed-macos/ackyDevelop-*.zip release/
-          cp downloaded/ackyDevelop-linux-*/ackyDevelop-*.tar.gz release/
           cd release
           files=(ackyDevelop-*)
-          test "${#files[@]}" -eq 4
+          test "${#files[@]}" -eq 1
           sha256sum -- "${files[@]}" > SHA256SUMS
           sha256sum -c SHA256SUMS
           gh release create "${GITHUB_REF_NAME}" "${files[@]}" SHA256SUMS \
@@ -200,13 +199,13 @@ jobs:
           header="http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}"
           tap="${RUNNER_TEMP}/tap"
           git -c "${header}" clone --quiet https://github.com/ack3rs/homebrew-tap.git "${tap}"
-          mkdir -p "${tap}/Casks" "${tap}/Formula"
+          mkdir -p "${tap}/Casks"
           bash scripts/homebrew.sh cask "${GITHUB_REF_NAME}" "${sums}" > "${tap}/Casks/ackydevelop.rb"
-          bash scripts/homebrew.sh formula "${GITHUB_REF_NAME}" "${sums}" > "${tap}/Formula/ackydevelop.rb"
+          # Linux, later: scripts/homebrew.sh formula, into Formula/ackydevelop.rb.
           cd "${tap}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Casks/ackydevelop.rb Formula/ackydevelop.rb
+          git add Casks/ackydevelop.rb
           if git diff --cached --quiet; then
             echo "The tap already has ${GITHUB_REF_NAME}"
             exit 0

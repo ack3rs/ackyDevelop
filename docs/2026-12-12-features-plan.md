@@ -237,7 +237,8 @@ push, update, review a diff, and resolve a simple conflict.
 
 > Built 2026-12-17 (#2): see [Releasing a version](README.md#releasing-a-version-2).
 > Since then: notarised with a Developer ID; no Windows; a Cask for macOS and a
-> Formula for Linux; the branch is `master`.
+> Formula for Linux; the branch is `master`; macOS is Apple silicon only
+> (no Intel Macs, 2026-12-17); Linux packages come later.
 
 Copy ackyEdit's flow (its `Makefile` `release` target and
 `.github/workflows/build.yml`), adapted for a Rust GUI app.

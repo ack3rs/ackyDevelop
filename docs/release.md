@@ -283,9 +283,9 @@ right-hand strip.
 
 ### Platforms and installing
 
-- macOS on Apple silicon and Intel, signed and notarised by Apple 🔜 #7
-- Linux on x86_64 and arm64 🔜 #7
-- Homebrew on both 🔜 #7
+- macOS on Apple silicon (not Intel Macs), signed and notarised by Apple 🔜 #7
+- Homebrew Cask 🔜 #7
+- Linux packages on x86_64 and arm64, later
 - No Windows version
 - Uses tools you install yourself: git; gopls (Go errors and definitions);
   Delve (debugging); make; `gh` for pull request and issue counts 🔜 #41

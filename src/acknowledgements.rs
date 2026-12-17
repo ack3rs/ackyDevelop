@@ -103,10 +103,13 @@ mod tests {
         // CI sets CARGO_TERM_COLOR=always, which colours the "(*)" marker.
         cargo.args(["--color", "never"]);
         cargo.args(["--format", "{p}|{l}|{r}"]);
-        for system in ["apple-darwin", "unknown-linux-gnu"] {
-            for chip in ["aarch64", "x86_64"] {
-                cargo.args(["--target", &format!("{chip}-{system}")]);
-            }
+        // What we ship: Apple silicon Macs (no Intel), Linux on both chips.
+        for target in [
+            "aarch64-apple-darwin",
+            "aarch64-unknown-linux-gnu",
+            "x86_64-unknown-linux-gnu",
+        ] {
+            cargo.args(["--target", target]);
         }
         let out = cargo.output().unwrap();
         assert!(
