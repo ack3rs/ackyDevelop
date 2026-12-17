@@ -83,7 +83,14 @@ jobs:
           security list-keychains -d user -s "${keychain}" $(security list-keychains -d user | tr -d '"')
           if ! security find-identity -v -p codesigning "${keychain}" | grep -qF "${APPLE_SIGNING_IDENTITY}"; then
             echo "::error::No valid signing identity matches APPLE_SIGNING_IDENTITY. It should be the full name, \"Developer ID Application: Name (TEAMID)\", or its SHA-1."
-            echo "The certificate holds (names hidden):"
+            # What the .p12 held, names hidden. An identity needs both the
+            # certificate and its private key.
+            echo "Certificates (Apple's intermediate is one):"
+            security find-certificate -a "${keychain}" | grep '"labl"' |
+              sed -E 's/.*="([^:"]*)(: [^"]*)?"/  \1/'
+            keys="$(security dump-keychain "${keychain}" | grep -c 'class: 0x00000010' || true)"
+            echo "Private keys: ${keys}"
+            echo "Signing identities:"
             security find-identity -p codesigning "${keychain}" |
               sed -E 's/[0-9A-F]{40}/<sha-1>/; s/"([^:"]*): [^"]*"/"\1: …"/'
             exit 1
