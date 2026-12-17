@@ -24,7 +24,10 @@ pub struct Tints {
     files: HashMap<PathBuf, Status>,
     /// Folders with a change inside, and whether every one is a conflict.
     folders: HashMap<PathBuf, bool>,
-    ignored: Vec<PathBuf>,
+    /// Looked up for a path and each folder above it (up to `root`), so a
+    /// row costs its depth, however many paths git ignores.
+    ignored: HashSet<PathBuf>,
+    root: PathBuf,
 }
 
 impl Tints {
@@ -45,9 +48,8 @@ impl Tints {
             let path = local(&change.path);
             files.insert(path.clone(), change.status);
             let conflict = change.status == Status::Conflicted;
-            let mut seen = HashSet::new();
             for folder in path.ancestors().skip(1) {
-                if !folder.starts_with(root) || !seen.insert(folder) {
+                if !folder.starts_with(root) {
                     break;
                 }
                 let all = folders.entry(folder.to_path_buf()).or_insert(true);
@@ -58,6 +60,7 @@ impl Tints {
             files,
             folders,
             ignored: ignored.iter().map(|p| local(p)).collect(),
+            root: root.to_path_buf(),
         }
     }
 
@@ -74,9 +77,9 @@ impl Tints {
             self.files.get(path).copied()
         };
         changed.map(Tint::Status).or_else(|| {
-            self.ignored
-                .iter()
-                .any(|i| path.starts_with(i))
+            path.ancestors()
+                .take_while(|p| p.starts_with(&self.root))
+                .any(|p| self.ignored.contains(p))
                 .then_some(Tint::Ignored)
         })
     }

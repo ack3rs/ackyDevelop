@@ -2715,6 +2715,27 @@ fn the_tree_colours_files_by_git_status_without_the_commit_panel() {
 }
 
 #[test]
+fn git_status_is_not_polled_with_the_side_panel_hidden() {
+    let mut h = branch_project("tree-hidden");
+    h.ws().layout.side = None;
+    fs::write(h.dir.join("new.go"), "package n\n").unwrap();
+    h.wait(2.5);
+    // Git runs on its own thread: give a status time to land if one was asked for.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    h.settle();
+    let listed = |h: &mut Harness| {
+        h.ws()
+            .git
+            .changes()
+            .is_some_and(|c| c.iter().any(|c| c.path.ends_with("new.go")))
+    };
+    assert!(!listed(&mut h), "no status while nothing shows it");
+    h.ws().layout.side = Some(SideTool::Project);
+    h.wait(2.5);
+    h.until("the status", listed);
+}
+
+#[test]
 fn a_refused_checkout_keeps_the_branch_and_says_why() {
     let mut h = branch_project("br-refused");
     fs::write(h.dir.join("a.go"), "package a // uncommitted\n").unwrap();
