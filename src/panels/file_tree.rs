@@ -6,7 +6,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use egui::{Align2, CornerRadius, FontId, Sense, Ui, vec2};
-use egui_phosphor::regular as icon;
 
 use crate::file_ops::Operation;
 use crate::git::Repo;
@@ -231,18 +230,7 @@ fn row(ui: &mut Ui, entry: &Entry, depth: usize, open: bool, selected: bool) -> 
     let mut x = rect.left() + 4.0 + depth as f32 * 14.0;
     let y = rect.center().y;
     if entry.is_dir {
-        let caret = if open {
-            icon::CARET_DOWN
-        } else {
-            icon::CARET_RIGHT
-        };
-        painter.text(
-            egui::pos2(x + 6.0, y),
-            Align2::CENTER_CENTER,
-            caret,
-            FontId::proportional(11.0),
-            c.text_dim,
-        );
+        widgets::disclosure(painter, egui::pos2(x + 6.0, y), open, c.text_dim);
     }
     x += 14.0;
     let icon = if entry.is_dir {

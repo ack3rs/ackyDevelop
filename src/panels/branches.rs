@@ -746,17 +746,7 @@ fn draw_row(
             label = name.clone();
             let x = rect.left() + 10.0 + *depth as f32 * 14.0;
             let shut = p.collapsed.contains(key);
-            painter.text(
-                egui::pos2(x, y),
-                Align2::LEFT_CENTER,
-                if shut {
-                    icon::CARET_RIGHT
-                } else {
-                    icon::CARET_DOWN
-                },
-                font.clone(),
-                c.text_dim,
-            );
+            widgets::disclosure(&painter, egui::pos2(x + 4.0, y), !shut, c.text_dim);
             painter.text(
                 egui::pos2(x + 16.0, y),
                 Align2::LEFT_CENTER,

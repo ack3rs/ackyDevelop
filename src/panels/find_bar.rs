@@ -202,16 +202,25 @@ fn draw(ui: &mut Ui, bar: &mut FindBar, look: Look) -> Input {
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 if look.full {
-                    let toggle = if bar.replace {
-                        icon::CARET_DOWN
-                    } else {
-                        icon::CARET_RIGHT
-                    };
-                    if ui
-                        .add(egui::Button::new(toggle).frame_when_inactive(false).small())
-                        .on_hover_text("Replace (⌥⌘F)")
-                        .clicked()
-                    {
+                    let toggle = ui
+                        .add(
+                            egui::Button::new("")
+                                .frame_when_inactive(false)
+                                .small()
+                                .min_size(egui::vec2(16.0, 16.0)),
+                        )
+                        .on_hover_text("Replace (⌥⌘F)");
+                    // Named apart from the Replace button beside the field.
+                    toggle.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, "Show Replace")
+                    });
+                    crate::widgets::disclosure(
+                        ui.painter(),
+                        toggle.rect.center(),
+                        bar.replace,
+                        c.text_dim,
+                    );
+                    if toggle.clicked() {
                         bar.replace = !bar.replace;
                     }
                 }

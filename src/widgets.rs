@@ -22,6 +22,35 @@ pub fn tree_guides(painter: &egui::Painter, rect: egui::Rect, left: f32, step: f
     }
 }
 
+/// A small solid triangle for something that opens and closes: ▸ when
+/// closed, ▾ when open (#6).
+pub fn disclosure(painter: &egui::Painter, center: egui::Pos2, open: bool, colour: Color32) {
+    painter.add(egui::Shape::convex_polygon(
+        disclosure_points(center, open).to_vec(),
+        colour,
+        Stroke::NONE,
+    ));
+}
+
+/// The triangle's corners, inside a 7×7 box around `center`.
+fn disclosure_points(center: egui::Pos2, open: bool) -> [egui::Pos2; 3] {
+    let (half, depth) = (3.5, 3.0);
+    let c = center;
+    if open {
+        [
+            egui::pos2(c.x - half, c.y - depth / 2.0),
+            egui::pos2(c.x + half, c.y - depth / 2.0),
+            egui::pos2(c.x, c.y + depth / 2.0),
+        ]
+    } else {
+        [
+            egui::pos2(c.x - depth / 2.0, c.y - half),
+            egui::pos2(c.x + depth / 2.0, c.y),
+            egui::pos2(c.x - depth / 2.0, c.y + half),
+        ]
+    }
+}
+
 /// Like [`icon_button`], with an optional fixed icon colour (Run is green).
 pub fn icon_button_coloured(
     ui: &mut Ui,
@@ -437,6 +466,23 @@ pub fn recording_shortcut(ctx: &egui::Context) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disclosure_points_right_when_closed_and_down_when_open() {
+        let c = egui::pos2(10.0, 10.0);
+        let shut = disclosure_points(c, false);
+        let tip = shut.iter().max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+        assert!(tip.x > c.x && (tip.y - c.y).abs() < 0.01, "points right: {shut:?}");
+        let open = disclosure_points(c, true);
+        let tip = open.iter().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        assert!(tip.y > c.y && (tip.x - c.x).abs() < 0.01, "points down: {open:?}");
+        for p in shut.iter().chain(&open) {
+            assert!(
+                (p.x - c.x).abs() <= 3.5 && (p.y - c.y).abs() <= 3.5,
+                "about 7px across: {p:?}"
+            );
+        }
+    }
 
     /// One frame of a lone recorder; returns its response.
     fn recorder_frame(

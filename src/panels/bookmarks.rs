@@ -150,19 +150,8 @@ fn section_header(
             .rect_filled(rect, CornerRadius::same(4), c.hover_bg);
     }
     let y = rect.center().y;
-    let caret = if open {
-        icon::CARET_DOWN
-    } else {
-        icon::CARET_RIGHT
-    };
     let p = ui.painter();
-    p.text(
-        pos2(rect.left() + 8.0, y),
-        Align2::CENTER_CENTER,
-        caret,
-        FontId::proportional(11.0),
-        c.text_dim,
-    );
+    crate::widgets::disclosure(p, pos2(rect.left() + 8.0, y), open, c.text_dim);
     let (glyph, colour) = kind_icon(kind);
     p.text(
         pos2(rect.left() + 24.0, y),
