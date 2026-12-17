@@ -942,8 +942,10 @@ It needs these secrets:
 | | `APPLE_CERTIFICATE_PASSWORD` | The `.p12`'s password |
 | | `APPLE_SIGNING_IDENTITY` | Its name, e.g. `Developer ID Application: Name (TEAMID)` |
 | | `APPLE_TEAM_ID` | The team ID |
-| | `APPLE_ID` | The Apple Account email that notarises |
-| | `APPLE_APP_PASSWORD` | An app-specific password for that account |
+| | `APPLE_API_KEY` | To notarise: an App Store Connect API key's `.p8` file, its text as downloaded |
+| | `APPLE_API_KEY_ID` | That key's ID |
+| | `APPLE_API_ISSUER` | The Issuer ID shown above the keys list |
+| | `APPLE_ID`, `APPLE_APP_PASSWORD` | Instead of the key: an Apple Account email and an app-specific password (less reliable) |
 | Repository | `HOMEBREW_TAP_TOKEN` | A fine-grained token with Contents: read and write on `ack3rs/homebrew-tap`. Without it the tap is skipped, with a warning |
 
 Installing, once the repository is public (Homebrew can't download from a
