@@ -2587,7 +2587,18 @@ fn clicking_a_branch_opens_its_options_without_checking_out() {
 fn hovering_a_branch_opens_its_options() {
     let mut h = branch_project("br-hover");
     open_branch_popup(&mut h);
-    let node = h.button("feat/x").expect("the branch row");
+    let at = button_centre(&h, "feat/x");
+    h.frame(vec![Event::PointerMoved(at)]);
+    h.frame(vec![]);
+    assert_eq!(h.ws().branch_popup.submenu_for_test(), None, "not at once");
+    h.wait(0.4);
+    assert_eq!(h.ws().branch_popup.submenu_for_test(), Some("feat/x"));
+    assert_eq!(h.ws().git.branch().as_deref(), Some("main"), "no checkout");
+}
+
+/// The centre of a button on screen.
+fn button_centre(h: &Harness, label: &str) -> egui::Pos2 {
+    let node = h.button(label).unwrap_or_else(|| panic!("no {label}"));
     let b = h
         .nodes
         .iter()
@@ -2596,13 +2607,54 @@ fn hovering_a_branch_opens_its_options() {
         .1
         .bounds()
         .unwrap();
-    let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+    egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+}
+
+#[test]
+fn esc_closes_options_opened_by_a_resting_pointer() {
+    let mut h = branch_project("br-rest-esc");
+    open_branch_popup(&mut h);
+    let at = button_centre(&h, "feat/x");
     h.frame(vec![Event::PointerMoved(at)]);
-    h.frame(vec![]);
-    assert_eq!(h.ws().branch_popup.submenu_for_test(), None, "not at once");
-    h.wait(0.4);
+    h.wait(0.5);
     assert_eq!(h.ws().branch_popup.submenu_for_test(), Some("feat/x"));
-    assert_eq!(h.ws().git.branch().as_deref(), Some("main"), "no checkout");
+    // The pointer stays put: Esc still closes the options, then the popup.
+    h.key_with(Key::Escape, Modifiers::NONE);
+    h.wait(0.5);
+    assert_eq!(h.ws().branch_popup.submenu_for_test(), None, "stays closed");
+    h.key_with(Key::Escape, Modifiers::NONE);
+    assert!(!h.ws().branch_popup.open);
+}
+
+#[test]
+fn typing_under_a_resting_pointer_opens_no_options() {
+    let mut h = branch_project("br-rest-type");
+    open_branch_popup(&mut h);
+    // The first row: after the search, feat/x is drawn there.
+    let at = button_centre(&h, "Update Project…");
+    h.frame(vec![Event::PointerMoved(at)]);
+    // Typing moves the rows under the pointer; that isn't a hover.
+    h.type_text("feat");
+    h.settle(); // the new rows are drawn under the pointer
+    h.wait(0.5);
+    assert_eq!(h.ws().branch_popup.submenu_for_test(), None);
+}
+
+#[test]
+fn open_options_follow_their_branch_when_the_list_changes() {
+    let mut h = branch_project("br-follow");
+    open_branch_popup(&mut h);
+    h.type_text("feat/x");
+    h.key_with(Key::Enter, Modifiers::NONE);
+    h.settle();
+    h.settle(); // a new popup is measured, unseen, for a frame
+    assert!(h.has_button("Checkout"));
+    // Clear the search: the list grows, and feat/x moves down.
+    h.ws().branch_popup.query.clear();
+    h.settle();
+    h.settle();
+    assert_eq!(h.ws().branch_popup.submenu_for_test(), Some("feat/x"));
+    assert!(h.has_button("Checkout"), "the options are still shown");
 }
 
 #[test]

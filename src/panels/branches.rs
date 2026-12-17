@@ -60,8 +60,10 @@ pub struct BranchPopup {
     /// The highlighted item in that submenu.
     sub_selected: usize,
     /// The branch row under the pointer, and since when (hovering opens
-    /// its submenu after [`HOVER_SECS`]).
-    hovered: Option<(String, f64)>,
+    /// its submenu after [`HOVER_SECS`]). No time yet: the row came under
+    /// the pointer without it moving (the list changed), or a key was
+    /// pressed since, so it waits for the pointer to move.
+    hovered: Option<(String, Option<f64>)>,
     /// Folders folded shut ("Local/feat").
     collapsed: BTreeSet<String>,
     pub prompt: Option<Prompt>,
@@ -480,6 +482,37 @@ pub fn show(
         p.selected = p.selected.min(selectable.len() - 1);
     }
 
+    // Open options follow their branch when the list changes under them
+    // (a search, a fetch), and close when it's gone.
+    if let Some(name) = p.submenu.clone() {
+        let is_it =
+            |i: &usize| matches!(&rows[*i], Row::Branch { branch, .. } if branch.name == name);
+        if !selectable.get(p.selected).is_some_and(is_it) {
+            match selectable.iter().position(is_it) {
+                Some(at) => p.selected = at,
+                None => p.submenu = None,
+            }
+        }
+    }
+    // A key press isn't a hover: the row under the pointer waits for it to
+    // move again before its options open.
+    let (moved, typed) = ctx.input(|i| {
+        (
+            i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::PointerMoved(_))),
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key { pressed: true, .. } | egui::Event::Text(_)
+                )
+            }),
+        )
+    });
+    if typed && let Some((_, since)) = &mut p.hovered {
+        *since = None;
+    }
+
     // The open submenu's items, if its branch is still listed.
     let sub_items = p
         .submenu
@@ -661,11 +694,15 @@ pub fn show(
                             {
                                 hovering = true;
                                 let since = match &p.hovered {
-                                    Some((name, at)) if *name == branch.name => *at,
-                                    _ => now,
+                                    Some((name, at)) if *name == branch.name => {
+                                        at.or((moved && !typed).then_some(now))
+                                    }
+                                    _ => (moved && !typed).then_some(now),
                                 };
                                 p.hovered = Some((branch.name.clone(), since));
-                                if p.submenu.as_deref() != Some(branch.name.as_str()) {
+                                if let Some(since) = since
+                                    && p.submenu.as_deref() != Some(branch.name.as_str())
+                                {
                                     if now - since >= HOVER_SECS {
                                         p.selected = index - 1;
                                         p.open_submenu(branch, current.as_deref());
