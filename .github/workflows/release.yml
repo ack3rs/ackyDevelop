@@ -129,14 +129,35 @@ jobs:
             echo "::error::Add APPLE_ID (the Apple Account email that goes with APPLE_APP_PASSWORD) to the Apple-Signing environment"
             exit 1
           fi
-          auth=(--apple-id "${APPLE_ID}" --password "${APPLE_APP_PASSWORD}" --team-id "${APPLE_TEAM_ID}")
+          # Pasted secrets can bring spaces or a newline along.
+          trim() { sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' <<<"$1"; }
+          auth=(--apple-id "$(trim "${APPLE_ID}")" --password "$(trim "${APPLE_APP_PASSWORD}")"
+            --team-id "$(trim "${APPLE_TEAM_ID}")")
+          # Signing in first tells wrong credentials (or an agreement to
+          # accept at developer.apple.com) from trouble with the upload.
+          if ! xcrun notarytool history "${auth[@]}" --output-format json >/dev/null; then
+            echo "::error::Apple's notary service refused the sign-in. Check APPLE_ID, APPLE_APP_PASSWORD (an app-specific password from account.apple.com) and APPLE_TEAM_ID, and accept any agreement waiting at developer.apple.com."
+            exit 1
+          fi
+          echo "Signed in to Apple's notary service"
           mkdir -p packages
           for dir in signed/*; do
             name="$(basename "${dir}")"
             app="${dir}/ackyDevelop.app"
             ditto -c -k --norsrc --noextattr --noqtn --keepParent "${app}" "${RUNNER_TEMP}/${name}.zip"
-            result="$(xcrun notarytool submit "${RUNNER_TEMP}/${name}.zip" "${auth[@]}" \
-              --wait --timeout 60m --output-format json)"
+            # Apple's service sometimes answers 5xx: try three times.
+            for attempt in 1 2 3; do
+              if result="$(xcrun notarytool submit "${RUNNER_TEMP}/${name}.zip" "${auth[@]}" \
+                --wait --timeout 60m --output-format json)"; then
+                break
+              fi
+              if [[ "${attempt}" == 3 ]]; then
+                echo "::error::Apple's notary service failed three times"
+                exit 1
+              fi
+              echo "Upload failed (attempt ${attempt}); trying again in a minute"
+              sleep 60
+            done
             status="$(plutil -extract status raw - <<<"${result}")"
             id="$(plutil -extract id raw - <<<"${result}")"
             echo "${name}: notarisation ${id} ${status}"
