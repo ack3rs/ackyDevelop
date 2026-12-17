@@ -81,7 +81,10 @@ jobs:
           printf '%s  %s\n' "${DEVELOPER_ID_G2_SHA256}" "${RUNNER_TEMP}/DeveloperIDG2CA.cer" | shasum -a 256 -c
           security import "${RUNNER_TEMP}/DeveloperIDG2CA.cer" -k "${keychain}" >/dev/null
           security list-keychains -d user -s "${keychain}" $(security list-keychains -d user | tr -d '"')
-          if ! security find-identity -v -p codesigning "${keychain}" | grep -qF "${APPLE_SIGNING_IDENTITY}"; then
+          # Pasted secrets can bring spaces or a newline along.
+          identity="$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' <<<"${APPLE_SIGNING_IDENTITY}")"
+          printf 'IDENTITY<<EOF_IDENTITY\n%s\nEOF_IDENTITY\n' "${identity}" >> "${GITHUB_ENV}"
+          if ! security find-identity -v -p codesigning "${keychain}" | grep -qF "${identity}"; then
             echo "::error::No valid signing identity matches APPLE_SIGNING_IDENTITY. It should be the full name, \"Developer ID Application: Name (TEAMID)\", or its SHA-1."
             # What the .p12 held, names hidden. An identity needs both the
             # certificate and its private key.
@@ -97,8 +100,6 @@ jobs:
           fi
 
       - name: Sign
-        env:
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           mkdir -p signed
           for zip in built/*/ackyDevelop-*-macos-*.zip; do
@@ -108,7 +109,7 @@ jobs:
             # Replace the ad-hoc signature: Developer ID, hardened runtime
             # and a secure timestamp, as notarising requires.
             codesign --force --options runtime --timestamp \
-              --keychain "${KEYCHAIN}" --sign "${APPLE_SIGNING_IDENTITY}" "${app}"
+              --keychain "${KEYCHAIN}" --sign "${IDENTITY}" "${app}"
             codesign --verify --strict --verbose=2 "${app}"
             details="$(codesign --display --verbose=2 "${app}" 2>&1)"
             grep -q '^Authority=Developer ID Application' <<<"${details}"
