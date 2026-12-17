@@ -271,3 +271,33 @@ jobs:
           fi
           git commit --quiet -m "ackydevelop ${GITHUB_REF_NAME#v}"
           git -c "${header}" push --quiet
+
+  # A dry run (Run workflow) checks HOMEBREW_TAP_TOKEN can push to the tap,
+  # without pushing anything.
+  homebrew-check:
+    name: Homebrew tap access
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check HOMEBREW_TAP_TOKEN
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -z "${TAP_TOKEN}" ]]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN isn't set, so releases won't update the tap"
+            exit 0
+          fi
+          auth="$(printf 'x-access-token:%s' "${TAP_TOKEN}" | base64 -w0)"
+          echo "::add-mask::${auth}"
+          header="http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}"
+          tap="${RUNNER_TEMP}/tap"
+          git -c "${header}" clone --quiet --depth 1 https://github.com/ack3rs/homebrew-tap.git "${tap}"
+          cd "${tap}"
+          # GitHub asks for write access before it lists refs for a push,
+          # so a dry run fails on a read-only token.
+          if ! git -c "${header}" push --dry-run --quiet origin HEAD 2>"${RUNNER_TEMP}/push.err"; then
+            sed 's/^/  /' "${RUNNER_TEMP}/push.err"
+            echo "::error::HOMEBREW_TAP_TOKEN can read ack3rs/homebrew-tap but not push to it: give it Contents read and write"
+            exit 1
+          fi
+          echo "HOMEBREW_TAP_TOKEN can push to ack3rs/homebrew-tap"
