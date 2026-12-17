@@ -2748,6 +2748,22 @@ fn new_branch_from_the_menu_and_favourites_persist() {
 }
 
 #[test]
+fn the_new_terminal_plus_lines_up_with_the_tabs() {
+    // #10: the + sat lower than the tabs beside it.
+    let mut h = Harness::new("tab-plus");
+    h.menu(Cmd::FindInFiles);
+    h.settle();
+    let tab = button_centre(&h, "Find in Files");
+    let plus = button_centre(&h, &crate::commands::tooltip(Cmd::NewTerminal));
+    assert!(
+        (tab.y - plus.y).abs() < 0.5,
+        "tab at {}, + at {}",
+        tab.y,
+        plus.y
+    );
+}
+
+#[test]
 fn the_status_bar_indent_is_per_file() {
     let mut h = Harness::new("status-indent");
     assert!(h.status_texts().contains(&"Tab".to_owned()));

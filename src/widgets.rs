@@ -22,6 +22,25 @@ pub fn tree_guides(painter: &egui::Painter, rect: egui::Rect, left: f32, step: f
     }
 }
 
+/// A horizontal line across the whole of a frame, margins included, like
+/// the panel borders (#11). `margin` is the frame's inner margin.
+pub fn flush_separator(ui: &mut Ui, margin: egui::Margin) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    let inner = ui.max_rect();
+    ui.painter()
+        .with_clip_rect(inner.expand2(vec2(margin.leftf().max(margin.rightf()), 0.0)))
+        .line_segment(flush_line(inner, rect.center().y, margin), stroke);
+}
+
+/// The ends of a line at `y` across `inner` and its left and right margins.
+fn flush_line(inner: egui::Rect, y: f32, margin: egui::Margin) -> [egui::Pos2; 2] {
+    [
+        egui::pos2(inner.left() - margin.leftf(), y),
+        egui::pos2(inner.right() + margin.rightf(), y),
+    ]
+}
+
 /// A small solid triangle for something that opens and closes: ▸ when
 /// closed, ▾ when open (#6).
 pub fn disclosure(painter: &egui::Painter, center: egui::Pos2, open: bool, colour: Color32) {
@@ -59,7 +78,20 @@ pub fn icon_button_coloured(
     tip: &str,
     colour: Option<Color32>,
 ) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    icon_button_sized(ui, icon, active, tip, colour, 28.0)
+}
+
+/// An icon button `height` tall, to sit level with shorter things beside
+/// it (the bottom tabs' +, #10).
+pub fn icon_button_sized(
+    ui: &mut Ui,
+    icon: &str,
+    active: bool,
+    tip: &str,
+    colour: Option<Color32>,
+    height: f32,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(28.0, height), Sense::click());
     let enabled = ui.is_enabled();
     let hovered = enabled && response.hovered();
     if active || hovered {
@@ -466,6 +498,15 @@ pub fn recording_shortcut(ctx: &egui::Context) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_flush_line_spans_the_margins_too() {
+        // #11: the line under the bottom tabs reaches the panel's edges.
+        let inner = egui::Rect::from_min_max(egui::pos2(18.0, 40.0), egui::pos2(600.0, 300.0));
+        let [a, b] = flush_line(inner, 50.0, egui::Margin::same(8));
+        assert_eq!((a.x, b.x), (10.0, 608.0));
+        assert_eq!((a.y, b.y), (50.0, 50.0));
+    }
 
     #[test]
     fn disclosure_points_right_when_closed_and_down_when_open() {

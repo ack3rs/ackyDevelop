@@ -125,11 +125,14 @@ pub fn strip(
                     );
                 }
                 let tip = crate::commands::tooltip(crate::commands::Cmd::NewTerminal);
-                if widgets::icon_button(ui, icon::PLUS, false, &tip).clicked() {
+                // As tall as the tabs, so it sits level with them (#10).
+                let height = ui.min_rect().height();
+                if widgets::icon_button_sized(ui, icon::PLUS, false, &tip, None, height).clicked() {
                     action = Some(StripAction::NewTerminal);
                 }
             });
         });
-    ui.separator();
+    // Edge to edge, like the panel's border above (#11).
+    widgets::flush_separator(ui, crate::theme::content().inner_margin);
     action
 }
