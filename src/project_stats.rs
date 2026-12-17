@@ -1,0 +1,608 @@
+//! Badges on the Welcome screen's projects (#5): the problems a project had
+//! when it was last open, its uncommitted files and how far it is ahead of
+//! or behind its upstream (read with `git`, locally), and its open pull
+//! requests and issues on GitHub (from the `gh` CLI when it's installed and
+//! signed in; ackyDevelop keeps no tokens). Everything is worked out in the
+//! background, and the GitHub counts are cached in the settings folder and
+//! asked for again at most every [`GH_EVERY_SECS`], so the screen never
+//! waits on the network. A count of zero isn't shown.
+//!
+//! With many projects it stays gentle: one worker at a time, one project
+//! at a time with a pause between them, `git status` without submodules or
+//! the insides of untracked folders, at most [`GH_PER_PASS`] projects asking
+//! GitHub per showing (the longest unasked first), and each `gh` call cut
+//! off after [`GH_TIMEOUT`].
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use egui_phosphor::regular as icon;
+use serde::{Deserialize, Serialize};
+
+/// How often the GitHub counts are asked for again, per project.
+pub const GH_EVERY_SECS: u64 = 15 * 60;
+/// The most `gh` is asked to list; a full list shows as "100+".
+pub const GH_LIMIT: usize = 100;
+/// Projects that may ask GitHub in one showing of the Welcome screen.
+pub const GH_PER_PASS: usize = 5;
+/// A `gh` call that takes longer is stopped.
+const GH_TIMEOUT: Duration = Duration::from_secs(10);
+/// Between one project's `git status` and the next.
+const PAUSE: Duration = Duration::from_millis(30);
+
+/// What's kept between runs, per project.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Saved {
+    /// (errors, warnings) when the project was last open.
+    pub problems: Option<(usize, usize)>,
+    pub prs: Option<usize>,
+    pub issues: Option<usize>,
+    /// When GitHub was last asked (seconds since 1970).
+    pub gh_checked: u64,
+}
+
+/// Worked out afresh each time the Welcome screen shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GitStats {
+    /// Files changed, added or not yet tracked.
+    pub changed: usize,
+    pub ahead: usize,
+    pub behind: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Error,
+    Warning,
+    Plain,
+}
+
+/// One badge: an icon, a count and what it means.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Badge {
+    pub icon: &'static str,
+    pub text: String,
+    pub tip: String,
+    pub tone: Tone,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct File {
+    #[serde(default)]
+    projects: BTreeMap<PathBuf, Saved>,
+}
+
+/// The badges' data for every recent project.
+#[derive(Default)]
+pub struct ProjectStats {
+    /// None: kept in memory only (tests).
+    file: Option<PathBuf>,
+    saved: Arc<Mutex<BTreeMap<PathBuf, Saved>>>,
+    git: Arc<Mutex<HashMap<PathBuf, GitStats>>>,
+    /// The projects last looked at, until the Welcome screen shows again.
+    requested: Option<Vec<PathBuf>>,
+    /// A worker is going: another waits for it.
+    running: Arc<AtomicBool>,
+}
+
+impl ProjectStats {
+    /// From `project-stats.toml` in the settings folder.
+    pub fn load() -> Self {
+        match crate::settings::config_dir() {
+            Some(dir) => Self::from_file(dir.join("project-stats.toml")),
+            None => Self::default(),
+        }
+    }
+
+    pub fn from_file(file: PathBuf) -> Self {
+        let projects = read(&file);
+        Self {
+            file: Some(file),
+            saved: Arc::new(Mutex::new(projects)),
+            ..Self::default()
+        }
+    }
+
+    pub fn saved(&self, project: &Path) -> Option<Saved> {
+        self.saved.lock().ok()?.get(project).copied()
+    }
+
+    /// Keep a project's problem counts; written only when they change.
+    pub fn record_problems(&mut self, project: &Path, counts: (usize, usize)) {
+        let changed = self.saved.lock().is_ok_and(|mut s| {
+            let entry = s.entry(project.to_path_buf()).or_default();
+            let changed = entry.problems != Some(counts);
+            entry.problems = Some(counts);
+            changed
+        });
+        if changed {
+            write(self.file.as_deref(), &self.saved);
+        }
+    }
+
+    /// Look again next time the Welcome screen shows (a project closed).
+    pub fn invalidate(&mut self) {
+        self.requested = None;
+    }
+
+    /// Work out the projects' Git stats, and their GitHub counts when due,
+    /// in the background; once per showing of the Welcome screen.
+    pub fn refresh(&mut self, projects: Vec<PathBuf>, ctx: &egui::Context) {
+        if self.requested.as_ref() == Some(&projects) || self.running.load(Ordering::SeqCst) {
+            return;
+        }
+        self.requested = Some(projects.clone());
+        self.running.store(true, Ordering::SeqCst);
+        let (file, saved, git, running, ctx) = (
+            self.file.clone(),
+            self.saved.clone(),
+            self.git.clone(),
+            self.running.clone(),
+            ctx.clone(),
+        );
+        std::thread::spawn(move || {
+            // Local and quick: every project, one at a time.
+            let mut in_git = Vec::new();
+            for project in projects.iter().filter(|p| p.is_dir()) {
+                if let Some(stats) = git_stats(project) {
+                    if let Ok(mut g) = git.lock() {
+                        g.insert(project.clone(), stats);
+                    }
+                    in_git.push(project.clone());
+                    ctx.request_repaint();
+                }
+                std::thread::sleep(PAUSE);
+            }
+            // The network: a few projects, the longest unasked first.
+            let now = now();
+            let turns = saved
+                .lock()
+                .map(|s| gh_turns(&in_git, &s, now))
+                .unwrap_or_default();
+            for project in turns {
+                let github = crate::git::git(&project, &["remote", "-v"])
+                    .is_ok_and(|out| on_github(&String::from_utf8_lossy(&out)));
+                let (prs, issues) = if github {
+                    (gh_count(&project, "pr"), gh_count(&project, "issue"))
+                } else {
+                    (None, None)
+                };
+                if let Ok(mut s) = saved.lock() {
+                    let entry = s.entry(project.clone()).or_default();
+                    entry.prs = prs;
+                    entry.issues = issues;
+                    entry.gh_checked = now;
+                }
+                write(file.as_deref(), &saved);
+                ctx.request_repaint();
+            }
+            running.store(false, Ordering::SeqCst);
+        });
+    }
+
+    /// A project's badges, in order.
+    pub fn badges(&self, project: &Path) -> Vec<Badge> {
+        let saved = self.saved(project);
+        let git = self.git.lock().ok().and_then(|g| g.get(project).copied());
+        badges_for(saved.as_ref(), git.as_ref())
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn read(file: &Path) -> BTreeMap<PathBuf, Saved> {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| toml::from_str::<File>(&t).ok())
+        .map(|f| f.projects)
+        .unwrap_or_default()
+}
+
+fn write(file: Option<&Path>, saved: &Mutex<BTreeMap<PathBuf, Saved>>) {
+    let Some(file) = file else { return };
+    let Ok(projects) = saved.lock().map(|s| s.clone()) else {
+        return;
+    };
+    if let Ok(text) = toml::to_string(&File { projects }) {
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = crate::project_dir::write_atomic(file, &text);
+    }
+}
+
+/// Uncommitted files and ahead/behind, from `git status`; None outside Git.
+pub fn git_stats(dir: &Path) -> Option<GitStats> {
+    let out = crate::git::git(
+        dir,
+        &[
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--untracked-files=normal",
+            "--ignore-submodules=all",
+        ],
+    )
+    .ok()?;
+    Some(parse_git_status(&out))
+}
+
+fn parse_git_status(out: &[u8]) -> GitStats {
+    let mut stats = GitStats::default();
+    let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
+    while let Some(field) = fields.next() {
+        let line = String::from_utf8_lossy(field);
+        if let Some(ab) = line.strip_prefix("# branch.ab ") {
+            for part in ab.split_whitespace() {
+                if let Some(n) = part.strip_prefix('+') {
+                    stats.ahead = n.parse().unwrap_or(0);
+                } else if let Some(n) = part.strip_prefix('-') {
+                    stats.behind = n.parse().unwrap_or(0);
+                }
+            }
+        } else if line.starts_with('#') || line.starts_with('!') {
+        } else {
+            // A rename or copy is followed by its old path.
+            if line.starts_with("2 ") {
+                fields.next();
+            }
+            stats.changed += 1;
+        }
+    }
+    stats
+}
+
+/// Whether `git remote -v` names GitHub.
+fn on_github(remotes: &str) -> bool {
+    remotes.contains("github.com")
+}
+
+fn gh_due(checked: u64, now: u64) -> bool {
+    now >= checked.saturating_add(GH_EVERY_SECS)
+}
+
+/// The projects whose GitHub counts are due, the longest unasked first
+/// (never asked before ever asked), at most [`GH_PER_PASS`].
+fn gh_turns(projects: &[PathBuf], saved: &BTreeMap<PathBuf, Saved>, now: u64) -> Vec<PathBuf> {
+    let checked = |p: &PathBuf| saved.get(p).map_or(0, |s| s.gh_checked);
+    let mut due: Vec<&PathBuf> = projects
+        .iter()
+        .filter(|p| gh_due(checked(p), now))
+        .collect();
+    // Stable: equal times keep the list's order.
+    due.sort_by_key(|p| checked(p));
+    due.into_iter().take(GH_PER_PASS).cloned().collect()
+}
+
+/// `gh pr list` or `gh issue list`: the open ones, counted. None when gh
+/// is missing, signed out, or can't tell the repository.
+fn gh_count(dir: &Path, what: &str) -> Option<usize> {
+    let limit = GH_LIMIT.to_string();
+    let mut child = Command::new(gh_binary()?)
+        .args([
+            what, "list", "--state", "open", "--json", "number", "--limit", &limit,
+        ])
+        .current_dir(dir)
+        .env("GH_PROMPT_DISABLED", "1")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    // Read as it comes (a full pipe would stall gh), and stop it if the
+    // network keeps it too long.
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut stdout, &mut out).map(|_| out)
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if start.elapsed() < GH_TIMEOUT => {
+                std::thread::sleep(Duration::from_millis(50))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let out = reader.join().ok()?.ok()?;
+    if !status.success() {
+        return None;
+    }
+    count_json(&out)
+}
+
+fn count_json(out: &[u8]) -> Option<usize> {
+    serde_json::from_slice::<Vec<serde_json::Value>>(out)
+        .ok()
+        .map(|v| v.len())
+}
+
+/// gh on PATH, or where Homebrew puts it (an app opened from the Finder
+/// doesn't get the shell's PATH).
+fn gh_binary() -> Option<PathBuf> {
+    let on_path = std::env::var_os("PATH").and_then(|p| {
+        std::env::split_paths(&p)
+            .map(|d| d.join("gh"))
+            .find(|p| p.is_file())
+    });
+    on_path.or_else(|| {
+        ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]
+            .iter()
+            .map(PathBuf::from)
+            .find(|p| p.is_file())
+    })
+}
+
+/// The badges for what's known, left to right; a zero isn't shown.
+fn badges_for(saved: Option<&Saved>, git: Option<&GitStats>) -> Vec<Badge> {
+    let mut out = Vec::new();
+    let plural = |n: usize, one: &str, many: &str| {
+        if n == 1 {
+            format!("1 {one}")
+        } else {
+            format!("{n} {many}")
+        }
+    };
+    if let Some((errors, warnings)) = saved.and_then(|s| s.problems) {
+        if errors > 0 {
+            let tip = if warnings > 0 {
+                format!(
+                    "{} and {} when last open",
+                    plural(errors, "error", "errors"),
+                    plural(warnings, "warning", "warnings")
+                )
+            } else {
+                format!("{} when last open", plural(errors, "error", "errors"))
+            };
+            out.push(Badge {
+                icon: icon::WARNING_CIRCLE,
+                text: errors.to_string(),
+                tip,
+                tone: Tone::Error,
+            });
+        } else if warnings > 0 {
+            out.push(Badge {
+                icon: icon::WARNING,
+                text: warnings.to_string(),
+                tip: format!("{} when last open", plural(warnings, "warning", "warnings")),
+                tone: Tone::Warning,
+            });
+        }
+    }
+    if let Some(git) = git {
+        if git.changed > 0 {
+            out.push(Badge {
+                icon: icon::PENCIL_SIMPLE,
+                text: git.changed.to_string(),
+                tip: format!(
+                    "{} not committed",
+                    plural(git.changed, "file changed,", "files changed,")
+                ),
+                tone: Tone::Plain,
+            });
+        }
+        let mut ab = Vec::new();
+        if git.ahead > 0 {
+            ab.push(format!("↑{}", git.ahead));
+        }
+        if git.behind > 0 {
+            ab.push(format!("↓{}", git.behind));
+        }
+        if !ab.is_empty() {
+            out.push(Badge {
+                icon: "",
+                text: ab.join(" "),
+                tip: format!(
+                    "{} to push, {} to pull (as of the last fetch)",
+                    plural(git.ahead, "commit", "commits"),
+                    plural(git.behind, "commit", "commits")
+                ),
+                tone: Tone::Plain,
+            });
+        }
+    }
+    let count = |n: usize| {
+        if n >= GH_LIMIT {
+            format!("{GH_LIMIT}+")
+        } else {
+            n.to_string()
+        }
+    };
+    if let Some(prs) = saved.and_then(|s| s.prs).filter(|n| *n > 0) {
+        out.push(Badge {
+            icon: icon::GIT_PULL_REQUEST,
+            text: count(prs),
+            tip: format!("{} open pull requests on GitHub", count(prs)),
+            tone: Tone::Plain,
+        });
+    }
+    if let Some(issues) = saved.and_then(|s| s.issues).filter(|n| *n > 0) {
+        out.push(Badge {
+            icon: icon::CIRCLE_DASHED,
+            text: count(issues),
+            tip: format!("{} open issues on GitHub", count(issues)),
+            tone: Tone::Plain,
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::tests::repo;
+    use std::fs;
+
+    #[test]
+    fn git_status_counts_changes_and_ahead_behind() {
+        // porcelain v2 with -z: a rename carries its old path as a field.
+        let out = b"# branch.oid abc\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -3\0\
+1 .M N... 100644 100644 100644 a a a.go\0\
+2 R. N... 100644 100644 100644 a a R100 new.go\0old.go\0\
+? notes.txt\0";
+        assert_eq!(
+            parse_git_status(out),
+            GitStats {
+                changed: 3,
+                ahead: 2,
+                behind: 3
+            }
+        );
+        assert_eq!(
+            parse_git_status(b"# branch.head main\0"),
+            GitStats::default()
+        );
+    }
+
+    #[test]
+    fn git_stats_reads_a_real_repository() {
+        let dir = repo("acky-stats-");
+        let top = dir.path().canonicalize().unwrap();
+        fs::write(top.join("main.go"), "package main // changed\n").unwrap();
+        fs::write(top.join("new.go"), "package main\n").unwrap();
+        assert_eq!(
+            git_stats(&top),
+            Some(GitStats {
+                changed: 2,
+                ahead: 0,
+                behind: 0
+            })
+        );
+        let plain = tempfile::tempdir().unwrap();
+        assert_eq!(git_stats(plain.path()), None, "not a repository");
+    }
+
+    #[test]
+    fn github_remotes_are_recognised() {
+        assert!(on_github("origin\tgit@github.com:ack3rs/x.git (fetch)\n"));
+        assert!(on_github("origin\thttps://github.com/ack3rs/x (fetch)\n"));
+        assert!(!on_github("origin\tgit@gitlab.com:me/x.git (fetch)\n"));
+        assert!(!on_github(""));
+    }
+
+    #[test]
+    fn gh_is_asked_again_after_fifteen_minutes() {
+        assert!(gh_due(0, 1_000_000), "never asked");
+        assert!(!gh_due(1_000_000, 1_000_000 + 60));
+        assert!(gh_due(1_000_000, 1_000_000 + GH_EVERY_SECS));
+    }
+
+    #[test]
+    fn only_a_few_projects_ask_github_per_pass_oldest_first() {
+        let p = |n: u32| PathBuf::from(format!("/w/p{n}"));
+        let projects: Vec<PathBuf> = (0..9).map(p).collect();
+        let now = 10_000_000;
+        let mut saved = BTreeMap::new();
+        // p0 was asked a minute ago: not due. The rest are due; p8 never asked.
+        for (n, ago) in [(0, 60), (1, 5_000), (2, 90_000), (3, 4_000), (4, 3_000)] {
+            saved.insert(
+                p(n),
+                Saved {
+                    gh_checked: now - ago,
+                    ..Saved::default()
+                },
+            );
+        }
+        let turns = gh_turns(&projects, &saved, now);
+        assert_eq!(turns.len(), GH_PER_PASS);
+        assert!(!turns.contains(&p(0)), "asked a minute ago");
+        // Never asked first (in list order), then the longest ago.
+        assert_eq!(turns[..4], [p(5), p(6), p(7), p(8)]);
+        assert_eq!(turns[4], p(2));
+    }
+
+    #[test]
+    fn a_second_pass_waits_for_the_first() {
+        let ctx = egui::Context::default();
+        let mut stats = ProjectStats::default();
+        stats
+            .running
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        stats.refresh(vec![PathBuf::from("/w/a")], &ctx);
+        assert_eq!(stats.requested, None, "not started while one runs");
+        stats
+            .running
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        stats.refresh(vec![PathBuf::from("/nowhere")], &ctx);
+        assert_eq!(stats.requested, Some(vec![PathBuf::from("/nowhere")]));
+    }
+
+    #[test]
+    fn gh_lists_count_their_entries() {
+        assert_eq!(count_json(br#"[{"number":1},{"number":7}]"#), Some(2));
+        assert_eq!(count_json(b"[]"), Some(0));
+        assert_eq!(count_json(b"not json"), None);
+    }
+
+    #[test]
+    fn badges_show_only_what_is_there() {
+        assert!(badges_for(None, None).is_empty());
+        let quiet = Saved {
+            problems: Some((0, 0)),
+            prs: Some(0),
+            issues: Some(0),
+            gh_checked: 1,
+        };
+        assert!(badges_for(Some(&quiet), Some(&GitStats::default())).is_empty());
+
+        let busy = Saved {
+            problems: Some((2, 5)),
+            prs: Some(GH_LIMIT),
+            issues: Some(4),
+            gh_checked: 1,
+        };
+        let git = GitStats {
+            changed: 3,
+            ahead: 1,
+            behind: 0,
+        };
+        let shown: Vec<(String, Tone)> = badges_for(Some(&busy), Some(&git))
+            .into_iter()
+            .map(|b| (b.text, b.tone))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("2".to_owned(), Tone::Error),
+                ("3".to_owned(), Tone::Plain),
+                ("↑1".to_owned(), Tone::Plain),
+                (format!("{GH_LIMIT}+"), Tone::Plain),
+                ("4".to_owned(), Tone::Plain),
+            ]
+        );
+
+        let warnings = Saved {
+            problems: Some((0, 5)),
+            ..Saved::default()
+        };
+        let b = badges_for(Some(&warnings), None);
+        assert_eq!((b[0].text.as_str(), b[0].tone), ("5", Tone::Warning));
+        assert_eq!(b[0].tip, "5 warnings when last open");
+    }
+
+    #[test]
+    fn problems_are_kept_between_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("project-stats.toml");
+        let project = PathBuf::from("/work/shop");
+        let mut stats = ProjectStats::from_file(file.clone());
+        stats.record_problems(&project, (1, 2));
+        let again = ProjectStats::from_file(file);
+        assert_eq!(again.saved(&project).and_then(|s| s.problems), Some((1, 2)));
+    }
+}

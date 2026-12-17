@@ -8,6 +8,7 @@ use egui_phosphor::regular as icon;
 use super::new_project::{self, Answer, Kind};
 use crate::app::Action;
 use crate::design;
+use crate::project_stats::{ProjectStats, Tone};
 use crate::projects::{RecentProjects, tilde};
 use crate::theme;
 use crate::widgets;
@@ -67,6 +68,7 @@ pub fn show_main(
     ui: &mut Ui,
     state: &mut WelcomeState,
     recent: &RecentProjects,
+    stats: &ProjectStats,
     icon: &egui::TextureHandle,
 ) -> Option<Action> {
     let mut action = None;
@@ -152,7 +154,7 @@ pub fn show_main(
                 });
                 ui.add_space(4.0);
                 for project in projects {
-                    if let Some(a) = project_row(ui, project) {
+                    if let Some(a) = project_row(ui, project, stats) {
                         action = Some(a);
                     }
                 }
@@ -162,7 +164,11 @@ pub fn show_main(
     action
 }
 
-fn project_row(ui: &mut Ui, project: &crate::projects::Project) -> Option<Action> {
+fn project_row(
+    ui: &mut Ui,
+    project: &crate::projects::Project,
+    stats: &ProjectStats,
+) -> Option<Action> {
     let mut action = None;
     let missing = !project.path.is_dir();
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
@@ -216,6 +222,22 @@ fn project_row(ui: &mut Ui, project: &crate::projects::Project) -> Option<Action
                 action = Some(Action::Reveal(project.path.clone()));
             }
         });
+        // Badges (#5), right to left so they read left to right.
+        if !missing {
+            let c = theme::c();
+            ui.add_space(8.0);
+            for badge in stats.badges(&project.path).iter().rev() {
+                let colour = match badge.tone {
+                    Tone::Error => c.red,
+                    Tone::Warning => c.orange,
+                    Tone::Plain => c.text_dim,
+                };
+                let text = format!("{} {}", badge.icon, badge.text);
+                ui.label(RichText::new(text.trim()).small().color(colour))
+                    .on_hover_text(&badge.tip);
+                ui.add_space(6.0);
+            }
+        }
     });
 
     let response = if missing {

@@ -254,7 +254,7 @@ fn git_binary() -> PathBuf {
 }
 
 /// Run git in `dir`. Ok(stdout) on success, Err(stderr or why) otherwise.
-fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     git_path(dir, args, None)
 }
 

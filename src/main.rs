@@ -31,6 +31,7 @@ mod panels;
 mod plugins;
 mod project_dir;
 mod project_files;
+mod project_stats;
 mod projects;
 mod recent_files;
 mod search;

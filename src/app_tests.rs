@@ -2736,6 +2736,25 @@ fn git_status_is_not_polled_with_the_side_panel_hidden() {
 }
 
 #[test]
+fn the_welcome_screen_shows_the_problems_a_project_was_closed_with() {
+    let mut h = Harness::with_files("welcome-badges", &[("bad.yaml", "a: b: c\n")]);
+    let dir = h.dir.clone();
+    h.ws().editor.open(&dir.join("bad.yaml"));
+    h.until("the YAML check", |h| {
+        h.ws().problem_counts() == Some((1, 0))
+    });
+    h.settle();
+    h.app.handle(&h.ctx.clone(), Action::CloseProject);
+    h.settle();
+    h.settle();
+    let badge = format!("{} 1", egui_phosphor::regular::WARNING_CIRCLE);
+    assert!(
+        h.has_label_text(&badge),
+        "the error badge on the Welcome screen"
+    );
+}
+
+#[test]
 fn a_refused_checkout_keeps_the_branch_and_says_why() {
     let mut h = branch_project("br-refused");
     fs::write(h.dir.join("a.go"), "package a // uncommitted\n").unwrap();

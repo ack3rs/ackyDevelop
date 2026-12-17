@@ -1492,6 +1492,8 @@ impl Workspace {
 pub struct AckyDevelop {
     pub screen: Screen,
     pub recent: RecentProjects,
+    /// The Welcome screen's badges (#5).
+    pub project_stats: crate::project_stats::ProjectStats,
     pub icon: egui::TextureHandle,
     /// The Welcome sidebar's own small logo.
     pub sidebar_icon: egui::TextureHandle,
@@ -1554,6 +1556,7 @@ impl AckyDevelop {
             opened_urls: Vec::new(),
             screen: Screen::Welcome(Default::default()),
             recent: RecentProjects::load(),
+            project_stats: crate::project_stats::ProjectStats::load(),
             icon: crate::icon::texture(ctx),
             sidebar_icon: crate::icon::sidebar_texture(ctx),
             dialog: None,
@@ -1597,6 +1600,7 @@ impl AckyDevelop {
             opened_urls: Vec::new(),
             screen: Screen::Welcome(Default::default()),
             recent: RecentProjects::default(),
+            project_stats: Default::default(),
             icon: crate::icon::texture(ctx),
             sidebar_icon: crate::icon::sidebar_texture(ctx),
             dialog: None,
@@ -1699,6 +1703,7 @@ impl AckyDevelop {
             }
             Leave::CloseProject => {
                 self.recent.reload();
+                self.project_stats.invalidate();
                 self.screen = Screen::Welcome(Default::default());
                 self.mcp.reset("The project was closed");
                 ctx.send_viewport_cmd(ViewportCommand::Title("ackyDevelop".to_owned()));
@@ -2601,14 +2606,30 @@ impl AckyDevelop {
                     .show(ui, |ui| {
                         actions.extend(welcome::show_sidebar(ui, &self.sidebar_icon))
                     });
+                let projects = self
+                    .recent
+                    .projects
+                    .iter()
+                    .map(|p| p.path.clone())
+                    .collect();
+                self.project_stats.refresh(projects, &ctx);
                 egui::CentralPanel::default()
                     .frame(theme::content().inner_margin(egui::Margin::symmetric(20, 12)))
                     .show(ui, |ui| {
-                        actions.extend(welcome::show_main(ui, state, &self.recent, &self.icon))
+                        actions.extend(welcome::show_main(
+                            ui,
+                            state,
+                            &self.recent,
+                            &self.project_stats,
+                            &self.icon,
+                        ))
                     });
             }
             Screen::Workspace(ws) => {
                 ws.watch_disk(&ctx);
+                // For the Welcome screen's badge (#5): saved when it changes.
+                self.project_stats
+                    .record_problems(&ws.project.path, ws.problem_counts().unwrap_or((0, 0)));
                 ws.sync_gopls(&ctx, &self.settings.languages);
                 ws.sync_debug();
                 if let Some(link) = ws.editor.link.take() {
