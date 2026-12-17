@@ -43,18 +43,35 @@ pub struct Change {
 
 /// The working tree's changes, tracked first then untracked, by path.
 pub fn status(top: &Path) -> Result<Vec<Change>, String> {
+    status_and_ignored(top).map(|(changes, _)| changes)
+}
+
+/// The changes, and the paths git ignores (#7): absolute, an ignored
+/// folder as itself (not each file in it), with no trailing slash.
+pub fn status_and_ignored(top: &Path) -> Result<(Vec<Change>, Vec<PathBuf>), String> {
     let out = git(
         top,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--ignored=matching",
+        ],
     )?;
     let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
     let mut changes = Vec::new();
+    let mut ignored = Vec::new();
     while let Some(entry) = fields.next() {
         if entry.len() < 4 {
             continue;
         }
         let (x, y) = (entry[0], entry[1]);
         let rel = String::from_utf8_lossy(&entry[3..]).into_owned();
+        if (x, y) == (b'!', b'!') {
+            ignored.push(top.join(rel.trim_end_matches('/')));
+            continue;
+        }
         // A rename's original path follows as the next field.
         let from = if x == b'R' || x == b'C' {
             fields.next()
@@ -82,7 +99,7 @@ pub fn status(top: &Path) -> Result<Vec<Change>, String> {
             .cmp(&(b.status == Status::Untracked))
             .then(a.path.cmp(&b.path))
     });
-    Ok(changes)
+    Ok((changes, ignored))
 }
 
 pub(super) fn relative(top: &Path, path: &Path) -> Result<String, String> {
@@ -403,6 +420,24 @@ mod tests {
             &["clone", "-q", remote.path().to_str().unwrap(), "clone"],
         );
         (dir, top, remote, clone, other)
+    }
+
+    #[test]
+    fn ignored_paths_come_back_apart_from_the_changes() {
+        let dir = repo("acky-ignored-");
+        let top = dir.path().canonicalize().unwrap();
+        fs::write(top.join(".gitignore"), "target/\n*.log\n").unwrap();
+        git_isolated(&top, &["add", ".gitignore"]);
+        git_isolated(&top, &["commit", "-qm", "ignore"]);
+        fs::create_dir_all(top.join("target/debug")).unwrap();
+        fs::write(top.join("target/debug/app"), "x").unwrap();
+        fs::write(top.join("run log.log"), "x").unwrap();
+        fs::write(top.join("new.go"), "x").unwrap();
+        let (changes, mut ignored) = status_and_ignored(&top).unwrap();
+        ignored.sort();
+        assert_eq!(ignored, [top.join("run log.log"), top.join("target")]);
+        let paths: Vec<_> = changes.iter().map(|c| c.path.clone()).collect();
+        assert_eq!(paths, [top.join("new.go")], "ignored files aren't changes");
     }
 
     #[test]

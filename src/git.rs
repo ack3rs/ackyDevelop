@@ -209,6 +209,8 @@ struct State {
     outcome: Option<Outcome>,
     /// Changed files (#15), once listed.
     changes: Option<Vec<work::Change>>,
+    /// Paths git ignores (#7), from the same listing.
+    ignored: Option<Vec<PathBuf>>,
     /// A merge, rebase… in progress (#17), as of the last status.
     operation: Option<conflict::Operation>,
 }
@@ -592,12 +594,15 @@ impl Repo {
                         wake();
                     }
                     Job::Status => {
-                        let changes = work::status(&top).ok();
+                        let (changes, ignored) = work::status_and_ignored(&top).ok().unzip();
                         let operation = conflict::operation(&top);
                         if let Ok(mut s) = shared.lock()
-                            && (s.changes != changes || s.operation != operation)
+                            && (s.changes != changes
+                                || s.ignored != ignored
+                                || s.operation != operation)
                         {
                             s.changes = changes;
+                            s.ignored = ignored;
                             s.operation = operation;
                             s.version += 1;
                             drop(s);
@@ -607,7 +612,7 @@ impl Repo {
                     Job::Run(action) => {
                         let branches = load_branches(&top);
                         let result = run(&top, &action, &branches);
-                        let changes = work::status(&top).ok();
+                        let (changes, ignored) = work::status_and_ignored(&top).ok().unzip();
                         let operation = conflict::operation(&top);
                         // Afterwards: fresh HEAD, branch, list and bases.
                         let head = git(&top, &["rev-parse", "HEAD"]).ok().map(text);
@@ -628,6 +633,7 @@ impl Repo {
                             s.recent = recent;
                             s.busy = None;
                             s.changes = changes;
+                            s.ignored = ignored;
                             s.operation = operation;
                             s.outcome = Some(Outcome { action, result });
                             s.version += 1;
@@ -762,6 +768,11 @@ impl Repo {
     /// The changed files, once listed.
     pub fn changes(&self) -> Option<Vec<work::Change>> {
         self.state.lock().ok().and_then(|s| s.changes.clone())
+    }
+
+    /// The paths git ignores, once listed (#7).
+    pub fn ignored(&self) -> Option<Vec<PathBuf>> {
+        self.state.lock().ok().and_then(|s| s.ignored.clone())
     }
 
     /// The last action's outcome, once.
