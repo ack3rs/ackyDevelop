@@ -107,6 +107,11 @@ pub fn show_main(
             None => {}
         }
     }
+    // Why there are no pull request or issue badges, when it's fixable (#5).
+    if let Some(hint) = stats.gh_hint() {
+        ui.add_space(4.0);
+        ui.label(widgets::dim(hint.text()).small());
+    }
     ui.add_space(10.0);
     widgets::search_field(
         ui,

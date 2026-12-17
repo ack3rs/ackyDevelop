@@ -2770,6 +2770,28 @@ fn leaving_before_the_checks_report_keeps_the_last_problem_count() {
 }
 
 #[test]
+fn the_welcome_screen_says_when_gh_needs_signing_in() {
+    use crate::project_stats::{GhHint, Saved};
+    let mut h = Harness::new("welcome-gh-hint");
+    let dir = h.dir.clone();
+    h.app.handle(&h.ctx.clone(), Action::CloseProject);
+    h.settle();
+    assert!(
+        !h.has_label_text(GhHint::SignIn.text()),
+        "no hint by default"
+    );
+    h.app.project_stats.set_for_test(
+        &dir,
+        Saved {
+            gh_failed: Some(GhHint::SignIn),
+            ..Saved::default()
+        },
+    );
+    h.settle();
+    assert!(h.has_label_text(GhHint::SignIn.text()));
+}
+
+#[test]
 fn a_refused_checkout_keeps_the_branch_and_says_why() {
     let mut h = branch_project("br-refused");
     fs::write(h.dir.join("a.go"), "package a // uncommitted\n").unwrap();

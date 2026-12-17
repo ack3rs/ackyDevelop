@@ -34,8 +34,26 @@ const GH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Between one project's `git status` and the next.
 const PAUSE: Duration = Duration::from_millis(30);
 
+/// Why there are no GitHub counts, when it's something to fix: shown once,
+/// under the Welcome screen's header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GhHint {
+    Install,
+    SignIn,
+}
+
+impl GhHint {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Install => "Install the GitHub CLI (gh) to see pull requests and issues here.",
+            Self::SignIn => "Sign in with `gh auth login` to see pull requests and issues here.",
+        }
+    }
+}
+
 /// What's kept between runs, per project.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Saved {
     /// (errors, warnings) when the project was last open.
     pub problems: Option<(usize, usize)>,
@@ -43,6 +61,8 @@ pub struct Saved {
     pub issues: Option<usize>,
     /// When GitHub was last asked (seconds since 1970).
     pub gh_checked: u64,
+    /// Asking failed for a reason the user can fix (#5).
+    pub gh_failed: Option<GhHint>,
 }
 
 /// Worked out afresh each time the Welcome screen shows.
@@ -180,16 +200,50 @@ impl ProjectStats {
                 } else {
                     (None, None)
                 };
+                // Only a GitHub project can say gh needs something. Only the
+                // active account counts: plain `gh auth status` fails when any
+                // stored account's token is stale.
+                let failed = if github {
+                    let worked = prs.is_some() || issues.is_some();
+                    let found = gh_binary().is_some();
+                    let signed_in = !worked
+                        && found
+                        && run_gh(&project, &["auth", "status", "--active"])
+                            .is_some_and(|(ok, _)| ok);
+                    hint_for(found, signed_in, worked)
+                } else {
+                    None
+                };
                 if let Ok(mut s) = saved.lock() {
                     let entry = s.entry(project.clone()).or_default();
                     entry.prs = prs;
                     entry.issues = issues;
                     entry.gh_checked = now;
+                    entry.gh_failed = failed;
                 }
                 write(file.as_deref(), &saved);
                 ctx.request_repaint();
             }
         });
+    }
+
+    /// What to tell the user about gh, if any project's last try failed
+    /// for a reason they can fix; installing comes before signing in.
+    pub fn gh_hint(&self) -> Option<GhHint> {
+        let saved = self.saved.lock().ok()?;
+        let failed: Vec<GhHint> = saved.values().filter_map(|s| s.gh_failed).collect();
+        failed
+            .iter()
+            .find(|h| **h == GhHint::Install)
+            .or(failed.first())
+            .copied()
+    }
+
+    #[cfg(test)]
+    pub fn set_for_test(&mut self, project: &Path, saved: Saved) {
+        if let Ok(mut s) = self.saved.lock() {
+            s.insert(project.to_path_buf(), saved);
+        }
     }
 
     /// A project's badges, in order.
@@ -303,14 +357,38 @@ fn gh_turns(projects: &[PathBuf], saved: &BTreeMap<PathBuf, Saved>, now: u64) ->
     due.into_iter().take(GH_PER_PASS).cloned().collect()
 }
 
+/// What a failed try at the counts means for the user.
+fn hint_for(found: bool, signed_in: bool, worked: bool) -> Option<GhHint> {
+    if worked {
+        None
+    } else if !found {
+        Some(GhHint::Install)
+    } else if !signed_in {
+        Some(GhHint::SignIn)
+    } else {
+        // Signed in, yet it failed: the network, most likely. Nothing to fix.
+        None
+    }
+}
+
 /// `gh pr list` or `gh issue list`: the open ones, counted. None when gh
 /// is missing, signed out, or can't tell the repository.
 fn gh_count(dir: &Path, what: &str) -> Option<usize> {
     let limit = GH_LIMIT.to_string();
+    let args = [
+        what, "list", "--state", "open", "--json", "number", "--limit", &limit,
+    ];
+    match run_gh(dir, &args)? {
+        (true, out) => count_json(&out),
+        (false, _) => None,
+    }
+}
+
+/// Run gh in `dir`: whether it succeeded, and what it printed. None when
+/// it's missing, won't start, or takes longer than [`GH_TIMEOUT`].
+fn run_gh(dir: &Path, args: &[&str]) -> Option<(bool, Vec<u8>)> {
     let mut child = Command::new(gh_binary()?)
-        .args([
-            what, "list", "--state", "open", "--json", "number", "--limit", &limit,
-        ])
+        .args(args)
         .current_dir(dir)
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(std::process::Stdio::null())
@@ -340,10 +418,7 @@ fn gh_count(dir: &Path, what: &str) -> Option<usize> {
         }
     };
     let out = reader.join().ok()?.ok()?;
-    if !status.success() {
-        return None;
-    }
-    count_json(&out)
+    Some((status.success(), out))
 }
 
 fn count_json(out: &[u8]) -> Option<usize> {
@@ -599,6 +674,55 @@ mod tests {
     }
 
     #[test]
+    fn the_hint_says_what_gh_needs() {
+        assert_eq!(hint_for(true, true, true), None, "it worked");
+        assert_eq!(hint_for(false, false, false), Some(GhHint::Install));
+        assert_eq!(hint_for(true, false, false), Some(GhHint::SignIn));
+        assert_eq!(hint_for(true, true, false), None, "a network blip");
+        assert!(GhHint::SignIn.text().contains("gh auth login"));
+    }
+
+    #[test]
+    fn one_hint_for_all_projects_install_first() {
+        let mut stats = ProjectStats::default();
+        assert_eq!(stats.gh_hint(), None);
+        stats.set_for_test(
+            Path::new("/w/a"),
+            Saved {
+                gh_failed: Some(GhHint::SignIn),
+                ..Saved::default()
+            },
+        );
+        assert_eq!(stats.gh_hint(), Some(GhHint::SignIn));
+        stats.set_for_test(
+            Path::new("/w/b"),
+            Saved {
+                gh_failed: Some(GhHint::Install),
+                ..Saved::default()
+            },
+        );
+        assert_eq!(stats.gh_hint(), Some(GhHint::Install));
+    }
+
+    #[test]
+    fn a_cache_from_before_the_hint_still_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("project-stats.toml");
+        fs::write(
+            &file,
+            "[projects.\"/w/a\"]\nproblems = [1, 0]\nprs = 2\ngh_checked = 5\n",
+        )
+        .unwrap();
+        let s = ProjectStats::from_file(file)
+            .saved(Path::new("/w/a"))
+            .unwrap();
+        assert_eq!(
+            (s.problems, s.prs, s.gh_failed),
+            (Some((1, 0)), Some(2), None)
+        );
+    }
+
+    #[test]
     fn gh_lists_count_their_entries() {
         assert_eq!(count_json(br#"[{"number":1},{"number":7}]"#), Some(2));
         assert_eq!(count_json(b"[]"), Some(0));
@@ -613,6 +737,7 @@ mod tests {
             prs: Some(0),
             issues: Some(0),
             gh_checked: 1,
+            gh_failed: None,
         };
         assert!(badges_for(Some(&quiet), Some(&GitStats::default())).is_empty());
 
@@ -621,6 +746,7 @@ mod tests {
             prs: Some(GH_LIMIT),
             issues: Some(4),
             gh_checked: 1,
+            gh_failed: None,
         };
         let git = GitStats {
             changed: 3,
