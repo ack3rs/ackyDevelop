@@ -153,7 +153,7 @@ impl CommitPanel {
     }
 }
 
-fn status_colour(s: Status, c: &theme::Colours) -> egui::Color32 {
+pub(crate) fn status_colour(s: Status, c: &theme::Colours) -> egui::Color32 {
     match s {
         Status::Modified => c.cyan,
         Status::Added | Status::Untracked => c.green,

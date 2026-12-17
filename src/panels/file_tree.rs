@@ -12,6 +12,7 @@ use crate::git::Repo;
 use crate::git::work::Change;
 use crate::{theme, widgets};
 mod menu;
+pub mod tints;
 #[cfg(test)]
 pub use menu::CHECKING;
 
