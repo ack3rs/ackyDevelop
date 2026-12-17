@@ -58,6 +58,8 @@ jobs:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          # Developer ID Certification Authority G2, valid until 2031-09-17.
+          DEVELOPER_ID_G2_SHA256: f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a
         run: |
           keychain="${RUNNER_TEMP}/signing.keychain-db"
           password="$(openssl rand -hex 24)"
@@ -71,9 +73,19 @@ jobs:
             -P "${APPLE_CERTIFICATE_PASSWORD}" -T /usr/bin/codesign >/dev/null
           rm -f "${RUNNER_TEMP}/certificate.p12"
           security set-key-partition-list -S apple-tool:,apple: -k "${password}" "${keychain}" >/dev/null
+          # Apple's Developer ID intermediate: runners may not have it, and
+          # without it the identity isn't trusted, so can't sign.
+          curl --fail --show-error --silent --location --retry 3 \
+            https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer \
+            --output "${RUNNER_TEMP}/DeveloperIDG2CA.cer"
+          printf '%s  %s\n' "${DEVELOPER_ID_G2_SHA256}" "${RUNNER_TEMP}/DeveloperIDG2CA.cer" | shasum -a 256 -c
+          security import "${RUNNER_TEMP}/DeveloperIDG2CA.cer" -k "${keychain}" >/dev/null
           security list-keychains -d user -s "${keychain}" $(security list-keychains -d user | tr -d '"')
           if ! security find-identity -v -p codesigning "${keychain}" | grep -qF "${APPLE_SIGNING_IDENTITY}"; then
-            echo "::error::The certificate has no signing identity named by APPLE_SIGNING_IDENTITY"
+            echo "::error::No valid signing identity matches APPLE_SIGNING_IDENTITY. It should be the full name, \"Developer ID Application: Name (TEAMID)\", or its SHA-1."
+            echo "The certificate holds (names hidden):"
+            security find-identity -p codesigning "${keychain}" |
+              sed -E 's/[0-9A-F]{40}/<sha-1>/; s/"([^:"]*): [^"]*"/"\1: …"/'
             exit 1
           fi
 
