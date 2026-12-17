@@ -3950,7 +3950,10 @@ fn cloning_from_welcome_opens_the_project() {
     h.type_text("/nowhere/app.git");
     h.settle();
     h.key(Key::Enter);
-    h.until("the error", |h| h.mentions("does not exist"));
+    // The error shows as git prints it; git removes its folder as it exits.
+    h.until("the error", |h| {
+        h.mentions("does not exist") && !h.dialog().running()
+    });
     assert_eq!(fs::read_dir(&top).unwrap().count(), 0);
     h.dialog().address = source.path().to_str().unwrap().into();
     h.dialog().name = "mine".into();
