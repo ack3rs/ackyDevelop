@@ -235,6 +235,10 @@ push, update, review a diff, and resolve a simple conflict.
 
 ## F7. Releases: `make release`, CI builds, Homebrew (like ackyEdit)
 
+> Built 2026-12-17 (#2): see [Releasing a version](README.md#releasing-a-version-2).
+> Since then: notarised with a Developer ID; no Windows; a Cask for macOS and a
+> Formula for Linux; the branch is `master`.
+
 Copy ackyEdit's flow (its `Makefile` `release` target and
 `.github/workflows/build.yml`), adapted for a Rust GUI app.
 

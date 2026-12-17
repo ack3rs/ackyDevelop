@@ -6,6 +6,8 @@ on:
   pull_request:
     branches: [master]
   workflow_dispatch:
+  # The Release workflow runs these checks and uses their packages.
+  workflow_call:
 
 permissions:
   contents: read
@@ -15,7 +17,8 @@ defaults:
     shell: bash
 
 concurrency:
-  group: build-${{ github.ref }}
+  # In a call from Release, github.workflow is "Release".
+  group: build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -77,6 +80,14 @@ jobs:
           printf '%s  %s\n' "${ZIG_SHA256}" "${RUNNER_TEMP}/${archive}.tar.xz" | sha256sum --check
           tar -xJf "${RUNNER_TEMP}/${archive}.tar.xz" -C "${RUNNER_TEMP}"
           printf '%s\n' "${RUNNER_TEMP}/${archive}" >> "${GITHUB_PATH}"
+
+      # The Run and Build tests build a Go program.
+      - name: Install Go
+        if: matrix.platform == 'macos'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
 
       - name: Select Xcode and install fish
         if: matrix.platform == 'macos'

@@ -406,6 +406,10 @@ pub fn egui_shortcut(shortcut: &str) -> Option<egui::KeyboardShortcut> {
         // Typed by hand in Settings: any case, and the Mac symbols.
         match part.to_ascii_lowercase().as_str() {
             "cmd" | "command" | "⌘" => mods |= egui::Modifiers::COMMAND,
+            // Off the Mac, Ctrl is egui's command key: pressing it sets both.
+            "ctrl" | "control" | "⌃" if !cfg!(target_os = "macos") => {
+                mods |= egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
+            }
             "ctrl" | "control" | "⌃" => mods |= egui::Modifiers::CTRL,
             "alt" | "option" | "opt" | "⌥" => mods |= egui::Modifiers::ALT,
             "shift" | "⇧" => mods |= egui::Modifiers::SHIFT,

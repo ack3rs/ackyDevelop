@@ -22,7 +22,7 @@ APP_DIR   := $(DIST)/$(APP).app
 # Licences that must go out with every package (docs/third-party-licences.md).
 LICENCES  := licences
 
-.PHONY: help build release run run-release test mcp-test gallery acknowledgements lint fmt check dist app icons install clean distclean
+.PHONY: help build build-release release run run-release test mcp-test gallery acknowledgements lint fmt check dist app icons install clean distclean
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-12s %s\n", $$1, $$2}'
@@ -30,8 +30,11 @@ help: ## Show this help
 build: ## Debug build
 	$(CARGO) build
 
-release: ## Optimised build
+build-release: ## Optimised build
 	$(CARGO) build --release
+
+release: ## Publish a new version: bump (PART=patch|minor|major), commit, tag, push
+	bash scripts/release.sh
 
 run: ## Run the debug build
 	$(CARGO) run
@@ -66,7 +69,7 @@ dist: app ## Release build packaged in dist/ (.app zip on macOS, tarball elsewhe
 		ditto -c -k --norsrc --noextattr --noqtn --keepParent $(APP).app $(APP)-$(VERSION)-macos-$(ARCH).zip
 	@echo "Packaged $(DIST)/$(APP)-$(VERSION)-macos-$(ARCH).zip"
 
-app: release ## Build dist/ackyDevelop.app (macOS)
+app: build-release ## Build dist/ackyDevelop.app (macOS)
 	rm -rf $(APP_DIR)
 	mkdir -p $(APP_DIR)/Contents/MacOS $(APP_DIR)/Contents/Resources
 	cp $(TARGET) $(APP_DIR)/Contents/MacOS/$(BIN)
@@ -105,6 +108,8 @@ app: release ## Build dist/ackyDevelop.app (macOS)
 		'<key>NSHighResolutionCapable</key><true/>' \
 		'</dict></plist>' > $(APP_DIR)/Contents/Info.plist
 	xattr -cr $(APP_DIR)
+	# Ad-hoc: runs only on this Mac. Releases are signed with the
+	# Developer ID by .github/workflows/release.yml.
 	codesign --force --deep --sign - $(APP_DIR)
 	@echo "Built $(APP_DIR)"
 
@@ -121,7 +126,7 @@ install: app ## Copy the app into /Applications (macOS)
 else
 DIST_NAME := $(APP)-$(VERSION)-$(shell echo $(OS) | tr A-Z a-z)-$(ARCH)
 
-dist: release # Linux/other: tarball in dist/
+dist: build-release # Linux/other: tarball in dist/
 	rm -rf $(DIST)/$(DIST_NAME)
 	mkdir -p $(DIST)/$(DIST_NAME)/docs
 	cp $(TARGET) $(DIST)/$(DIST_NAME)/
@@ -130,7 +135,7 @@ dist: release # Linux/other: tarball in dist/
 	tar -C $(DIST) -czf $(DIST)/$(DIST_NAME).tar.gz $(DIST_NAME)
 	@echo "Packaged $(DIST)/$(DIST_NAME).tar.gz"
 
-install: release # Linux/other: copy the binary into ~/.local/bin
+install: build-release # Linux/other: copy the binary into ~/.local/bin
 	install -Dm755 $(TARGET) $(HOME)/.local/bin/$(BIN)
 endif
 

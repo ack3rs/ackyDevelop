@@ -1108,9 +1108,16 @@ impl EditorState {
     /// reload quietly; tabs with edits get a "changed on disk" bar.
     /// Returns true if anything changed.
     pub fn check_disk(&mut self) -> bool {
+        self.check_disk_except(None)
+    }
+
+    /// Like [`Self::check_disk`], leaving tab `skip` alone (a file plugin
+    /// is changing it).
+    pub fn check_disk_except(&mut self, skip: Option<u64>) -> bool {
         let mut changed = false;
         let mut errors = Vec::new();
-        for doc in self.docs.iter_mut().filter(|d| d.path.is_some()) {
+        let others = self.docs.iter_mut().filter(|d| Some(d.id) != skip);
+        for doc in others.filter(|d| d.path.is_some()) {
             let locked = doc.path.as_deref().is_some_and(read_only);
             if locked != doc.read_only {
                 doc.read_only = locked;

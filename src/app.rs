@@ -1461,7 +1461,8 @@ impl Workspace {
         self.was_focused = focused;
         if regained || now - self.last_disk_check >= DISK_CHECK_SECS {
             self.last_disk_check = now;
-            if !self.rolling_back && self.editor.check_disk() {
+            let skip = self.plugins.changing();
+            if !self.rolling_back && self.editor.check_disk_except(skip) {
                 ctx.request_repaint();
             }
             self.file_tree.refresh();

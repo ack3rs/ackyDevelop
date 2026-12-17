@@ -4178,7 +4178,10 @@ fn the_log_shows_merges_filters_details_and_diffs() {
     let dir = h.dir.clone();
     // Resolve the conflict outside to get a merge commit in the history.
     let _ = std::process::Command::new("git")
-        .args(["-C", dir.to_str().unwrap(), "merge", "-q", "feat"])
+        .args(["-C", dir.to_str().unwrap()])
+        // Without a name and email (CI has none), git won't start a merge.
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(["merge", "-q", "feat"])
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .output();
     fs::write(dir.join("main.go"), "package main\n").unwrap();
@@ -5704,6 +5707,32 @@ mod plugin_tests {
         );
         h.key_with(Key::Z, Modifiers::COMMAND);
         assert_eq!(h.doc_text(), "package main\n// note", "one ⌘Z undoes it");
+    }
+
+    /// The two-second check for outside changes must leave a file alone
+    /// while a plugin is working on it, or ⌘Z can't undo the run. Slow
+    /// machines (CI on Linux) hit this often.
+    #[test]
+    fn a_disk_check_during_a_file_plugin_keeps_its_undo() {
+        let mut h = Harness::new("plugin-file-check");
+        h.app.settings.plugins = vec![Plugin {
+            files: "*.go".into(),
+            ..plugin(
+                "upper",
+                Mode::File,
+                "tr a-z A-Z < \"$FILE\" > \"$FILE.tmp\" && mv \"$FILE.tmp\" \"$FILE\" && sleep 1",
+            )
+        }];
+        let path = h.dir.join("main.go");
+        h.run_plugin(id("upper"));
+        h.until("the file to change", |_| {
+            std::fs::read_to_string(&path).unwrap() == "PACKAGE MAIN\n"
+        });
+        h.wait(3.0); // a disk check, while the plugin still runs
+        h.plugin_idle();
+        assert_eq!(h.doc_text(), "PACKAGE MAIN\n");
+        h.key_with(Key::Z, Modifiers::COMMAND);
+        assert_eq!(h.doc_text(), "package main\n", "one ⌘Z undoes it");
     }
 
     #[test]

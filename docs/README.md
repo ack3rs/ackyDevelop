@@ -902,6 +902,53 @@ the Git-ignored `_ai/` directory at the repository root.
     make install      # macOS: copy the app to /Applications
     make icons        # re-render assets/icon-*.png from assets/ackyDevelop.icon
     make clean        # remove target/ and dist/
+    make release      # publish a new version (see below)
 
-`make help` lists everything. The macOS app is ad-hoc signed, so the first
-launch of a copy downloaded from elsewhere may need right-click > Open.
+`make help` lists everything. A local `make app` is ad-hoc signed, so it runs
+only on the Mac that built it; the released app is signed and notarised.
+
+### Releasing a version (#2)
+
+    make release              # 0.1.0 → 0.1.1
+    make release PART=minor   # 0.1.0 → 0.2.0
+    make release PART=major   # 0.1.0 → 1.0.0
+
+It bumps the version in `Cargo.toml` and `Cargo.lock`, commits "Release
+vX.Y.Z", tags it and pushes both. It refuses, before changing anything, on a
+branch other than `master`, with uncommitted changes, when `master` isn't the
+same as GitHub's, or when the tag exists. Building (`make app`, `make dist`,
+`make install`) never bumps, tags or pushes.
+
+The tag starts the [Release workflow](../.github/workflows/release.yml):
+
+1. **Checks:** the Build workflow: `make check` and the packages on macOS
+   and Linux, for both chips.
+2. **macOS:** CI signs both apps with the Developer ID (hardened runtime);
+   the certificate is used only there, never in the Makefile. Apple
+   notarises them, and CI staples the ticket and checks them with
+   Gatekeeper.
+3. **Release:** the two Mac zips and two Linux tarballs, with `SHA256SUMS`,
+   are published as a GitHub release.
+4. **Homebrew:** `ack3rs/homebrew-tap` gets `Casks/ackydevelop.rb` (macOS) and
+   `Formula/ackydevelop.rb` (Linux), from `scripts/homebrew.sh`.
+
+Running the Release workflow by hand (Actions › Release › Run workflow) does
+steps 1 and 2 only: a dry run of signing and notarising that publishes nothing.
+
+It needs these secrets:
+
+| Where | Secret | What |
+|---|---|---|
+| `Apple-Signing` environment | `APPLE_CERTIFICATE` | The Developer ID Application certificate and key, as a `.p12`, base64-encoded |
+| | `APPLE_CERTIFICATE_PASSWORD` | The `.p12`'s password |
+| | `APPLE_SIGNING_IDENTITY` | Its name, e.g. `Developer ID Application: Name (TEAMID)` |
+| | `APPLE_TEAM_ID` | The team ID |
+| | `APPLE_ID` | The Apple Account email that notarises |
+| | `APPLE_APP_PASSWORD` | An app-specific password for that account |
+| Repository | `HOMEBREW_TAP_TOKEN` | A fine-grained token with Contents: read and write on `ack3rs/homebrew-tap`. Without it the tap is skipped, with a warning |
+
+Installing, once the repository is public (Homebrew can't download from a
+private one):
+
+    brew install --cask ack3rs/tap/ackydevelop   # macOS
+    brew install ack3rs/tap/ackydevelop          # Linux

@@ -26,7 +26,12 @@ Run without the final `-- .` to start on the Welcome screen. For the full featur
     libxkbcommon-x11-0 libegl1-mesa-dev libgl1-mesa-dri libfontconfig1-dev
   ```
 
-The [Build workflow](https://github.com/ack3rs/ackyDevelop/actions/workflows/build.yml) builds macOS and Linux packages for arm64 and x86_64. Each run provides platform archives and SHA-256 checksums. The macOS CI packages are ad-hoc signed. See [GitHub Releases](https://github.com/ack3rs/ackyDevelop/releases) for published releases.
+The [Build workflow](https://github.com/ack3rs/ackyDevelop/actions/workflows/build.yml) builds macOS and Linux packages for arm64 and x86_64. Each run provides platform archives and SHA-256 checksums. The macOS CI packages are ad-hoc signed. Releases are signed and notarised by Apple: see [GitHub Releases](https://github.com/ack3rs/ackyDevelop/releases), or install with Homebrew:
+
+```sh
+brew install --cask ack3rs/tap/ackydevelop   # macOS
+brew install ack3rs/tap/ackydevelop          # Linux
+```
 
 ## Screenshots
 

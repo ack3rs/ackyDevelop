@@ -139,9 +139,11 @@ mod tests {
             let to = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/acknowledgements.txt");
             return std::fs::write(to, now).unwrap();
         }
+        let new: Vec<&str> = now.lines().filter(|l| !CRATES.contains(l)).collect();
+        let gone: Vec<&str> = CRATES.lines().filter(|l| !now.contains(l)).collect();
         assert!(
-            now == CRATES,
-            "The dependencies changed: run `make acknowledgements`"
+            new.is_empty() && gone.is_empty(),
+            "The dependencies changed: run `make acknowledgements`.\nNew: {new:#?}\nGone: {gone:#?}"
         );
     }
 

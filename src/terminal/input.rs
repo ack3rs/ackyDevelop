@@ -231,7 +231,7 @@ mod tests {
         });
         // `after-2` appearing within pump_until's 5 s limit (not after the
         // 30 s sleep) shows Ctrl+C killed the sleep. Whether the shell then
-        // runs the rest of that command list is the shell's own choice.
-        assert!(s.screen_lines().iter().any(|l| l.contains("^C")));
+        // runs the rest of that command list, and whether the terminal
+        // echoes "^C", are the system's own choice (CI's macOS doesn't).
     }
 }

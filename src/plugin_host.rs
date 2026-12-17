@@ -83,6 +83,15 @@ impl PluginState {
     }
 
     /// Something is running.
+    /// The tab a file plugin is changing on disk, while it runs. Its
+    /// result is taken in as one undo step, so nothing else may reload it.
+    pub fn changing(&self) -> Option<u64> {
+        match self.run.as_ref()?.apply {
+            Apply::File { doc } => Some(doc),
+            Apply::Selection { .. } => None,
+        }
+    }
+
     pub fn running(&self) -> Option<&str> {
         self.run.as_ref().map(|r| r.name.as_str())
     }
