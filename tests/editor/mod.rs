@@ -90,6 +90,17 @@ impl Editor {
         mcp: bool,
         first: impl FnOnce(&Path),
     ) -> Self {
+        Self::start_with(place, files, mcp, "", first)
+    }
+
+    /// As `start_at`, with `extra` added to the end of settings.toml.
+    pub fn start_with(
+        place: &str,
+        files: &[(&str, &str)],
+        mcp: bool,
+        extra: &str,
+        first: impl FnOnce(&Path),
+    ) -> Self {
         // Short: the server's socket goes in here, and its path has a limit.
         let home = tempfile::Builder::new()
             .prefix("acky")
@@ -112,7 +123,7 @@ impl Editor {
         fs::create_dir_all(&config).unwrap();
         let settings = format!(
             "[languages]\nuse_gopls = false\n\n[terminal]\nshell = \"/bin/sh\"\n\n\
-             [mcp]\nenabled = {mcp}\nport = 0\ntoken = \"{TOKEN}\"\n"
+             [mcp]\nenabled = {mcp}\nport = 0\ntoken = \"{TOKEN}\"\n\n{extra}"
         );
         fs::write(config.join("settings.toml"), settings).unwrap();
         let mut process = Command::new(APP)
@@ -391,3 +402,79 @@ pub fn post(at: &str, headers: &str, body: &str) -> (u16, String, String) {
 pub fn exists(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
 }
+
+/// Plugins for the pictures of the Plugin Editor (#12), as settings.toml
+/// has them.
+pub const PLUGINS: &str = r##"[[plugins]]
+name = "Format JSON"
+mode = "selection"
+shortcut = "Cmd+Alt+J"
+files = "*.json, *.jsonc"
+icon = "braces"
+pinned = true
+command = """
+#!/usr/bin/env python3
+# Pretty-print the selected JSON, keys sorted.
+import json, sys
+
+data = json.load(sys.stdin)
+print(json.dumps(data, indent=2, sort_keys=True))
+"""
+
+[[plugins]]
+name = "goimports"
+mode = "file"
+files = "*.go"
+on_save = true
+icon = "package"
+command = "goimports -w \"$FILE\""
+
+[[plugins]]
+name = "prettier"
+mode = "file"
+files = "*.html, *.css, *.js, *.json, *.md, *.yaml, *.yml"
+on_save = true
+icon = "brush"
+command = "prettier --write \"$FILE\""
+
+[[plugins]]
+name = "Sort lines"
+mode = "selection"
+shortcut = "Cmd+Alt+S"
+icon = "sort"
+command = "sort"
+
+[[plugins]]
+name = "Wrap in <details>"
+mode = "selection"
+icon = "code"
+command = """
+#!/bin/bash
+echo "<details>"
+cat
+echo "</details>"
+"""
+
+[[plugins]]
+name = "Title Case"
+mode = "selection"
+icon = "letters"
+command = "#!/usr/bin/env ruby\nputs STDIN.read.split.map(&:capitalize).join(' ')\n"
+
+[[plugins]]
+name = "Base64 encode"
+mode = "selection"
+icon = "lock"
+enabled = false
+command = "base64"
+"##;
+
+/// A project's plugins for the same pictures: not yet approved.
+pub const PROJECT_PLUGINS: &str = r#"[[plugins]]
+name = "Lint templates"
+mode = "file"
+files = "templates/*.html"
+on_save = true
+icon = "check"
+command = "make lint-templates"
+"#;

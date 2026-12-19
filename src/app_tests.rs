@@ -6016,6 +6016,54 @@ mod plugin_tests {
     }
 
     #[test]
+    fn a_plugins_colour_is_chosen_with_its_icon_and_shown_in_the_strip() {
+        let mut h = Harness::new("plugin-editor-colour");
+        let mut p = plugin("Wrap", Mode::Selection, "cat");
+        p.pinned = true;
+        h.app.settings.plugins = vec![p];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        h.click("Change the icon and colour");
+        h.click("Colour: Pink");
+        assert_eq!(h.app.settings.plugins[0].colour, "pink");
+        let settings = h.app.settings.clone();
+        let rows = h.ws().plugin_rows(&settings);
+        assert_eq!(rows[0].colour, crate::theme::c().pink);
+    }
+
+    #[test]
+    fn file_patterns_are_added_and_removed_and_the_page_stays_usable() {
+        let mut h = Harness::new("plugin-editor-patterns");
+        let mut p = plugin("prettier", Mode::File, "prettier --write \"$FILE\"");
+        p.files = "*.css".into();
+        h.app.settings.plugins = vec![p];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        // Enter adds it.
+        h.click("Add a pattern");
+        h.type_line("*.html");
+        h.settle();
+        assert_eq!(h.app.settings.plugins[0].files, "*.css, *.html");
+        // Leaving the field adds it too, and the rest of the page still works.
+        h.click("Add a pattern");
+        h.type_text("*.js");
+        h.press(Key::Tab, Modifiers::NONE);
+        let pin = h.node_with_text("Tool strip button").expect("the switch");
+        h.press_node(pin);
+        h.settle();
+        assert!(h.app.settings.plugins[0].pinned, "the switch still works");
+        assert_eq!(h.app.settings.plugins[0].files, "*.css, *.html, *.js");
+        // Escape drops it.
+        h.click("Add a pattern");
+        h.type_text("*.md");
+        h.press(Key::Escape, Modifiers::NONE);
+        h.settle();
+        assert_eq!(h.app.settings.plugins[0].files, "*.css, *.html, *.js");
+        h.click("Remove *.html");
+        assert_eq!(h.app.settings.plugins[0].files, "*.css, *.js");
+    }
+
+    #[test]
     fn the_open_script_follows_the_file_changing_on_disk() {
         let mut h = Harness::new("plugin-editor-disk");
         let dir = h.dir.clone();

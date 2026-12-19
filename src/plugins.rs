@@ -77,6 +77,10 @@ pub struct Plugin {
     /// `enabled = false` is written.
     #[serde(skip_serializing_if = "is_on")]
     pub enabled: bool,
+    /// Its tile and tool strip colour by name (green, cyan, purple,
+    /// orange, red, pink); empty picks one from the name (#12).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub colour: String,
 }
 
 fn is_on(on: &bool) -> bool {
@@ -95,6 +99,7 @@ impl Default for Plugin {
             icon: String::new(),
             pinned: false,
             enabled: true,
+            colour: String::new(),
         }
     }
 }

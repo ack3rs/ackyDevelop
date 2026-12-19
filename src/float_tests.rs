@@ -534,13 +534,13 @@ fn a_plugins_icon_and_pin_are_chosen_in_the_plugin_editor() {
         .filter(|(_, n)| n.label() == Some("Shout"))
         .count();
     assert_eq!(in_strip, 2, "in the list, and in the strip at once");
-    h.click("Change the icon");
+    h.click("Change the icon and colour");
     h.click("Lightning");
     assert_eq!(h.app.settings.plugins[0].icon, "lightning");
     h.settle();
     assert!(!h.has_button("Wrench"), "the picker closes");
     // Back to the generic one.
-    h.click("Change the icon");
+    h.click("Change the icon and colour");
     h.click("Plugin");
     assert_eq!(h.app.settings.plugins[0].icon, "");
 }

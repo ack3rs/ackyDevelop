@@ -27,6 +27,8 @@ pub struct PluginRow {
     /// The icon's name, and whether it's in the right strip (#59).
     pub icon: String,
     pub pinned: bool,
+    /// Its colour in the strip (#12).
+    pub colour: egui::Color32,
 }
 
 /// A plugin that's running.
@@ -204,6 +206,7 @@ impl Workspace {
                     reason: self.availability(p, project, settings).err(),
                     icon: p.icon.clone(),
                     pinned: p.pinned && p.enabled,
+                    colour: crate::panels::plugin_editor::plugin_colour(p),
                 });
             }
         }

@@ -78,6 +78,8 @@ pub struct PluginEditor {
     script: Option<Script>,
     /// A new "Only for" pattern being typed.
     pattern: Option<String>,
+    /// The pattern field has just opened: focus it.
+    pattern_opened: bool,
 }
 
 impl PluginEditor {
@@ -88,11 +90,37 @@ impl PluginEditor {
     }
 }
 
-/// A plugin's tile colour, from its name, as projects' badges are.
-pub fn tile_colour(name: &str) -> Color32 {
-    let sum: usize = name.bytes().map(usize::from).sum();
-    let badges = theme::c().badges();
-    badges[sum % badges.len()]
+/// The colours a plugin can have: its `colour` key, and the name shown.
+const COLOURS: [(&str, &str); 6] = [
+    ("green", "Green"),
+    ("cyan", "Cyan"),
+    ("purple", "Purple"),
+    ("orange", "Orange"),
+    ("red", "Red"),
+    ("pink", "Pink"),
+];
+
+fn named_colour(key: &str) -> Option<Color32> {
+    let c = theme::c();
+    Some(match key {
+        "green" => c.green,
+        "cyan" => c.cyan,
+        "purple" => c.purple,
+        "orange" => c.orange,
+        "red" => c.red,
+        "pink" => c.pink,
+        _ => return None,
+    })
+}
+
+/// A plugin's colour: the one chosen, else one from its name, as
+/// projects' badges are.
+pub fn plugin_colour(p: &Plugin) -> Color32 {
+    named_colour(&p.colour).unwrap_or_else(|| {
+        let sum: usize = p.name.bytes().map(usize::from).sum();
+        let badges = theme::c().badges();
+        badges[sum % badges.len()]
+    })
 }
 
 /// Which row to select after deleting row `deleted` of `len_before`.
@@ -130,8 +158,20 @@ fn visible(mine: &[Plugin], project: Option<&[Plugin]>, query: &str) -> Vec<Pick
 /// The dim line under a plugin's name: "Selection · ⌘⌥J", "File · *.go · on save".
 fn summary(p: &Plugin) -> String {
     let mut parts = vec![p.mode.label().to_owned()];
-    if !p.files.trim().is_empty() && p.mode == Mode::File {
-        parts.push(p.files.trim().to_owned());
+    if p.mode == Mode::File {
+        let mut patterns = p
+            .files
+            .split([',', ' ', '\n'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(first) = patterns.next() {
+            let more = patterns.count();
+            parts.push(if more > 0 {
+                format!("{first} +{more}")
+            } else {
+                first.to_owned()
+            });
+        }
     }
     if !p.shortcut.is_empty() {
         parts.push(commands::shortcut_label(&p.shortcut));
@@ -336,7 +376,7 @@ impl Labelled for egui::Response {
 /// faded when switched off.
 fn tile(painter: &egui::Painter, rect: egui::Rect, p: &Plugin, approved: bool) {
     let c = theme::c();
-    let colour = tile_colour(&p.name);
+    let colour = plugin_colour(p);
     let radius = (rect.width() / 4.0) as u8;
     let fade = if p.enabled { 1.0 } else { 0.45 };
     let glyph = plugin_icons::glyph(&p.icon);
@@ -379,6 +419,23 @@ fn tile(painter: &egui::Painter, rect: egui::Rect, p: &Plugin, approved: bool) {
     }
 }
 
+/// `text` on one line, cut with "…" to fit `width`.
+fn one_line(
+    painter: &egui::Painter,
+    text: &str,
+    size: f32,
+    colour: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        text.to_owned(),
+        FontId::proportional(size),
+        colour,
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    painter.layout_job(job)
+}
+
 fn row(ui: &mut Ui, state: &mut PluginEditor, pick: Pick, p: &Plugin, approved: bool) {
     let c = theme::c();
     let selected = state.selected == Some(pick);
@@ -405,8 +462,8 @@ fn row(ui: &mut Ui, state: &mut PluginEditor, pick: Pick, p: &Plugin, approved: 
     };
     let x = tile_rect.right() + 11.0;
     let width = rect.right() - x - 8.0;
-    let name_galley = painter.layout(name.to_owned(), FontId::proportional(13.0), ink, width);
-    let meta_galley = painter.layout(summary(p), FontId::proportional(11.0), c.text_dim, width);
+    let name_galley = one_line(painter, name, 13.0, ink, width);
+    let meta_galley = one_line(painter, &summary(p), 11.0, c.text_dim, width);
     let top = rect.center().y - (name_galley.size().y + meta_galley.size().y + 2.0) / 2.0;
     let name_height = name_galley.size().y;
     painter.galley(egui::pos2(x, top), name_galley, ink);
@@ -670,10 +727,33 @@ fn header(ui: &mut Ui, plugin: &mut Plugin, project: Option<&str>, approved: boo
     ui.horizontal(|ui| {
         let (rect, response) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::click());
         tile(ui.painter(), rect, plugin, approved);
-        let response = response.on_hover_text("Change the icon");
-        response
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Change the icon"));
-        egui::Popup::menu(&response).show(|ui| plugin_icons::grid(ui, &mut plugin.icon));
+        // A pencil badge says the tile can be changed.
+        if response.hovered() {
+            let badge = egui::Rect::from_center_size(
+                rect.right_bottom() - vec2(4.0, 4.0),
+                vec2(20.0, 20.0),
+            );
+            ui.painter()
+                .circle_filled(badge.center(), 10.0, c.window_bg);
+            ui.painter().text(
+                badge.center(),
+                egui::Align2::CENTER_CENTER,
+                icon::PENCIL_SIMPLE,
+                FontId::proportional(12.0),
+                c.text,
+            );
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let label = "Change the icon and colour";
+        let response = response.on_hover_text(label);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        egui::Popup::menu(&response).show(|ui| {
+            ui.label(widgets::dim("Colour").small());
+            colour_swatches(ui, plugin);
+            ui.add_space(6.0);
+            ui.label(widgets::dim("Icon").small());
+            plugin_icons::grid(ui, &mut plugin.icon);
+        });
         ui.add_space(10.0);
         ui.vertical(|ui| {
             ui.add_space(4.0);
@@ -707,6 +787,49 @@ fn header(ui: &mut Ui, plugin: &mut Plugin, project: Option<&str>, approved: boo
     });
 }
 
+/// A row of colours, the plugin's own ringed; "Automatic" picks one from
+/// the name.
+fn colour_swatches(ui: &mut Ui, plugin: &mut Plugin) {
+    let c = theme::c();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let auto = plugin_colour(&Plugin {
+            colour: String::new(),
+            ..plugin.clone()
+        });
+        let choices = std::iter::once(("", "Automatic", auto)).chain(
+            COLOURS
+                .iter()
+                .filter_map(|(k, n)| Some((*k, *n, named_colour(k)?))),
+        );
+        for (key, name, colour) in choices {
+            let chosen = plugin.colour == key;
+            let (rect, response) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+            let painter = ui.painter();
+            if chosen || response.hovered() {
+                painter.circle_stroke(rect.center(), 11.5, egui::Stroke::new(2.0, c.text));
+            }
+            painter.circle_filled(rect.center(), 8.5, colour);
+            if key.is_empty() {
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "A",
+                    FontId::proportional(10.0),
+                    c.window_bg,
+                );
+            }
+            let label = format!("Colour: {name}");
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, true, chosen, &label)
+            });
+            if response.on_hover_text(name).clicked() {
+                plugin.colour = key.to_owned();
+            }
+        }
+    });
+}
+
 /// The banner over a project's plugin you haven't approved. True when
 /// Approve was pressed.
 fn approval(ui: &mut Ui) -> bool {
@@ -716,16 +839,34 @@ fn approval(ui: &mut Ui) -> bool {
         .fill(c.orange.gamma_multiply(0.12))
         .stroke(egui::Stroke::new(1.0, c.orange.gamma_multiply(0.5)))
         .corner_radius(10)
-        .inner_margin(Margin::symmetric(14, 10))
+        .inner_margin(Margin::symmetric(16, 12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(icon::SHIELD_WARNING)
-                        .size(20.0)
+                        .size(22.0)
                         .color(c.orange),
                 );
-                ui.add_space(4.0);
+                ui.add_space(6.0);
+                let button = 190.0;
+                let text = (ui.available_width() - button - 16.0).max(120.0);
+                ui.allocate_ui_with_layout(vec2(text, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.set_max_width(text);
+                    ui.label(
+                        RichText::new("Review before you run")
+                            .strong()
+                            .color(c.orange),
+                    );
+                    ui.add(
+                        egui::Label::new(widgets::dim(
+                            "These plugins came with the project and run shell commands, some \
+                             when you save. They stay off until you've read them, and again if \
+                             the file changes.",
+                        ))
+                        .wrap(),
+                    );
+                });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     approve = ui
                         .add(
@@ -734,21 +875,71 @@ fn approval(ui: &mut Ui) -> bool {
                                     .color(c.window_bg)
                                     .strong(),
                             )
-                            .fill(c.orange),
+                            .fill(c.orange)
+                            .corner_radius(6),
                         )
                         .clicked();
-                    ui.add(
-                        egui::Label::new(
-                            "These plugins came with the project and run shell commands, some \
-                             when you save. They stay off until you've read them, and again if \
-                             the file changes.",
-                        )
-                        .wrap(),
-                    );
                 });
             });
         });
     approve
+}
+
+/// A property's row: its name in a fixed column, then the control.
+fn field<R>(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal_top(|ui| {
+        ui.set_min_height(28.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(84.0, 28.0), Sense::hover());
+        ui.painter().text(
+            rect.left_center(),
+            egui::Align2::LEFT_CENTER,
+            name,
+            FontId::proportional(13.0),
+            theme::c().text_dim,
+        );
+        add(ui)
+    })
+    .inner
+}
+
+fn runs_on(ui: &mut Ui, plugin: &mut Plugin) {
+    field(ui, "Runs on", |ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for mode in [Mode::File, Mode::Selection] {
+            let glyph = match mode {
+                Mode::File => icon::FILE,
+                Mode::Selection => icon::TEXT_AA,
+            };
+            let tip = match mode {
+                Mode::File => "Works on the file: $FILE, saved first, reloaded after",
+                Mode::Selection => {
+                    "Works on the selected text: stdin and $SELECTION in, its output replaces it"
+                }
+            };
+            let label = format!("{glyph} {}", mode.label());
+            if widgets::pill(ui, &label, plugin.mode == mode)
+                .on_hover_text(tip)
+                .clicked()
+            {
+                plugin.mode = mode;
+            }
+        }
+    });
+}
+
+fn switches(ui: &mut Ui, plugin: &mut Plugin) {
+    let c = theme::c();
+    field(ui, "Options", |ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
+        ui.add_enabled_ui(plugin.mode == Mode::File, |ui| {
+            widgets::switch(ui, &mut plugin.on_save, "Run on save", c.cyan)
+        })
+        .inner
+        .on_hover_text("Run after every save of a matching file")
+        .on_disabled_hover_text("Only plugins that work on the file run on save");
+        widgets::switch(ui, &mut plugin.pinned, "Tool strip button", c.cyan)
+            .on_hover_text("A button for it at the right of the window");
+    });
 }
 
 fn properties(
@@ -760,72 +951,67 @@ fn properties(
     duplicate: bool,
 ) {
     let c = theme::c();
-    let label = |ui: &mut Ui, text: &str| {
-        ui.add_sized(
-            vec2(96.0, 24.0),
-            egui::Label::new(RichText::new(text).color(c.text_dim)),
-        );
-    };
     Frame::new()
         .fill(c.group_bg)
         .stroke(egui::Stroke::new(1.0, c.hairline))
         .corner_radius(12)
-        .inner_margin(Margin::symmetric(18, 14))
+        .inner_margin(Margin::symmetric(18, 12))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.columns(2, |cols| {
-                cols[0].horizontal(|ui| {
-                    label(ui, "Runs on");
-                    for mode in [Mode::File, Mode::Selection] {
-                        let glyph = match mode {
-                            Mode::File => icon::FILE,
-                            Mode::Selection => icon::TEXT_AA,
-                        };
-                        if widgets::pill(ui, &format!("{glyph} {}", mode.label()), plugin.mode == mode)
-                            .on_hover_text(match mode {
-                                Mode::File => "Works on the file: $FILE, saved first, reloaded after",
-                                Mode::Selection => {
-                                    "Works on the selected text: stdin and $SELECTION in, its output replaces it"
-                                }
-                            })
-                            .clicked()
-                        {
-                            plugin.mode = mode;
-                        }
-                    }
+            let width = ui.available_width();
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 8.0;
+            let shortcut_salt = format!("{salt}-shortcut");
+            let shortcut = |ui: &mut Ui, plugin: &mut Plugin| {
+                field(ui, "Shortcut", |ui| {
+                    widgets::shortcut_recorder(ui, &mut plugin.shortcut, &shortcut_salt)
                 });
-                cols[1].horizontal(|ui| {
-                    label(ui, "Shortcut");
-                    widgets::shortcut_recorder(ui, &mut plugin.shortcut, &format!("{salt}-shortcut"));
+            };
+            // Two columns when there's room, else one.
+            if width >= 760.0 {
+                let gap = 28.0;
+                let half = (width - gap) / 2.0;
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(
+                        vec2(half, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_max_width(half);
+                            runs_on(ui, plugin);
+                            field(ui, "Only for", |ui| {
+                                ui.horizontal_wrapped(|ui| patterns(ui, state, plugin))
+                            });
+                        },
+                    );
+                    ui.add_space(gap - ui.spacing().item_spacing.x);
+                    ui.allocate_ui_with_layout(
+                        vec2(half, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_max_width(half);
+                            shortcut(ui, plugin);
+                            switches(ui, plugin);
+                        },
+                    );
                 });
-                cols[0].add_space(10.0);
-                cols[1].add_space(10.0);
-                cols[0].horizontal(|ui| {
-                    label(ui, "Only for");
-                    patterns(ui, state, plugin);
+            } else {
+                runs_on(ui, plugin);
+                shortcut(ui, plugin);
+                field(ui, "Only for", |ui| {
+                    ui.horizontal_wrapped(|ui| patterns(ui, state, plugin))
                 });
-                cols[1].horizontal(|ui| {
-                    ui.add_enabled_ui(plugin.mode == Mode::File, |ui| {
-                        widgets::switch(ui, &mut plugin.on_save, "Run on save", c.cyan)
-                    })
-                    .inner
-                    .on_hover_text("Run after every save of a matching file")
-                    .on_disabled_hover_text("Only plugins that work on the file run on save");
-                    ui.add_space(18.0);
-                    widgets::switch(ui, &mut plugin.pinned, "Tool strip button", c.cyan)
-                        .on_hover_text("A button for it at the right of the window");
-                });
-            });
+                switches(ui, plugin);
+            }
             if let Some(who) = clash {
-                ui.add_space(8.0);
                 ui.label(
-                    RichText::new(format!("{} {who} already uses this shortcut", icon::WARNING))
-                        .color(c.orange)
-                        .small(),
+                    RichText::new(format!(
+                        "{} {who} already uses this shortcut",
+                        icon::WARNING
+                    ))
+                    .color(c.orange)
+                    .small(),
                 );
             }
             if duplicate {
-                ui.add_space(8.0);
                 ui.label(
                     RichText::new(format!("{} Another plugin has this name", icon::WARNING))
                         .color(c.orange)
@@ -835,9 +1021,43 @@ fn properties(
         });
 }
 
+/// One pattern as a chip with a × to remove it, sized as a whole so a
+/// wrapping row moves it to the next line rather than breaking its text.
+/// True when × was clicked.
+fn chip(ui: &mut Ui, pattern: &str) -> bool {
+    let c = theme::c();
+    let font = FontId::proportional(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(pattern.to_owned(), font, c.text);
+    let size = vec2(9.0 + galley.size().x + 4.0 + 18.0 + 2.0, 24.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let x = egui::Rect::from_center_size(rect.right_center() - vec2(11.0, 0.0), vec2(18.0, 18.0));
+    let remove = ui.interact(x, ui.scope_id().with(("remove", pattern)), Sense::click());
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(12), c.hover_bg);
+    painter.galley(
+        egui::pos2(rect.left() + 9.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        c.text,
+    );
+    if remove.hovered() {
+        painter.circle_filled(x.center(), 8.0, c.pressed_bg);
+    }
+    painter.text(
+        x.center(),
+        egui::Align2::CENTER_CENTER,
+        icon::X,
+        FontId::proportional(11.0),
+        if remove.hovered() { c.text } else { c.text_dim },
+    );
+    let label = format!("Remove {pattern}");
+    remove.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    remove.on_hover_text(label).clicked()
+}
+
 /// "Only for" as removable chips, and + to add one.
 fn patterns(ui: &mut Ui, state: &mut PluginEditor, plugin: &mut Plugin) {
-    let c = theme::c();
     let list: Vec<String> = plugin
         .files
         .split([',', ' ', '\n'])
@@ -847,29 +1067,9 @@ fn patterns(ui: &mut Ui, state: &mut PluginEditor, plugin: &mut Plugin) {
         .collect();
     let mut remove = None;
     for (i, pattern) in list.iter().enumerate() {
-        Frame::new()
-            .fill(c.hover_bg)
-            .corner_radius(12)
-            .inner_margin(Margin {
-                left: 9,
-                right: 4,
-                top: 2,
-                bottom: 2,
-            })
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(pattern);
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new(icon::X).small().color(c.text_dim))
-                            .frame(false),
-                    )
-                    .on_hover_text(format!("Remove {pattern}"))
-                    .clicked()
-                {
-                    remove = Some(i);
-                }
-            });
+        if chip(ui, pattern) {
+            remove = Some(i);
+        }
     }
     if let Some(i) = remove {
         let kept: Vec<&str> = list
@@ -887,15 +1087,27 @@ fn patterns(ui: &mut Ui, state: &mut PluginEditor, plugin: &mut Plugin) {
                     .hint_text("*.go")
                     .desired_width(80.0),
             );
-            edit.request_focus();
+            // Focus it once, when it opens: every frame would keep the
+            // rest of the page from getting a click or a key.
+            if std::mem::take(&mut state.pattern_opened) {
+                edit.request_focus();
+            }
             if edit.lost_focus() {
+                // Enter or a click elsewhere adds it; Escape doesn't.
+                let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
                 let new = text.trim().to_owned();
-                if !new.is_empty() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    plugin.files = if plugin.files.trim().is_empty() {
-                        new
-                    } else {
-                        format!("{}, {new}", plugin.files.trim())
-                    };
+                if !new.is_empty() && !cancelled {
+                    let mut all = list.clone();
+                    for part in new
+                        .split([',', ' '])
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        if !all.iter().any(|p| p == part) {
+                            all.push(part.to_owned());
+                        }
+                    }
+                    plugin.files = all.join(", ");
                 }
                 state.pattern = None;
             }
@@ -908,8 +1120,9 @@ fn patterns(ui: &mut Ui, state: &mut PluginEditor, plugin: &mut Plugin) {
                 } else {
                     "Add a pattern"
                 });
-            if add.clicked() {
+            if add.labelled("Add a pattern").clicked() {
                 state.pattern = Some(String::new());
+                state.pattern_opened = true;
             }
             if list.is_empty() {
                 ui.label(widgets::dim("any file").small());
@@ -982,9 +1195,9 @@ fn script(ui: &mut Ui, state: &mut PluginEditor, pick: Pick, plugin: &mut Plugin
                         ui.label(widgets::dim(note).small());
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let glyph = if state.maximised {
-                                icon::ARROWS_IN
+                                icon::CORNERS_IN
                             } else {
-                                icon::ARROWS_OUT
+                                icon::CORNERS_OUT
                             };
                             let tip = if state.maximised {
                                 "Show the settings again"
@@ -995,9 +1208,18 @@ fn script(ui: &mut Ui, state: &mut PluginEditor, pick: Pick, plugin: &mut Plugin
                                 maximise = true;
                             }
                             let button = ui.add(
-                                egui::Button::new(
-                                    RichText::new(format!("{}  Variables", "$")).color(c.label),
-                                )
+                                egui::Button::new({
+                                    // A purple $, as variables are in scripts.
+                                    let mut job = egui::text::LayoutJob::default();
+                                    let style = |colour| egui::TextFormat {
+                                        font_id: FontId::proportional(13.0),
+                                        color: colour,
+                                        ..Default::default()
+                                    };
+                                    job.append("$", 0.0, style(c.purple));
+                                    job.append("  Variables", 0.0, style(c.label));
+                                    job
+                                })
                                 .frame_when_inactive(false),
                             );
                             let button =
@@ -1199,7 +1421,31 @@ mod tests {
 
     #[test]
     fn tiles_are_coloured_by_name() {
-        assert_eq!(tile_colour("gofmt"), tile_colour("gofmt"));
+        let auto = Plugin {
+            name: "gofmt".into(),
+            ..Plugin::default()
+        };
+        assert_eq!(plugin_colour(&auto), plugin_colour(&auto.clone()));
+        assert!(theme::c().badges().contains(&plugin_colour(&auto)));
+    }
+
+    #[test]
+    fn a_chosen_colour_wins_over_the_name() {
+        let pink = Plugin {
+            name: "gofmt".into(),
+            colour: "pink".into(),
+            ..Plugin::default()
+        };
+        assert_eq!(plugin_colour(&pink), theme::c().pink);
+        let unknown = Plugin {
+            colour: "tartan".into(),
+            ..pink.clone()
+        };
+        let auto = Plugin {
+            colour: String::new(),
+            ..pink
+        };
+        assert_eq!(plugin_colour(&unknown), plugin_colour(&auto), "falls back");
     }
 
     #[test]
@@ -1242,6 +1488,11 @@ mod tests {
             ..named("gofmt")
         };
         assert_eq!(summary(&p), "File · *.go · on save");
+        let many = Plugin {
+            files: "*.html, *.css, *.js, *.json".into(),
+            ..p.clone()
+        };
+        assert_eq!(summary(&many), "File · *.html +3 · on save");
         let off = Plugin {
             mode: Mode::Selection,
             enabled: false,
