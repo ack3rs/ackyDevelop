@@ -44,8 +44,8 @@ go from 0 (the theme's text colour) to 1 (its background).
 
 | Name | Value | What it does |
 |---|---|---|
-| `settings_width` | 860 | The window, when it opens; also the narrowest it goes |
-| `settings_height` | 580 | |
+| `settings_width` | 1020 | The window, when it opens; also the narrowest it goes |
+| `settings_height` | 820 | |
 | `settings_sidebar` | 220 | The list of pages |
 | `page_margin` | 24 | Space each side of a page |
 | `title_gap` | 14 | Under the page's title |
@@ -175,9 +175,7 @@ Every page of Settings has the same layout:
 
 ### Settings › Appearance
 
-`settings-appearance.png`. The theme, and buttons to manage it, come first because they
-apply to everything below. Then Colours (a swatch and its hex code), Fonts (font, then
-size) and Spacing (across, then down).
+`settings-appearance.png`. The theme card contains management actions, file help, warnings and a live Go preview. The Colours card groups Interface and Code and status swatches with hex values and visible help. Reset to Default offers Undo. The Fonts and Spacing cards show the chosen values alongside live samples. The page scrolls vertically.
 
 ### Settings › Editor
 

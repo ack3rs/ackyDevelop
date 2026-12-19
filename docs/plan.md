@@ -142,7 +142,6 @@ relative order.
 | 2 | [#38 Own shell integration](https://github.com/ack3rs/ackyDevelop/issues/4) | Our own zsh, fish and bash scripts (OSC 7 folder, OSC 133 prompt marks) replace Ghostty's GPLv3 scripts; bash gets integration. | — | M | Medium | 20–30 min |
 | 3 | [#7 Releases · F7](https://github.com/ack3rs/ackyDevelop/issues/2) | Version/tag automation, CI builds for macOS and Linux (no Windows), notarised macOS app (Developer ID; Xcode 26 for the `.icon`), Ghostty bundled, Homebrew Cask (macOS) and Formula (Linux). | Apple Developer account | L | Medium | 45–60 min, plus CI runs |
 | 4 | [#19 Public launch](https://github.com/ack3rs/ackyDevelop/issues/3) | GPLv3 licence, README, screenshots, `.acky/` docs, repository review; downloads available on the day. Content: [release document](release.md). | Owner go-ahead; #7, #38 | M | Low | 30–45 min, plus pictures |
-| 5 | [#25 Appearance page redesign](https://github.com/ack3rs/ackyDevelop/issues/25) | Settings › Appearance: a theme card with a live preview, colours in two groups, Fonts and Spacing as cards with samples, help on the page instead of in tooltips, and Reset to Default with Undo. [Design](designs/README.md#settings--appearance-25). | — | M | Medium | 30–45 min |
 
 Size (GitHub labels S, M, L, XL): **S** about a session, **M** a few
 sessions, **L** a week or more of sessions, **XL** several weeks (worth
@@ -202,7 +201,7 @@ Made on 2026-12-14 unless dated otherwise, and recorded on each issue.
 
 ## #25 Settings › Appearance redesign
 
-Designed on 2026-12-19, to build later. It changes how the page looks, not what it sets: settings.toml keeps its names. Pictures and the canvas link are in [designs](designs/README.md#settings--appearance-25).
+Implemented on 2026-12-19. The theme card has a palette preview, rename and file warning states; grouped swatches have hex editing and per-colour defaults. Reset offers Undo, and Fonts and Spacing have live samples. Settings search and the command palette use the same row definitions. Pictures and the canvas link are in [designs](designs/README.md#settings--appearance-25).
 
 ![Settings › Appearance, redesigned](designs/settings-appearance.png)
 

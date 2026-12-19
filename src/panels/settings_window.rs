@@ -3,7 +3,6 @@
 //! "label left, control right" rows on the right. Changes apply live; the
 //! app saves them (see `app.rs`).
 
-use egui::color_picker::{Alpha, color_edit_button_srgba};
 use egui::{
     Align, Color32, Frame, Key, KeyboardShortcut, Layout, Margin, Modifiers, RichText, Sense, Ui,
     ViewportBuilder, ViewportCommand, ViewportId, vec2,
@@ -14,6 +13,8 @@ use crate::design;
 use crate::settings::{BUNDLED_FONT, DEFAULT_THEME, Palette, Settings};
 use crate::theme;
 use crate::widgets;
+
+mod appearance;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pane {
@@ -100,8 +101,10 @@ pub struct SettingsUi {
     pub inject: Vec<egui::Event>,
     /// The new name while renaming the chosen theme.
     rename: Option<String>,
+    rename_focus: bool,
     /// Why the last rename didn't happen.
     rename_error: Option<String>,
+    colour_undo: Option<(String, Palette)>,
     /// What the app should do for the window (it owns the editor and the
     /// settings file).
     pub requests: Vec<Request>,
@@ -127,6 +130,14 @@ struct Highlight {
 const FLASH_SECS: f64 = 1.6;
 
 impl SettingsUi {
+    /// Discard transient edits when the source file has been replaced.
+    pub fn theme_reloaded(&mut self) {
+        self.rename = None;
+        self.rename_focus = false;
+        self.rename_error = None;
+        self.colour_undo = None;
+    }
+
     /// Show `pane`.
     pub fn show_pane(&mut self, pane: Pane) {
         self.pane = pane;
@@ -211,7 +222,9 @@ impl Default for SettingsUi {
             focused: false,
             inject: Vec::new(),
             rename: None,
+            rename_focus: false,
             rename_error: None,
+            colour_undo: None,
             requests: Vec::new(),
             mcp: None,
             show_token: false,
@@ -233,6 +246,8 @@ pub fn show(ctx: &egui::Context, state: &mut SettingsUi, settings: &mut Settings
         state.frames = 0;
         state.focused = false;
         state.inject.clear();
+        state.rename = None;
+        state.rename_error = None;
         return;
     }
     // Start reading the installed fonts for the font dropdowns.
@@ -264,10 +279,17 @@ pub fn show(ctx: &egui::Context, state: &mut SettingsUi, settings: &mut Settings
         });
         // While a shortcut is being recorded, Esc and ⌘W are its keys.
         let recording = widgets::recording_shortcut(ui.ctx());
+        let popup_open = egui::Popup::is_any_open(ui.ctx());
+        let editing_name = state.rename.is_some()
+            && state.pane == Pane::Appearance
+            && state.search.trim().is_empty();
         let closing = ui.ctx().input_mut(|i| {
             i.viewport().close_requested()
                 || (!recording
-                    && (i.consume_key(Modifiers::NONE, Key::Escape) || i.consume_shortcut(&CLOSE)))
+                    && ((!editing_name
+                        && !popup_open
+                        && i.consume_key(Modifiers::NONE, Key::Escape))
+                        || i.consume_shortcut(&CLOSE)))
         });
         if closing {
             state.open = false;
@@ -334,12 +356,6 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
     );
     ui.add_space(design::TITLE_GAP - ui.spacing().item_spacing.y);
 
-    // Choosing and managing themes needs all of `settings`, so it sits
-    // above the rows.
-    if !searching && state.pane == Pane::Appearance {
-        theme_bar(ui, state, settings);
-        ui.add_space(10.0);
-    }
     // The recommendation, always shown (Ackers, 2026-12-14).
     if !searching && state.pane == Pane::Suggestions {
         ui.label(
@@ -367,6 +383,10 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
+            if !searching && state.pane == Pane::Appearance {
+                appearance::page(ui, state, settings);
+                return;
+            }
             // What plugins are, and the way to the Plugin Editor (#12).
             if !searching && state.pane == Pane::Plugins && super::plugin_settings::section(ui) {
                 state.requests.push(Request::OpenPluginEditor);
@@ -418,109 +438,6 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
     state.toasts.show(ui.ctx());
 }
 
-/// Theme: [name ▾] Duplicate Rename Delete, then the file buttons and any
-/// problems with the theme.
-fn theme_bar(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
-    let is_default = settings.appearance.theme == DEFAULT_THEME;
-    ui.horizontal(|ui| {
-        ui.label("Theme");
-        if let Some(name) = &mut state.rename {
-            let r = ui.add(
-                egui::TextEdit::singleline(name)
-                    .id_salt("theme_rename")
-                    .desired_width(180.0),
-            );
-            r.request_focus();
-            let enter = ui.input(|i| i.key_pressed(Key::Enter));
-            if ui.button("Rename").clicked() || (r.lost_focus() && enter) {
-                let to = name.clone();
-                match settings.rename_theme(&to) {
-                    Ok(()) => {
-                        state.rename = None;
-                        state.rename_error = None;
-                    }
-                    Err(e) => state.rename_error = Some(e),
-                }
-            }
-            if ui.button("Cancel").clicked() {
-                state.rename = None;
-                state.rename_error = None;
-            }
-            return;
-        }
-        let names: Vec<String> = settings.themes.keys().cloned().collect();
-        egui::ComboBox::from_id_salt("theme")
-            .selected_text(settings.appearance.theme.clone())
-            .width(180.0)
-            .show_ui(ui, |ui| {
-                for name in names {
-                    let label = name.clone();
-                    ui.selectable_value(&mut settings.appearance.theme, name, label);
-                }
-            });
-        if ui
-            .button("Duplicate")
-            .on_hover_text("Copy this theme under a new name and switch to the copy")
-            .clicked()
-        {
-            settings.duplicate_theme();
-        }
-        if ui
-            .add_enabled(!is_default, egui::Button::new("Rename…"))
-            .on_disabled_hover_text("Duplicate the Default theme to make your own")
-            .clicked()
-        {
-            state.rename = Some(settings.appearance.theme.clone());
-        }
-        if ui
-            .add_enabled(!is_default, egui::Button::new("Delete"))
-            .on_disabled_hover_text("The Default theme is always there")
-            .on_hover_text("Delete this theme and go back to Default")
-            .clicked()
-        {
-            settings.delete_theme();
-        }
-    });
-    if let Some(e) = &state.rename_error {
-        ui.label(RichText::new(e).color(theme::c().orange).small());
-    }
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        if ui
-            .button("Edit in settings.toml")
-            .on_hover_text(
-                "Each theme is a [themes.\"Name\"] section; copy one to start a new theme",
-            )
-            .clicked()
-        {
-            state.requests.push(Request::EditFile);
-        }
-        if ui
-            .button("Reload")
-            .on_hover_text("Read settings.toml again after editing it")
-            .clicked()
-        {
-            state.requests.push(Request::Reload);
-        }
-        if ui.button("Reset Colours").clicked() {
-            settings.theme_mut().palette = Palette::default();
-        }
-    });
-    let problems: Vec<String> = settings
-        .problems
-        .iter()
-        .cloned()
-        .chain(theme::font_problems())
-        .collect();
-    for problem in problems {
-        ui.label(
-            RichText::new(format!("{} {problem}", icon::WARNING))
-                .color(theme::c().orange)
-                .small(),
-        );
-    }
-}
-
 /// One setting, with optional help under it.
 struct Row<'a> {
     label: &'static str,
@@ -533,6 +450,7 @@ enum Control<'a> {
     Check(&'a mut bool),
     /// Anything else, after the label.
     Other(Box<dyn FnOnce(&mut Ui) + 'a>),
+    Colour(&'a mut Color32, Color32),
 }
 
 impl Row<'_> {
@@ -586,6 +504,10 @@ fn help(ui: &mut Ui, text: &str) {
 }
 
 fn draw_group(ui: &mut Ui, group: Group, highlight: &mut Option<Highlight>) {
+    if group.pane == Pane::Appearance {
+        appearance::search_group(ui, group, highlight);
+        return;
+    }
     if let Some(title) = group.title {
         widgets::section(ui, title);
         ui.add_space(design::ROW_GAP - 4.0);
@@ -610,10 +532,7 @@ fn draw_group(ui: &mut Ui, group: Group, highlight: &mut Option<Highlight>) {
             if i > 0 {
                 ui.add_space(design::ROW_GAP);
             }
-            // The row the palette sent us to: a fill drawn behind it.
-            let flash = highlight.as_ref().is_some_and(|h| h.label == row.label);
-            let backdrop = flash.then(|| ui.painter().add(egui::Shape::Noop));
-            let drawn_row = ui.vertical(|ui| {
+            flash_row(ui, row.label, highlight, |ui| {
                 match row.control {
                     Control::Check(on) => {
                         widgets::check(ui, on, row.label);
@@ -631,39 +550,57 @@ fn draw_group(ui: &mut Ui, group: Group, highlight: &mut Option<Highlight>) {
                             add(ui);
                         });
                     }
+                    Control::Colour(colour, default) => {
+                        ui.horizontal(|ui| {
+                            ui.label(row.label);
+                            appearance::swatch(ui, row.label, colour, default);
+                            ui.label(widgets::dim(appearance::hex(*colour)));
+                        });
+                    }
                 }
                 if !row.help.is_empty() {
                     ui.add_space(design::HELP_GAP);
                     help(ui, row.help);
                 }
             });
-            if let (Some(shape), Some(h)) = (backdrop, highlight.as_mut()) {
-                let now = ui.input(|i| i.time);
-                let since = *h.since.get_or_insert(now);
-                if !h.scrolled {
-                    h.scrolled = true;
-                    drawn_row.response.scroll_to_me(Some(Align::Center));
-                }
-                let t = ((now - since) / FLASH_SECS).clamp(0.0, 1.0) as f32;
-                let strength = (1.0 - t) * (1.0 - t);
-                let c = theme::c();
-                ui.painter().set(
-                    shape,
-                    egui::Shape::rect_filled(
-                        drawn_row.response.rect.expand2(vec2(6.0, 4.0)),
-                        4,
-                        c.accent.gamma_multiply(0.45 * strength),
-                    ),
-                );
-                if t >= 1.0 {
-                    *highlight = None;
-                } else {
-                    ui.ctx().request_repaint();
-                }
-            }
         }
     });
     ui.add_space(design::SECTION_GAP);
+}
+
+fn flash_row(
+    ui: &mut Ui,
+    label: &str,
+    highlight: &mut Option<Highlight>,
+    draw: impl FnOnce(&mut Ui),
+) {
+    let flash = highlight.as_ref().is_some_and(|h| h.label == label);
+    let backdrop = flash.then(|| ui.painter().add(egui::Shape::Noop));
+    let drawn = ui.vertical(draw);
+    if let (Some(shape), Some(h)) = (backdrop, highlight.as_mut()) {
+        let now = ui.input(|i| i.time);
+        let since = *h.since.get_or_insert(now);
+        if !h.scrolled {
+            h.scrolled = true;
+            drawn.response.scroll_to_me(Some(Align::Center));
+        }
+        let t = ((now - since) / FLASH_SECS).clamp(0.0, 1.0) as f32;
+        let strength = (1.0 - t) * (1.0 - t);
+        let c = theme::c();
+        ui.painter().set(
+            shape,
+            egui::Shape::rect_filled(
+                drawn.response.rect.expand2(vec2(6.0, 4.0)),
+                4,
+                c.accent.gamma_multiply(0.45 * strength),
+            ),
+        );
+        if t >= 1.0 {
+            *highlight = None;
+        } else {
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
 /// Every setting, as groups of rows. Fields are split out first so each row
@@ -690,95 +627,8 @@ fn groups<'a>(s: &'a mut Settings, models: &'a mut ModelPicker) -> Vec<Group<'a>
     let model_endpoint = suggestions.endpoint.clone();
     let model_key = suggestions.api_key.clone();
     let theme = themes.entry(appearance.theme.clone()).or_default();
-    let crate::settings::Theme {
-        ui_font,
-        ui_font_size,
-        editor_font,
-        editor_font_size,
-        terminal_font,
-        terminal_font_size,
-        item_spacing,
-        button_padding,
-        palette,
-    } = theme;
-    let Palette {
-        text,
-        background,
-        deleted,
-        comments,
-        variables,
-        strings,
-        parameters,
-        cyan,
-        project_text,
-    } = palette;
-
-    vec![
-        Group {
-            pane: Pane::Appearance,
-            title: Some("Colours"),
-            rows: vec![
-                row("Text", "Default text and icons", colour(text)),
-                row(
-                    "Background",
-                    "Panels; the window edge is a darker shade",
-                    colour(background),
-                ),
-                row("Cyan", "Accent: selection and active items", colour(cyan)),
-                row("Comments", "Also Run and success", colour(comments)),
-                row("Strings", "", colour(strings)),
-                row("Variables", "Also the project badge", colour(variables)),
-                row("Parameters", "Also warnings", colour(parameters)),
-                row("Deleted", "Also errors", colour(deleted)),
-                row(
-                    "Project text",
-                    "File and folder names in the Project panel",
-                    colour(project_text),
-                ),
-            ],
-        },
-        Group {
-            pane: Pane::Appearance,
-            title: Some("Fonts"),
-            rows: vec![
-                row(
-                    "Interface font",
-                    "Labels, tabs and buttons",
-                    font(ui_font, ui_font_size, 10.0..=20.0, "ui_font"),
-                ),
-                row(
-                    "Editor font",
-                    "Code in the editor, diffs and consoles. ⌘+ and ⌘− change the size",
-                    font(editor_font, editor_font_size, 9.0..=28.0, "editor_font"),
-                ),
-                row(
-                    "Terminal font",
-                    "A monospaced font keeps columns lined up",
-                    font(
-                        terminal_font,
-                        terminal_font_size,
-                        9.0..=28.0,
-                        "terminal_font",
-                    ),
-                ),
-            ],
-        },
-        Group {
-            pane: Pane::Appearance,
-            title: Some("Spacing"),
-            rows: vec![
-                row(
-                    "Item spacing",
-                    "Gap between controls: across, then down",
-                    pair(item_spacing, 0.0..=20.0),
-                ),
-                row(
-                    "Button padding",
-                    "Space inside buttons: across, then down",
-                    pair(button_padding, 0.0..=20.0),
-                ),
-            ],
-        },
+    let mut groups = appearance::groups(theme);
+    groups.extend([
         Group {
             pane: Pane::Editor,
             title: None,
@@ -1048,15 +898,8 @@ fn groups<'a>(s: &'a mut Settings, models: &'a mut ModelPicker) -> Vec<Group<'a>
                 ),
             ],
         },
-    ]
-}
-
-fn colour(c: &mut Color32) -> impl FnOnce(&mut Ui) + '_ {
-    move |ui| {
-        color_edit_button_srgba(ui, c, Alpha::Opaque);
-        let hex = format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b());
-        ui.label(widgets::dim(hex).small());
-    }
+    ]);
+    groups
 }
 
 const SUGGESTIONS_WARNING: &str = "suggestions-warning";
@@ -1363,7 +1206,7 @@ fn font<'a>(
         };
         egui::ComboBox::from_id_salt(id)
             .selected_text(shown)
-            .width(200.0)
+            .width(170.0)
             .height(320.0)
             .show_ui(ui, |ui| {
                 if ui
@@ -1398,16 +1241,47 @@ fn font<'a>(
                 }
             });
         widgets::stepper(ui, size, range, 1.0, |v| format!("{v:.0} pt"));
+        let family = match id {
+            "editor_font" => egui::FontFamily::Monospace,
+            "terminal_font" => theme::terminal_font().family,
+            _ => egui::FontFamily::Proportional,
+        };
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new("Aa 0O 1lI {}").font(egui::FontId::new(*size, family)));
+        });
     }
 }
 
 /// Two point values side by side: across, then down.
-fn pair(v: &mut [f32; 2], range: std::ops::RangeInclusive<f32>) -> impl FnOnce(&mut Ui) + '_ {
+fn pair(v: &mut [f32; 2], padding: bool) -> impl FnOnce(&mut Ui) + '_ {
     move |ui| {
-        let [x, y] = v;
-        widgets::stepper(ui, x, range.clone(), 1.0, |v| format!("{v:.0}"));
-        ui.add_space(8.0);
-        widgets::stepper(ui, y, range, 1.0, |v| format!("{v:.0}"));
+        for (label, value) in ["Across", "Down"].into_iter().zip(v.iter_mut()) {
+            ui.horizontal(|ui| {
+                ui.label(widgets::dim(label));
+                widgets::stepper(ui, value, 0.0..=20.0, 1.0, |v| format!("{v:.0}"));
+            });
+        }
+        ui.scope(|ui| {
+            if padding {
+                ui.spacing_mut().button_padding = vec2(v[0], v[1]);
+                Frame::new()
+                    .stroke(egui::Stroke::new(1.0, theme::c().accent))
+                    .corner_radius(5)
+                    .inner_margin(Margin::symmetric(v[0] as i8, v[1] as i8))
+                    .show(ui, |ui| ui.label("Button"));
+            } else {
+                ui.spacing_mut().item_spacing = vec2(v[0], v[1]);
+                ui.horizontal(|ui| {
+                    for text in ["One", "Two"] {
+                        Frame::new()
+                            .fill(theme::c().control)
+                            .corner_radius(5)
+                            .inner_margin(Margin::symmetric(6, 2))
+                            .show(ui, |ui| ui.label(text));
+                    }
+                });
+            }
+        });
     }
 }
 

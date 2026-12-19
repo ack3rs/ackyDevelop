@@ -610,6 +610,8 @@ where
 }
 
 /// Colours as `"#RRGGBB"` strings in the file.
+pub(crate) use hex::parse as parse_colour;
+
 mod hex {
     use egui::Color32;
     use serde::{Deserialize, Deserializer, Serializer, de::Error};

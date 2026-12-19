@@ -16,15 +16,13 @@ section each. `appearance.theme` names the one in use.
 1. Open **Settings › Appearance**, choose a theme and press **Duplicate**.
    The copy ("Default copy") is chosen straight away. **Rename…** gives it
    a better name.
-2. Change colours, fonts and spacing in Settings, or press **Edit in
-   settings.toml** to open the file in a tab and edit the copy's section.
+2. Change colours, fonts and spacing in Settings, or press **Open** beside the settings.toml explanation to open the file in a tab and edit the copy's section.
 3. Save the file. ackyDevelop notices the change within a second and
    applies it; **Reload** does the same straight away.
 
 The **Default** theme starts as the signed-off look. It is always there
 and can't be renamed or deleted; to experiment, duplicate it rather than
-changing it. **Reset Colours** puts any theme's colours back to the
-signed-off palette.
+changing it. **Reset to Default** restores the signed-off palette. **Undo** restores the previous colours until the next colour edit, theme change or reload. Each swatch opens a colour picker with an editable hex value and its own Default button. The live Go preview shows the palette as you edit it. Font and spacing rows show samples at the chosen values.
 
 ## A complete theme
 
@@ -89,7 +87,7 @@ the fallback for any character a font doesn't have.
 
 A bad value never loses the rest of your settings. A colour that isn't
 `#RRGGBB`, a size that isn't a number or a font that isn't installed is
-replaced by the default, and **Settings › Appearance** lists each problem
+replaced by the default, and **Settings › Appearance** lists each problem in the theme card with an Open button
 (as does a notification when the file is reloaded). A missing
 `appearance.theme` falls back to Default. The next change you make in
 Settings writes the corrected values back to the file.
