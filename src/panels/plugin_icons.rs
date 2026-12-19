@@ -61,28 +61,34 @@ pub fn glyph(key: &str) -> &'static str {
     find(key).1
 }
 
-/// Every icon, the chosen one marked; a click chooses and closes the menu.
+/// Every icon as a square, the chosen one marked, its name on hover; a
+/// click chooses and closes the menu.
 pub fn grid(ui: &mut Ui, key: &mut String) {
+    const COLUMNS: usize = 8;
     ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-        Grid::new("plugin_icons").num_columns(3).show(ui, |ui| {
-            let generic = ("", GENERIC.0, GENERIC.1);
-            let all = std::iter::once(&generic).chain(ICONS);
-            for (i, (k, name, glyph)) in all.enumerate() {
-                let chosen = find(key).0 == *name;
-                let button = Button::selectable(chosen, format!("{glyph}  {name}"));
-                let button = ui.add(button);
-                button.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::Button, true, chosen, *name)
-                });
-                if button.clicked() {
-                    *key = (*k).to_owned();
-                    ui.close();
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+        Grid::new("plugin_icons")
+            .num_columns(COLUMNS)
+            .show(ui, |ui| {
+                let generic = ("", GENERIC.0, GENERIC.1);
+                let all = std::iter::once(&generic).chain(ICONS);
+                for (i, (k, name, glyph)) in all.enumerate() {
+                    let chosen = find(key).0 == *name;
+                    let text = egui::RichText::new(*glyph).size(18.0);
+                    let button = Button::selectable(chosen, text).min_size(egui::vec2(34.0, 34.0));
+                    let button = ui.add(button);
+                    button.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::Button, true, chosen, *name)
+                    });
+                    if button.on_hover_text(*name).clicked() {
+                        *key = (*k).to_owned();
+                        ui.close();
+                    }
+                    if i % COLUMNS == COLUMNS - 1 {
+                        ui.end_row();
+                    }
                 }
-                if i % 3 == 2 {
-                    ui.end_row();
-                }
-            }
-        });
+            });
     });
 }
 

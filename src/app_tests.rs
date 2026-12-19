@@ -6165,6 +6165,19 @@ mod plugin_tests {
     }
 
     #[test]
+    fn the_page_says_how_to_change_the_icon_and_colour() {
+        let mut h = Harness::new("plugin-editor-look-note");
+        h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        assert!(h.nodes.iter().any(|(_, n)| {
+            n.label()
+                .or(n.value())
+                .is_some_and(|l| l.contains("Click the tile to change its icon and colour"))
+        }));
+    }
+
+    #[test]
     fn the_open_script_follows_the_file_changing_on_disk() {
         let mut h = Harness::new("plugin-editor-disk");
         let dir = h.dir.clone();

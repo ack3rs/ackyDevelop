@@ -1000,6 +1000,15 @@ fn switches(ui: &mut Ui, plugin: &mut Plugin) {
         widgets::switch(ui, &mut plugin.pinned, "Tool strip button", c.cyan)
             .on_hover_text("A button for it at the right of the window");
     });
+    field(ui, "", |ui| {
+        ui.label(
+            widgets::dim(format!(
+                "{} Click the tile to change its icon and colour",
+                icon::ARROW_BEND_LEFT_UP
+            ))
+            .small(),
+        );
+    });
 }
 
 fn properties(

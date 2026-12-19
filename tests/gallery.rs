@@ -130,6 +130,9 @@ fn every_page() {
     editor.press("Escape");
     editor.run("plugins.editor");
     shot(&mut editor, "plugin-editor");
+    editor.click("Change the icon and colour");
+    shot(&mut editor, "plugin-editor-icons");
+    editor.press("Escape");
     editor.click("prettier");
     shot(&mut editor, "plugin-editor-patterns");
     editor.click("Lint templates");
