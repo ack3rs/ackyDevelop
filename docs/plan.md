@@ -142,6 +142,7 @@ relative order.
 | 2 | [#38 Own shell integration](https://github.com/ack3rs/ackyDevelop/issues/4) | Our own zsh, fish and bash scripts (OSC 7 folder, OSC 133 prompt marks) replace Ghostty's GPLv3 scripts; bash gets integration. | — | M | Medium | 20–30 min |
 | 3 | [#7 Releases · F7](https://github.com/ack3rs/ackyDevelop/issues/2) | Version/tag automation, CI builds for macOS and Linux (no Windows), notarised macOS app (Developer ID; Xcode 26 for the `.icon`), Ghostty bundled, Homebrew Cask (macOS) and Formula (Linux). | Apple Developer account | L | Medium | 45–60 min, plus CI runs |
 | 4 | [#19 Public launch](https://github.com/ack3rs/ackyDevelop/issues/3) | GPLv3 licence, README, screenshots, `.acky/` docs, repository review; downloads available on the day. Content: [release document](release.md). | Owner go-ahead; #7, #38 | M | Low | 30–45 min, plus pictures |
+| 5 | [#25 Appearance page redesign](https://github.com/ack3rs/ackyDevelop/issues/25) | Settings › Appearance: a theme card with a live preview, colours in two groups, Fonts and Spacing as cards with samples, help on the page instead of in tooltips, and Reset to Default with Undo. [Design](designs/README.md#settings--appearance-25). | — | M | Medium | 30–45 min |
 
 Size (GitHub labels S, M, L, XL): **S** about a session, **M** a few
 sessions, **L** a week or more of sessions, **XL** several weeks (worth
@@ -198,6 +199,12 @@ Made on 2026-12-14 unless dated otherwise, and recorded on each issue.
 | [#38 Own shell integration](https://github.com/ack3rs/ackyDevelop/issues/4) | Our own zsh, bash and fish scripts are in and loaded (2026-12-15). zsh and bash are tested. | Run the fish script in a real fish (3 and 4): `cargo test shell` tests it when `fish` is on the PATH. |
 | [#7 Releases](https://github.com/ack3rs/ackyDevelop/issues/2) | `make release` bumps, tags and pushes; the Release workflow checks, signs and notarises the Mac app (Apple silicon only), publishes the release and updates the Homebrew Cask. See the [guide](README.md#releasing-a-version-2). | Add the `APPLE_ID` and `HOMEBREW_TAP_TOKEN` secrets, then a dry run (Run workflow) and a first real release. Homebrew needs the repository public (#3). Later: Linux packages and the Formula (ready in `scripts/homebrew.sh`). Full licence texts for every crate (see [third-party licences](third-party-licences.md#everything-else)). |
 | [#19 Public launch](https://github.com/ack3rs/ackyDevelop/issues/3) | The [release document](release.md) is drafted. The root README, screenshots, GPLv3 licence, contribution and security guides and issue templates are in place. | Complete the release and privacy reviews before launch, then confirm the date and visibility change. |
+
+## #25 Settings › Appearance redesign
+
+Designed on 2026-12-19, to build later. It changes how the page looks, not what it sets: settings.toml keeps its names. Pictures and the canvas link are in [designs](designs/README.md#settings--appearance-25).
+
+![Settings › Appearance, redesigned](designs/settings-appearance.png)
 
 ## Visible but not built
 
