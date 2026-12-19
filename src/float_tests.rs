@@ -491,32 +491,32 @@ fn the_debug_window_and_its_terminal_work_floating() {
 }
 
 #[test]
-fn a_plugins_icon_and_pin_are_chosen_in_settings() {
+fn a_plugins_icon_and_pin_are_chosen_in_the_plugin_editor() {
     let mut h = Harness::windowed("plugin-icon-picker", &[]);
     h.app.settings.plugins = vec![crate::plugins::Plugin {
         name: "Shout".into(),
         command: "cat".into(),
         ..Default::default()
     }];
-    h.app.handle(&h.ctx.clone(), Action::PluginSettings);
+    h.app.handle(&h.ctx.clone(), Action::PluginEditor);
     h.settle();
-    let title = titles().pop().expect("the Settings window");
-    let shows = |label: &str| {
-        with_window(&title, |w| {
-            w.nodes.iter().any(|(_, n)| n.label() == Some(label))
-        })
-    };
-    h.window_click(&title, "Show in right tool strip");
+    let pin = h.node_with_text("Tool strip button").expect("the switch");
+    h.press_node(pin);
     assert!(h.app.settings.plugins[0].pinned);
-    assert!(h.has_button("Shout"), "in the strip at once");
-    h.window_click(&title, "Icon: Plugin");
-    h.window_click(&title, "Lightning");
+    h.settle();
+    let in_strip = h
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.label() == Some("Shout"))
+        .count();
+    assert_eq!(in_strip, 2, "in the list, and in the strip at once");
+    h.click("Change the icon");
+    h.click("Lightning");
     assert_eq!(h.app.settings.plugins[0].icon, "lightning");
     h.settle();
-    assert!(shows("Icon: Lightning"));
-    assert!(!shows("Wrench"), "the picker closes");
+    assert!(!h.has_button("Wrench"), "the picker closes");
     // Back to the generic one.
-    h.window_click(&title, "Icon: Lightning");
-    h.window_click(&title, "Plugin");
+    h.click("Change the icon");
+    h.click("Plugin");
     assert_eq!(h.app.settings.plugins[0].icon, "");
 }

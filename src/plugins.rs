@@ -183,6 +183,21 @@ pub fn examples() -> Vec<Plugin> {
 
 // ---- the project's file --------------------------------------------------
 
+/// Plugins from a file you chose (#12): a project's plugins.toml, or a
+/// settings.toml with a `[[plugins]]` list.
+pub fn import(path: &Path) -> Result<Vec<Plugin>, String> {
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let text = std::fs::read_to_string(path).map_err(|e| format!("Couldn't open {name}: {e}"))?;
+    let file: ProjectFile =
+        toml::from_str(&text).map_err(|e| format!("Couldn't read {name}: {e}"))?;
+    if file.plugins.is_empty() {
+        return Err(format!("No plugins in {name}"));
+    }
+    Ok(file.plugins)
+}
+
 /// The project's plugins, and the file's text (what an approval is for).
 /// A missing file is no plugins; a broken one says why.
 pub fn load_project(root: &Path) -> (Vec<Plugin>, String, Option<String>) {
@@ -551,6 +566,28 @@ pub fn minimal_edit(old: &str, new: &str) -> Option<(Range<usize>, String)> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn plugins_are_imported_from_a_project_file_or_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plugins.toml");
+        std::fs::write(
+            &file,
+            "theme = \"x\"\n[[plugins]]\nname = \"Tidy\"\ncommand = \"cat\"\n",
+        )
+        .unwrap();
+        let got = import(&file).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].name, "Tidy");
+        std::fs::write(&file, "nonsense = [").unwrap();
+        assert!(
+            import(&file)
+                .unwrap_err()
+                .starts_with("Couldn't read plugins.toml")
+        );
+        std::fs::write(&file, "theme = \"x\"\n").unwrap();
+        assert_eq!(import(&file).unwrap_err(), "No plugins in plugins.toml");
+    }
     use super::*;
 
     fn spec(command: &str, stdin: Option<&str>, timeout_ms: u64) -> Spec {

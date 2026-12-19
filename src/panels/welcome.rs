@@ -46,7 +46,7 @@ pub fn show_sidebar(ui: &mut Ui, icon: &egui::TextureHandle) -> Option<Action> {
         .on_hover_text("Open Settings › Plugins")
         .clicked()
     {
-        action = Some(Action::PluginSettings);
+        action = Some(Action::PluginEditor);
     }
 
     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {

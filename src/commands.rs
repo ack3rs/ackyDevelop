@@ -63,6 +63,7 @@ pub enum Cmd {
     NextTab,
     PreviousTab,
     // Run
+    PluginEditor,
     Run,
     Debug,
     Build,
@@ -243,6 +244,7 @@ pub const COMMANDS: &[Command] = &[
     c(C::Build, "run.build", "Build", Some("Cmd+B")),
     c(C::Stop, "run.stop", "Stop", Some("Cmd+.")),
     c(C::OpenMakefile, "run.makefile", "Open Makefile", None),
+    c(C::PluginEditor, "plugins.editor", "Plugin Editor…", None),
     c(
         C::Branches,
         "git.branches",
@@ -491,7 +493,9 @@ pub fn available(cmd: Cmd, s: &State) -> Result<(), &'static str> {
         // Text commands go to whatever has focus (editor, terminal, fields).
         C::Cut | C::Copy | C::Paste | C::SelectAll => Ok(()),
         C::ClearRecent => need(s.recent_projects, "No recent projects"),
-        C::NewFile | C::NewTerminal | C::OpenMakefile => need(s.workspace, NO_PROJECT),
+        C::NewFile | C::NewTerminal | C::OpenMakefile | C::PluginEditor => {
+            need(s.workspace, NO_PROJECT)
+        }
         C::CloseProject => need(s.workspace, NO_PROJECT),
         C::CloseTab => need(s.has_doc || s.has_tab || s.terminal_focused, NO_FILE),
         C::SaveAs => need(s.has_doc, NO_FILE),

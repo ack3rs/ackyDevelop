@@ -429,18 +429,18 @@ fn toolbar(
                 });
                 ui.close();
             }
-            if let Some(p) = project.as_deref_mut() {
-                if ui.button(format!("New plugin in {}", p.name)).clicked() {
-                    p.plugins.push(Plugin {
-                        name: unique_name(p.plugins, "New plugin"),
-                        ..Plugin::default()
-                    });
-                    added = Some(Pick {
-                        project: true,
-                        index: p.plugins.len() - 1,
-                    });
-                    ui.close();
-                }
+            if let Some(p) = project.as_deref_mut()
+                && ui.button(format!("New plugin in {}", p.name)).clicked()
+            {
+                p.plugins.push(Plugin {
+                    name: unique_name(p.plugins, "New plugin"),
+                    ..Plugin::default()
+                });
+                added = Some(Pick {
+                    project: true,
+                    index: p.plugins.len() - 1,
+                });
+                ui.close();
             }
             ui.separator();
             ui.label(widgets::dim("Examples").small());
@@ -591,20 +591,20 @@ fn detail(
     ui: &mut Ui,
     state: &mut PluginEditor,
     pick: Pick,
-    mine: &mut Vec<Plugin>,
-    mut project: Option<&mut ProjectSide>,
+    mine: &mut [Plugin],
+    project: Option<&mut ProjectSide>,
     vars: &Vars,
     asks: &mut Vec<Ask>,
 ) {
     let c = theme::c();
     // Shortcut clashes and duplicate names need both lists as they are.
-    let mine_now = mine.clone();
+    let mine_now = mine.to_vec();
     let project_now: Vec<Plugin> = project
         .as_deref()
         .map(|p| p.plugins.clone())
         .unwrap_or_default();
     let (plugin, approved, project_name, error) = if pick.project {
-        let Some(p) = project.as_deref_mut() else {
+        let Some(p) = project else {
             return;
         };
         let approved = p.approved;
@@ -678,14 +678,16 @@ fn header(ui: &mut Ui, plugin: &mut Plugin, project: Option<&str>, approved: boo
             ui.label(widgets::dim(place).small());
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            widgets::switch(ui, &mut plugin.enabled, "", c.green).on_hover_text(
-                if plugin.enabled {
-                    "On: click to switch it off"
-                } else {
-                    "Off: click to switch it on"
-                },
-            );
-            ui.label(RichText::new("Enabled").color(c.label));
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                widgets::switch(ui, &mut plugin.enabled, "Enabled", c.green).on_hover_text(
+                    if plugin.enabled {
+                        "On: click to switch it off"
+                    } else {
+                        "Off: it doesn't run, on save or otherwise"
+                    },
+                );
+            });
         });
     });
 }

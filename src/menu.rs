@@ -130,6 +130,7 @@ pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
                 Some(C::Stop),
                 None,
                 Some(C::OpenMakefile),
+                Some(C::PluginEditor),
             ],
         ),
         (

@@ -66,8 +66,15 @@ pub enum Action {
     RunPlugin(crate::plugins::Id),
     /// End the plugin that's running.
     StopPlugin,
-    /// Open Settings › Plugins.
-    PluginSettings,
+    /// Open the Plugin Editor (#12): its tab, or Settings › Plugins on
+    /// the Welcome screen.
+    PluginEditor,
+    /// Your plugins as the Plugin Editor left them.
+    SetMyPlugins(Vec<crate::plugins::Plugin>),
+    /// Approve the project's plugin file as it is now.
+    ApprovePlugins,
+    /// Add plugins from a file you choose to yours.
+    ImportPlugins,
 }
 
 /// A native file dialog that is open; see [`AckyDevelop::start_dialog`].
@@ -79,6 +86,8 @@ enum DialogFor {
         id: u64,
         close: bool,
     },
+    /// A file of plugins to add to yours (#12).
+    ImportPlugins,
 }
 
 /// Leaving the workspace, waiting on "unsaved changes" confirmation.
@@ -342,6 +351,8 @@ pub struct Workspace {
     session_checked: f64,
     /// Plugin Runner state (#40): the project's plugins and any run.
     pub plugins: PluginState,
+    /// The Plugin Editor's page (#12), kept while its tab is open.
+    pub plugin_page: crate::panels::plugin_editor::PluginEditor,
 }
 
 /// A debug session, wherever its window is shown.
@@ -387,6 +398,7 @@ impl Workspace {
             side: self.layout.side.map(|t| format!("{t:?}")),
             bottom: self.layout.bottom.map(|t| format!("{t:?}")),
             bottom_tabs: self.layout.tools.iter().map(|t| format!("{t:?}")).collect(),
+            plugin_editor: self.editor.docs.iter().any(|d| d.is_plugin_editor()),
         }
     }
 
@@ -397,6 +409,13 @@ impl Workspace {
             return;
         }
         self.editor.restore_tabs(&saved.tabs, saved.active);
+        if saved.plugin_editor {
+            let active = self.editor.active;
+            self.editor.open_plugin_editor();
+            if !saved.tabs.is_empty() {
+                self.editor.active = active;
+            }
+        }
         let named = |name: &Option<String>| name.clone();
         self.layout.side = named(&saved.side)
             .and_then(|n| SideTool::ALL.into_iter().find(|t| format!("{t:?}") == n));
@@ -1665,6 +1684,22 @@ impl AckyDevelop {
         let Some(path) = path else { return }; // cancelled
         match purpose {
             DialogFor::OpenFolder => self.handle(ctx, Action::OpenProject(path)),
+            DialogFor::ImportPlugins => match crate::plugins::import(&path) {
+                Ok(plugins) => {
+                    let n = plugins.len();
+                    self.settings.plugins.extend(plugins);
+                    let noun = if n == 1 { "plugin" } else { "plugins" };
+                    if let Screen::Workspace(ws) = &mut self.screen {
+                        ws.toasts
+                            .success(format!("Added {n} {noun} to yours"), String::new());
+                    }
+                }
+                Err(e) => {
+                    if let Screen::Workspace(ws) = &mut self.screen {
+                        ws.toasts.error("Couldn't import plugins", e);
+                    }
+                }
+            },
             DialogFor::ProjectFolder => {
                 if let Screen::Welcome(w) = &mut self.screen
                     && let Some(dialog) = &mut w.dialog
@@ -1913,10 +1948,25 @@ impl AckyDevelop {
                     ws.plugins.stop();
                 }
             }
-            Action::PluginSettings => {
-                self.settings_ui.show_pane(settings_window::Pane::Plugins);
-                self.handle(ctx, Action::Settings);
+            Action::PluginEditor => match &mut self.screen {
+                Screen::Workspace(ws) => ws.editor.open_plugin_editor(),
+                Screen::Welcome(_) => {
+                    self.settings_ui.show_pane(settings_window::Pane::Plugins);
+                    self.handle(ctx, Action::Settings);
+                }
+            },
+            Action::SetMyPlugins(plugins) => self.settings.plugins = plugins,
+            Action::ApprovePlugins => {
+                if let Screen::Workspace(ws) = &self.screen {
+                    ws.approve_plugins(&mut self.settings);
+                }
             }
+            Action::ImportPlugins => self.start_dialog(ctx, DialogFor::ImportPlugins, || {
+                rfd::FileDialog::new()
+                    .set_title("Import Plugins")
+                    .add_filter("TOML", &["toml"])
+                    .pick_file()
+            }),
         }
     }
 
@@ -2175,6 +2225,7 @@ impl AckyDevelop {
             (Cmd::Quit, _) => actions.push(Action::Quit),
             (Cmd::Open, _) => actions.push(Action::OpenFolder),
             (Cmd::OpenMakefile, _) => actions.push(Action::OpenMakefile),
+            (Cmd::PluginEditor, _) => actions.push(Action::PluginEditor),
             (Cmd::ClearRecent, _) => {
                 let paths: Vec<PathBuf> = self
                     .recent
@@ -2450,6 +2501,7 @@ impl AckyDevelop {
             recent_files: crate::recent_files::RecentFiles::load(path),
             session_checked: 0.0,
             plugins: PluginState::load(path),
+            plugin_page: Default::default(),
         }));
         // Back where you left it (#50).
         if let Screen::Workspace(ws) = &mut self.screen {
@@ -2834,6 +2886,43 @@ fn side_panel_frame(_tool: SideTool) -> egui::Frame {
     theme::content()
 }
 
+/// The Plugin Editor's tab (#12): your plugins and the project's. Your
+/// list is edited as a copy and handed back, since `settings` is shared
+/// here; the project's is edited in place and saved by `plugin_tick`.
+fn plugin_page(ui: &mut Ui, ws: &mut Workspace, settings: &Settings, actions: &mut Vec<Action>) {
+    use crate::panels::plugin_editor::{self, Ask, ProjectSide, Vars};
+    let vars = {
+        let doc = ws.editor.last_file_doc();
+        Vars {
+            file: doc.and_then(|d| d.path.clone()),
+            project: Some(ws.project.path.clone()),
+            line: doc.map_or(1, |d| d.cursor.0),
+            selection: doc
+                .and_then(|d| d.text.get(d.selection()))
+                .unwrap_or_default()
+                .to_owned(),
+        }
+    };
+    let approved = ws.plugins_approved(settings);
+    let mut mine = settings.plugins.clone();
+    let project = ProjectSide {
+        name: &ws.project.name,
+        plugins: &mut ws.plugins.project,
+        approved,
+        error: ws.plugins.error.as_deref(),
+    };
+    let asks = plugin_editor::show(ui, &mut ws.plugin_page, &mut mine, Some(project), &vars);
+    if mine != settings.plugins {
+        actions.push(Action::SetMyPlugins(mine));
+    }
+    for ask in asks {
+        actions.push(match ask {
+            Ask::ApproveProject => Action::ApprovePlugins,
+            Ask::Import => Action::ImportPlugins,
+        });
+    }
+}
+
 fn show_workspace(
     ui: &mut Ui,
     ws: &mut Workspace,
@@ -3122,10 +3211,14 @@ fn show_workspace(
     egui::CentralPanel::default()
         .frame(editor_corners.apply(theme::content()))
         .show(ui, |ui| {
-            if let Some(editor::EditorAction::SaveAs { id, close }) =
-                editor::show(ui, &mut ws.editor, settings)
-            {
-                actions.push(Action::SaveAs { id, close });
+            match editor::show(ui, &mut ws.editor, settings) {
+                Some(editor::EditorAction::SaveAs { id, close }) => {
+                    actions.push(Action::SaveAs { id, close });
+                }
+                Some(editor::EditorAction::PluginEditor) => {
+                    plugin_page(ui, ws, settings, actions);
+                }
+                None => {}
             }
             if !settings.suggestions.enabled {
                 ws.toasts.dismiss_title("Code suggestions");

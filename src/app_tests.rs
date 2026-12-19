@@ -5953,6 +5953,114 @@ mod plugin_tests {
         );
     }
 
+    fn tabs_named(h: &mut Harness, title: &str) -> usize {
+        h.ws()
+            .editor
+            .docs
+            .iter()
+            .filter(|d| d.title() == title)
+            .count()
+    }
+
+    #[test]
+    fn the_plugin_editor_opens_as_a_tab_of_its_own() {
+        let mut h = Harness::new("plugin-editor-tab");
+        h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
+        h.app.queue(Cmd::PluginEditor);
+        h.settle();
+        h.settle();
+        let ws = h.ws();
+        let active = &ws.editor.docs[ws.editor.active];
+        assert!(active.is_plugin_editor());
+        assert_eq!(active.title(), "Plugin Editor");
+        assert!(ws.editor.active_doc().is_none(), "not a file");
+        assert!(h.has_button("Wrap"), "the list shows your plugins");
+        // Again, from the ⋮ menu's action: the same tab.
+        let main = h.dir.join("main.go");
+        h.ws().editor.open(&main);
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        assert_eq!(tabs_named(&mut h, "Plugin Editor"), 1);
+        let active = h.ws().editor.active;
+        assert!(h.ws().editor.docs[active].is_plugin_editor());
+        // ⌘W closes it.
+        h.app.queue(Cmd::CloseTab);
+        h.settle();
+        assert_eq!(tabs_named(&mut h, "Plugin Editor"), 0);
+    }
+
+    #[test]
+    fn a_variable_is_inserted_at_the_caret() {
+        let mut h = Harness::new("plugin-editor-vars");
+        h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        h.click("$  Variables");
+        h.settle();
+        h.click("$FILE");
+        h.settle();
+        assert_eq!(h.app.settings.plugins[0].command, "$FILEcat");
+        assert_eq!(
+            h.ws().plugin_page.script_text().as_deref(),
+            Some("$FILEcat")
+        );
+    }
+
+    #[test]
+    fn switching_a_plugin_off_in_the_editor_saves_it() {
+        let mut h = Harness::new("plugin-editor-switch");
+        h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        let switch = h.node_with_text("Enabled").expect("the switch");
+        h.press_node(switch);
+        assert!(!h.app.settings.plugins[0].enabled);
+    }
+
+    #[test]
+    fn the_open_script_follows_the_file_changing_on_disk() {
+        let mut h = Harness::new("plugin-editor-disk");
+        let dir = h.dir.clone();
+        crate::plugins::save_project(&dir, &[plugin("tidy", Mode::File, "echo one")]).unwrap();
+        h.app
+            .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+        h.frame(vec![]);
+        h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        h.click("tidy");
+        h.settle();
+        assert_eq!(
+            h.ws().plugin_page.script_text().as_deref(),
+            Some("echo one")
+        );
+        crate::plugins::save_project(&dir, &[plugin("tidy", Mode::File, "echo two")]).unwrap();
+        h.wait(3.0);
+        h.settle();
+        assert_eq!(
+            h.ws().plugin_page.script_text().as_deref(),
+            Some("echo two")
+        );
+        h.wait(3.0);
+        h.settle();
+        let (on_disk, _, _) = crate::plugins::load_project(&dir);
+        assert_eq!(on_disk[0].command, "echo two", "not written back");
+    }
+
+    #[test]
+    fn the_plugin_editor_tab_is_remembered() {
+        let mut h = Harness::new("plugin-editor-session");
+        let dir = h.dir.clone();
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        let ctx = h.ctx.clone();
+        h.app.handle(&ctx, Action::CloseProject);
+        h.frame(vec![]);
+        h.app.handle(&ctx, Action::OpenProject(dir.clone()));
+        h.frame(vec![]);
+        assert_eq!(tabs_named(&mut h, "Plugin Editor"), 1);
+    }
+
     #[test]
     fn a_selection_plugin_wraps_the_text_in_one_undo_step() {
         let mut h = Harness::new("plugin-wrap");
@@ -6288,7 +6396,7 @@ mod plugin_tests {
         // Click ⋮ as a screen reader would.
         h.click(egui_phosphor::regular::DOTS_THREE_VERTICAL);
         h.frame(vec![]);
-        for label in ["gofmt", "Wrap", "Plugin Settings…"] {
+        for label in ["gofmt", "Wrap", "Plugin Editor…"] {
             assert!(
                 h.nodes
                     .iter()
