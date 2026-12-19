@@ -1271,23 +1271,28 @@ fn script(ui: &mut Ui, state: &mut PluginEditor, pick: Pick, plugin: &mut Plugin
                 ui.spacing_mut().item_spacing.x = 18.0;
                 for part in [
                     format!("Ln {}, Col {}", line + 1, col + 1),
-                    "UTF-8".to_owned(),
-                    "LF".to_owned(),
                     found.lang.name().to_owned(),
                 ] {
                     ui.label(widgets::dim(part).small());
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(16.0);
-                    ui.label(
-                        widgets::dim(match plugin.mode {
-                            Mode::Selection => {
-                                "Selection on stdin · output replaces it · one undo step"
-                            }
-                            Mode::File => "Edits $FILE · one undo step",
-                        })
-                        .small(),
-                    );
+                    let note = match plugin.mode {
+                        Mode::Selection => {
+                            "Selection on stdin · output replaces it · one undo step"
+                        }
+                        Mode::File => "Edits $FILE · one undo step",
+                    };
+                    // The note only when it fits beside the rest.
+                    let room = ui.available_width() - 90.0;
+                    let width = ui
+                        .painter()
+                        .layout_no_wrap(note.to_owned(), FontId::proportional(11.0), c.text_dim)
+                        .size()
+                        .x;
+                    if width < room {
+                        ui.label(widgets::dim(note).small());
+                    }
                     ui.label(
                         RichText::new(format!("{} Saved", icon::CHECK))
                             .small()
