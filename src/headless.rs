@@ -3,7 +3,8 @@
 //!
 //! It prints `{"ready":true,"http":"127.0.0.1:…"}`, then does what each line
 //! of JSON on stdin says, replying with a line for each: `look` (what's on
-//! screen), `shot` (the same as a picture), `click` a button by its label, `type` text, `press` a key,
+//! screen), `shot` (the same as a picture), `click` a button by its label, `menu`
+//! (right-click it), `type` text, `press` a key,
 //! `run` one of the editor's commands by its id. It
 //! ends when stdin does. Run it with a `HOME` of its own: it uses the
 //! settings there.
@@ -106,6 +107,30 @@ impl Headless {
                     target_node: *node,
                     data: None,
                 })]);
+            }
+            "menu" => {
+                // Right-click a button, for its context menu (Float, on a
+                // bottom panel tab). AccessKit has no such action, so it's
+                // the pointer, at the middle of the button.
+                let label = given("label")?;
+                let named = |n: &Node| n.label() == Some(label) || n.value() == Some(label);
+                let found = self.nodes.iter().find(|(_, n)| is_button(n) && named(n));
+                let (_, node) = found.ok_or(format!("There's no “{label}” button"))?;
+                let b = node
+                    .bounds()
+                    .ok_or(format!("“{label}” has no place on screen"))?;
+                let pos = pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32);
+                for pressed in [true, false] {
+                    self.frame(vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Secondary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ]);
+                }
             }
             "shot" => {
                 self.frame(Vec::new());

@@ -22,10 +22,10 @@ APP_DIR   := $(DIST)/$(APP).app
 # Licences that must go out with every package (docs/third-party-licences.md).
 LICENCES  := licences
 
-.PHONY: help build build-release release run run-release test mcp-test gallery screenshots acknowledgements lint fmt check dist app icons install clean distclean
+.PHONY: help build build-release release run run-release test mcp-test gallery screenshots acknowledgements lint fmt check dist app icons install clean distclean website website-deploy website-screenshots
 
 help: ## Show this help
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-12s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-20s %s\n", $$1, $$2}'
 
 build: ## Debug build
 	$(CARGO) build
@@ -141,6 +141,15 @@ dist: build-release # Linux/other: tarball in dist/
 install: build-release # Linux/other: copy the binary into ~/.local/bin
 	install -Dm755 $(TARGET) $(HOME)/.local/bin/$(BIN)
 endif
+
+website: ## Serve the web page locally, reloading on edits (website/README.md)
+	python3 website/serve.py
+
+website-screenshots: ## Copy docs/screenshots into the web page, at web sizes
+	bash website/screenshots.sh
+
+website-deploy: ## Put the web page live at www.acky.com/ackydevelop
+	bash website/deploy.sh
 
 clean: ## Remove build output and dist/
 	$(CARGO) clean

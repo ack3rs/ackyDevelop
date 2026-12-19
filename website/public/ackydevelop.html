@@ -1,0 +1,1479 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<script>document.documentElement.classList.add("js");</script>
+<title>ackyDevelop: a native editor for Go, HTML and HTMX</title>
+<meta name="description" content="Edit your templates, jump to Go routes, run your Makefile and work with Git in the same workspace. Written in Rust for macOS and Linux. Free and open source under the GPLv3.">
+<meta name="robots" content="index, follow">
+<meta property="og:title" content="ackyDevelop: a native editor for Go, HTML and HTMX">
+<meta property="og:description" content="Edit your templates, jump to Go routes, run your Makefile and work with Git in the same workspace. Written in Rust for macOS and Linux. Free and open source under the GPLv3.">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="ackyDevelop: a native editor for Go, HTML and HTMX">
+<meta name="twitter:description" content="Edit your templates, jump to Go routes, run your Makefile and work with Git in the same workspace. Written in Rust for macOS and Linux. Free and open source under the GPLv3.">
+<link rel="icon" type="image/png" href="/ackydevelop-icon.png">
+<style>
+@font-face {
+  font-family: "Geist";
+  src: url("/ackydevelop-geist.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/ackydevelop-geist-mono.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --s-0: 0px;
+  --s-25: 2px;
+  --s-50: 4px;
+  --s-75: 8px;
+  --s-100: 12px;
+  --s-200: 16px;
+  --s-300: 24px;
+  --s-400: 32px;
+  --s-500: 40px;
+  --s-600: 48px;
+  --s-700: 64px;
+  --s-800: 80px;
+  --s-900: 96px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --bg: #000000;
+  --panel: #181818;
+  --panel-2: #1F1F1F;
+  --ph: #272727;
+  --line: #313131;
+  --text: #FFFFFF;
+  --muted: #9B9B9B;
+  --accent: #08CE00;
+  --font: "Geist", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, monospace;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--bg); color-scheme: dark; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-weight: 400;
+  font-style: normal;
+  font-synthesis: none;
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
+}
+img { max-width: 100%; display: block; }
+button, input { font-family: inherit; font-style: normal; }
+button { cursor: pointer; }
+a { color: inherit; }
+p, ul, ol, figure, h1, h2, h3, h4, h5, h6 { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+code { font-family: var(--mono); font-style: normal; }
+
+.heading-1, .heading-2, .heading-3, .heading-4, .heading-5, .heading-6,
+.heading-hero, .tagline { text-wrap: balance; }
+.body-1, .body-2, .body-3, .body-4, .body-5, .body-6,
+.title-1, .title-2, .title-3, .title-4, .title-5,
+.caption-1, .caption-2, .caption-3, .caption-4, .caption-5,
+.quiet, .faq-item p, figcaption { text-wrap: pretty; }
+
+.heading-1 { font-size: 60px; line-height: 60px; font-weight: 600; }
+.heading-2 { font-size: 48px; line-height: 48px; font-weight: 600; }
+.heading-3 { font-size: 36px; line-height: 40px; font-weight: 600; }
+.heading-4 { font-size: 30px; line-height: 36px; font-weight: 600; }
+.heading-5 { font-size: 24px; line-height: 32px; font-weight: 600; }
+.heading-6 { font-size: 20px; line-height: 28px; font-weight: 600; }
+.title-1 { font-size: 20px; line-height: 28px; font-weight: 500; }
+.title-2 { font-size: 18px; line-height: 28px; font-weight: 500; }
+.title-3 { font-size: 16px; line-height: 24px; font-weight: 500; }
+.title-4 { font-size: 14px; line-height: 20px; font-weight: 500; }
+.title-5 { font-size: 12px; line-height: 16px; font-weight: 500; }
+.body-1 { font-size: 16px; line-height: 24px; font-weight: 600; }
+.body-2 { font-size: 16px; line-height: 24px; font-weight: 500; }
+.body-3 { font-size: 16px; line-height: 24px; font-weight: 400; }
+.body-4 { font-size: 14px; line-height: 20px; font-weight: 600; }
+.body-5 { font-size: 14px; line-height: 20px; font-weight: 500; }
+.body-6 { font-size: 14px; line-height: 20px; font-weight: 400; }
+.button-lg { font-size: 18px; line-height: 28px; font-weight: 600; }
+.button-md { font-size: 16px; line-height: 24px; font-weight: 600; }
+.button-sm { font-size: 14px; line-height: 20px; font-weight: 600; }
+.caption-1 { font-size: 14px; line-height: 20px; font-weight: 500; }
+.caption-2 { font-size: 14px; line-height: 20px; font-weight: 400; }
+.caption-3 { font-size: 12px; line-height: 16px; font-weight: 600; }
+.caption-4 { font-size: 12px; line-height: 16px; font-weight: 500; }
+.caption-5 { font-size: 12px; line-height: 16px; font-weight: 400; }
+
+.heading-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: max-content;
+  max-width: 100%;
+  font-weight: 600;
+  font-size: 48px;
+  line-height: 48px;
+}
+.heading-hero span {
+  display: block;
+  white-space: nowrap;
+  color: #FFFFFF;
+  background-image: linear-gradient(90deg, #FFFFFF, #9B9B9B);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.mono { font-family: var(--mono); font-style: normal; }
+.dim { color: var(--muted); }
+
+.wrap {
+  width: 100%;
+  max-width: 1360px;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: var(--s-200);
+  padding-right: var(--s-200);
+}
+.band { padding-top: var(--s-900); padding-bottom: var(--s-900); }
+.section-head { margin-bottom: var(--s-600); }
+
+.skip {
+  position: fixed;
+  top: var(--s-200);
+  left: var(--s-200);
+  z-index: 80;
+  transform: translateY(calc(-100% - var(--s-400)));
+  background: #FFFFFF;
+  color: #000000;
+  text-decoration: none;
+  padding: var(--s-75) var(--s-100);
+  border-radius: 8px;
+}
+.skip:focus { transform: translateY(0); }
+
+.nav-bar {
+  position: fixed;
+  top: var(--s-200);
+  left: 50%;
+  z-index: 50;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--s-200);
+  width: max-content;
+  max-width: calc(100% - var(--s-400));
+  padding: var(--s-75) var(--s-100) var(--s-75) var(--s-75);
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background: rgba(24, 24, 24, 0.72);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-75);
+  padding: var(--s-0) var(--s-75);
+  text-decoration: none;
+  color: var(--text);
+  border-radius: 9999px;
+}
+.brand img {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+}
+.nav-links {
+  display: none;
+  align-items: center;
+  gap: var(--s-50);
+}
+.nav-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-50);
+  padding: var(--s-75) var(--s-100);
+  color: var(--muted);
+  text-decoration: none;
+  border-radius: 9999px;
+}
+.nav-links a:hover { color: var(--text); }
+.menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: var(--s-75);
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--text);
+}
+.menu-glyph {
+  position: relative;
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+.menu-glyph span {
+  position: absolute;
+  left: 0;
+  width: 16px;
+  height: 2px;
+  background: currentColor;
+  transition: transform 500ms var(--ease);
+}
+.menu-glyph span:first-child { top: 4px; }
+.menu-glyph span:last-child { top: 12px; }
+.menu-btn[aria-expanded="true"] .menu-glyph span:first-child {
+  transform: translateY(4px) rotate(45deg);
+}
+.menu-btn[aria-expanded="true"] .menu-glyph span:last-child {
+  transform: translateY(-4px) rotate(-45deg);
+}
+.nav-panel[hidden] { display: none; }
+.nav-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  background: rgba(0, 0, 0, 0.94);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+}
+.nav-panel nav {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-75);
+  padding-top: var(--s-900);
+  padding-left: var(--s-300);
+  padding-right: var(--s-300);
+}
+.nav-panel a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-75);
+  padding: var(--s-75) var(--s-0);
+  color: var(--text);
+  text-decoration: none;
+}
+html.js .nav-panel a {
+  opacity: 0;
+  transform: translateY(var(--s-300));
+}
+html.js .nav-panel.is-open a {
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 200ms var(--ease), transform 200ms var(--ease);
+}
+html.js .nav-panel.is-open a:nth-child(1) { transition-delay: 0ms; }
+html.js .nav-panel.is-open a:nth-child(2) { transition-delay: 60ms; }
+html.js .nav-panel.is-open a:nth-child(3) { transition-delay: 120ms; }
+html.js .nav-panel.is-open a:nth-child(4) { transition-delay: 180ms; }
+body.menu-open { overflow: hidden; }
+
+a:active, button:active { transform: translateY(1px); }
+.btn:active, .menu-btn:active, .copy-btn:active { transform: scale(0.98); }
+:focus { outline: none; }
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+main:focus, main:focus-visible { outline: none; }
+#features, #faq, #content { scroll-margin-top: var(--s-900); }
+
+.icon { width: 24px; height: 24px; display: block; flex: none; }
+.icon-sm { width: 16px; height: 16px; display: block; flex: none; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-75);
+  padding: var(--s-75) var(--s-100);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #000000;
+  text-decoration: none;
+  transition: background-color 300ms var(--ease), color 300ms var(--ease), transform 300ms var(--ease);
+}
+.btn-lg { padding: var(--s-75) var(--s-200); }
+.btn:hover { background: #FFFFFF; color: #000000; }
+.quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-75);
+  padding: var(--s-75) var(--s-100);
+  color: var(--muted);
+  text-decoration: none;
+  border-radius: 8px;
+  transition: color 300ms var(--ease), transform 300ms var(--ease);
+}
+.quiet:hover { color: var(--text); }
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-100);
+}
+
+.hero { padding-top: var(--s-800); padding-bottom: var(--s-0); }
+.hero-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-300);
+}
+.hero-top {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-300);
+  width: 100%;
+}
+.hero-icon {
+  order: -1;
+  width: 96px;
+  height: 96px;
+  max-width: none;
+  border-radius: 16px;
+}
+.hero-lead {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-200);
+  width: 100%;
+}
+.sub { max-width: 680px; color: var(--muted); }
+.proof {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-75);
+  max-width: 680px;
+}
+.proof .caption-1 { color: var(--text); }
+.proof .caption-2 { color: var(--muted); }
+
+.terminal {
+  width: 100%;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.term-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-100);
+  min-height: 48px;
+  padding: var(--s-75) var(--s-100);
+  background: var(--panel);
+}
+.term-title {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.dots { display: flex; align-items: center; gap: var(--s-75); }
+.dot { width: 12px; height: 12px; border-radius: 9999px; display: block; }
+.dot-red { background: #FF5F57; }
+.dot-yellow { background: #FEBC2E; }
+.dot-green { background: #28C840; }
+.copy-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-75);
+  padding: var(--s-75) var(--s-100);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  transition: background-color 300ms var(--ease), color 300ms var(--ease), transform 300ms var(--ease);
+}
+.copy-btn:hover { background: var(--panel-2); }
+.copy-btn .check-icon { display: none; }
+.copy-btn.is-copied { color: var(--accent); }
+.copy-btn.is-copied .copy-icon { display: none; }
+.copy-btn.is-copied .check-icon { display: block; }
+.term-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-75);
+  padding: var(--s-200);
+  background: #000000;
+}
+.term-comment { color: var(--muted); }
+.term-line {
+  color: var(--text);
+  white-space: nowrap;
+  overflow-x: auto;
+}
+.prompt { color: var(--accent); }
+.term-line code { font-family: var(--mono); background: none; padding: 0; }
+
+.frame {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-75);
+  padding: var(--s-75);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.frame-bar { display: flex; align-items: center; min-height: 24px; padding: var(--s-50) var(--s-50) var(--s-0); }
+.placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s-200);
+  background: var(--ph);
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  text-align: center;
+  color: var(--muted);
+}
+.placeholder span { max-width: 520px; }
+.feature-media .placeholder {
+  aspect-ratio: 16 / 10;
+  position: relative;
+  overflow: hidden;
+  transform: translate3d(0, var(--py, 0px), 0);
+}
+.feature-media .frame { overflow: hidden; }
+.feature-media .frame-bar { position: relative; z-index: 1; }
+.sheen {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 80px;
+  height: 100%;
+  background: rgba(255, 255, 255, 0.07);
+  transform: translate3d(-150%, 0, 0) skewX(-20deg);
+  pointer-events: none;
+}
+.hero-shot { width: 100%; max-width: 1040px; align-self: center; }
+.hero-frame { aspect-ratio: auto; }
+.hero-frame .placeholder { flex: 1; min-height: 0; aspect-ratio: auto; }
+figcaption { margin-top: var(--s-75); color: var(--muted); }
+.shot {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  background: var(--ph);
+}
+.gallery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-500);
+  margin-bottom: var(--s-700);
+}
+@media (min-width: 768px) {
+  .gallery { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-500) var(--s-400); }
+}
+.made {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-50);
+  color: var(--muted);
+}
+.heart {
+  width: 16px;
+  height: 16px;
+  color: #FF4D6D;
+  animation: heartbeat 1.6s ease-in-out infinite;
+}
+@keyframes heartbeat {
+  0%, 40%, 100% { transform: scale(1); }
+  10% { transform: scale(1.25); }
+  20% { transform: scale(1.05); }
+  30% { transform: scale(1.2); }
+}
+
+.feature-list { display: flex; flex-direction: column; gap: var(--s-900); }
+.feature {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-400);
+  align-items: center;
+}
+.feature-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-200);
+  min-width: 0;
+}
+.kicker {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--s-200);
+  align-items: end;
+  width: 100%;
+}
+.idx {
+  font-size: 96px;
+  line-height: 96px;
+  font-weight: 500;
+  color: var(--line);
+}
+.label-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-75);
+  padding-bottom: var(--s-100);
+  color: var(--text);
+}
+.ticks { display: flex; flex-direction: column; gap: var(--s-75); width: 100%; }
+.ticks li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-75);
+}
+.ticks .icon-sm { color: var(--accent); margin-top: var(--s-25); }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--s-25) var(--s-75);
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.code-strip {
+  width: 100%;
+  max-width: 100%;
+  padding: var(--s-75) var(--s-100);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow-x: auto;
+}
+.feature-media { min-width: 0; width: 100%; }
+.feature-copy .body-3 { color: var(--muted); }
+
+.moment {
+  min-height: 80vh;
+  display: flex;
+  align-items: center;
+  padding-top: var(--s-900);
+  padding-bottom: var(--s-900);
+}
+.tagline { max-width: 680px; }
+.word { display: inline-block; }
+
+.built {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-400);
+}
+.built li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-75);
+  min-width: 0;
+}
+.built p { color: var(--muted); }
+.built h3 .pill { margin-left: var(--s-75); vertical-align: middle; }
+
+.steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-400);
+}
+.step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-100);
+  min-width: 0;
+}
+.step-num { color: var(--muted); }
+.step .body-6 { color: var(--muted); }
+.limit {
+  display: flex;
+  align-items: center;
+  gap: var(--s-100);
+  width: 100%;
+  margin-top: var(--s-400);
+  padding: var(--s-200);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.limit .icon { color: var(--muted); }
+
+.faq-list { display: flex; flex-direction: column; gap: var(--s-75); }
+.faq-item {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: var(--s-200) var(--s-300);
+  transition: background-color 300ms var(--ease);
+}
+.faq-item:hover { background: var(--panel-2); }
+.faq-item summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-200);
+  cursor: pointer;
+  list-style: none;
+  color: var(--text);
+}
+.faq-item summary::-webkit-details-marker { display: none; }
+.faq-item summary::marker { content: ""; }
+.faq-item p { margin-top: var(--s-200); color: var(--muted); }
+.plus {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  transition: transform 500ms var(--ease);
+}
+.plus span {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 16px;
+  height: 2px;
+  background: currentColor;
+  transform: translateY(-50%);
+}
+.plus span:last-child { transform: translateY(-50%) rotate(90deg); }
+.faq-item[open] .plus { transform: rotate(45deg); }
+.inline-code {
+  font-family: var(--mono);
+  background: #000000;
+  border-radius: 4px;
+  padding: var(--s-25) var(--s-75);
+}
+
+.final .heading-2 { max-width: 680px; }
+.final .body-3 { max-width: 680px; color: var(--muted); margin-top: var(--s-200); }
+.final .actions { margin-top: var(--s-300); }
+
+.site-footer { padding-top: var(--s-600); padding-bottom: var(--s-700); }
+.footer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-200);
+}
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-75);
+}
+.footer-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-50);
+  padding: var(--s-75) var(--s-100);
+  color: var(--muted);
+  text-decoration: none;
+  border-radius: 8px;
+  transition: color 300ms var(--ease), transform 300ms var(--ease);
+}
+.footer-links a:hover { color: var(--text); }
+.footer-meta { color: var(--muted); }
+.footer-meta a, .proof a, .step a, .faq-item a { color: inherit; text-underline-offset: 3px; }
+
+::selection { background: var(--accent); color: #000000; }
+
+html.js .reveal {
+  opacity: 0;
+  transform: translateY(var(--s-400));
+}
+html.js .reveal.is-in {
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 700ms var(--ease), transform 700ms var(--ease);
+}
+html.js .word {
+  opacity: 0.3;
+  transition: opacity 500ms var(--ease);
+}
+html.js .word.is-lit { opacity: 1; }
+
+html.js .swish .feature-media .frame {
+  opacity: 0;
+  filter: blur(12px);
+  transform: translate3d(96px, 0, 0) rotate(3deg) scale(0.9);
+}
+html.js .swish.is-flip .feature-media .frame {
+  transform: translate3d(-96px, 0, 0) rotate(-3deg) scale(0.9);
+}
+html.js .swish.is-in .feature-media .frame {
+  opacity: 1;
+  filter: blur(0px);
+  transform: none;
+  transition: opacity 1000ms var(--ease), transform 1000ms var(--ease), filter 1000ms var(--ease);
+}
+html.js .swish figcaption { opacity: 0; }
+html.js .swish.is-in figcaption {
+  opacity: 1;
+  transition: opacity 700ms var(--ease) 400ms;
+}
+html.js .swish .kicker { --i: 0; }
+html.js .swish .idx { --i: 0; }
+html.js .swish .feature-copy > .heading-3 { --i: 1; }
+html.js .swish .feature-copy > .body-3 { --i: 2; }
+html.js .swish .feature-copy > .code-strip { --i: 3; }
+html.js .swish .ticks li:nth-child(1) { --i: 4; }
+html.js .swish .ticks li:nth-child(2) { --i: 5; }
+html.js .swish .ticks li:nth-child(3) { --i: 6; }
+html.js .swish .ticks li:nth-child(4) { --i: 7; }
+html.js .swish .ticks li:nth-child(5) { --i: 8; }
+html.js .swish .kicker,
+html.js .swish .feature-copy > .heading-3,
+html.js .swish .feature-copy > .body-3,
+html.js .swish .feature-copy > .code-strip,
+html.js .swish .ticks li {
+  opacity: 0;
+  transform: translate3d(0, 24px, 0);
+}
+html.js .swish .idx { transform: scale(0.8); }
+html.js .swish.is-in .kicker,
+html.js .swish.is-in .feature-copy > .heading-3,
+html.js .swish.is-in .feature-copy > .body-3,
+html.js .swish.is-in .feature-copy > .code-strip,
+html.js .swish.is-in .ticks li {
+  opacity: 1;
+  transform: none;
+  transition: opacity 700ms var(--ease), transform 700ms var(--ease);
+  transition-delay: calc(var(--i) * 80ms + 250ms);
+}
+html.js .swish.is-in .idx {
+  transform: scale(1);
+  transition: transform 700ms var(--ease);
+  transition-delay: calc(var(--i) * 80ms + 250ms);
+}
+html.js .swish.is-in .sheen {
+  animation: feature-sheen 1200ms var(--ease) 1000ms both;
+}
+@keyframes feature-sheen {
+  from { transform: translate3d(-150%, 0, 0) skewX(-20deg); }
+  to { transform: translate3d(450%, 0, 0) skewX(-20deg); }
+}
+html.js .swish:focus-within .feature-media .frame,
+html.js .swish:focus-within figcaption,
+html.js .swish:focus-within .kicker,
+html.js .swish:focus-within .idx,
+html.js .swish:focus-within .feature-copy > .heading-3,
+html.js .swish:focus-within .feature-copy > .body-3,
+html.js .swish:focus-within .feature-copy > .code-strip,
+html.js .swish:focus-within .ticks li {
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+
+@media (min-width: 640px) {
+  .wrap { padding-left: var(--s-300); padding-right: var(--s-300); }
+  .nav-links { display: flex; }
+  .menu-btn { display: none; }
+  .nav-panel { display: none; }
+}
+@media (min-width: 768px) {
+  .heading-hero { font-size: 72px; line-height: 72px; }
+  .tagline.heading-1 { font-size: 60px; line-height: 60px; }
+  .built { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-500) var(--s-600); }
+}
+@media (max-width: 767px) {
+  .tagline.heading-1 { font-size: 48px; line-height: 48px; }
+}
+@media (min-width: 960px) {
+  .feature { grid-template-columns: minmax(0, 1fr) min(44%, 440px); gap: var(--s-700); }
+  .feature.is-flip { grid-template-columns: min(44%, 440px) minmax(0, 1fr); }
+  .feature.is-flip .feature-copy { order: 2; }
+  .feature.is-flip .feature-media { order: 1; }
+  .steps { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-400); }
+}
+@media (min-width: 1024px) {
+  .wrap { padding-left: var(--s-400); padding-right: var(--s-400); }
+  .heading-hero { font-size: 96px; line-height: 96px; }
+  .hero { min-height: 100vh; min-height: 100dvh; padding-top: var(--s-900); }
+  .hero-stack { gap: var(--s-500); }
+  .hero-lead { gap: var(--s-300); }
+  .section-head { margin-bottom: var(--s-700); }
+}
+@media (min-width: 1100px) {
+  .hero-top {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-400);
+  }
+  .hero-icon {
+    order: 0;
+    width: 240px;
+    height: 240px;
+    border-radius: 24px;
+  }
+}
+@media (min-width: 1280px) {
+  .heading-hero { font-size: 128px; line-height: 128px; }
+}
+@media (min-width: 1440px) {
+  .wrap { padding-left: var(--s-600); padding-right: var(--s-600); }
+}
+@media (max-width: 639px) {
+  html.js .swish .feature-media .frame,
+  html.js .swish.is-flip .feature-media .frame {
+    transform: translate3d(32px, 0, 0) scale(0.9);
+  }
+  html.js .swish.is-flip .feature-media .frame {
+    transform: translate3d(-32px, 0, 0) scale(0.9);
+  }
+  html.js .swish.is-in .feature-media .frame,
+  html.js .swish.is-flip.is-in .feature-media .frame {
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  html.js .reveal,
+  html.js .reveal.is-in,
+  html.js .word,
+  html.js .word.is-lit,
+  html.js .nav-panel a,
+  html.js .nav-panel.is-open a,
+  html.js .swish .feature-media .frame,
+  html.js .swish.is-in .feature-media .frame,
+  html.js .swish figcaption,
+  html.js .swish.is-in figcaption,
+  html.js .swish .kicker,
+  html.js .swish.is-in .kicker,
+  html.js .swish .idx,
+  html.js .swish.is-in .idx,
+  html.js .swish .feature-copy > .heading-3,
+  html.js .swish.is-in .feature-copy > .heading-3,
+  html.js .swish .feature-copy > .body-3,
+  html.js .swish.is-in .feature-copy > .body-3,
+  html.js .swish .feature-copy > .code-strip,
+  html.js .swish.is-in .feature-copy > .code-strip,
+  html.js .swish .ticks li,
+  html.js .swish.is-in .ticks li {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+  .feature-media .placeholder { transform: none; }
+  .sheen { display: none; }
+}
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+  <symbol id="i-arrow-up-right" viewBox="0 0 256 256"><path fill="currentColor" d="M204,64V168a12,12,0,0,1-24,0V93L72.49,200.49a12,12,0,0,1-17-17L163,76H88a12,12,0,0,1,0-24H192A12,12,0,0,1,204,64Z"/></symbol>
+  <symbol id="i-brackets-curly" viewBox="0 0 256 256"><path fill="currentColor" d="M54.8,119.49A35.06,35.06,0,0,1,49.05,128a35.06,35.06,0,0,1,5.75,8.51C60,147.24,60,159.83,60,172c0,25.94,1.84,32,20,32a12,12,0,0,1,0,24c-19.14,0-32.2-6.9-38.8-20.51C36,196.76,36,184.17,36,172c0-25.94-1.84-32-20-32a12,12,0,0,1,0-24c18.16,0,20-6.06,20-32,0-12.17,0-24.76,5.2-35.49C47.8,34.9,60.86,28,80,28a12,12,0,0,1,0,24c-18.16,0-20,6.06-20,32C60,96.17,60,108.76,54.8,119.49ZM240,116c-18.16,0-20-6.06-20-32,0-12.17,0-24.76-5.2-35.49C208.2,34.9,195.14,28,176,28a12,12,0,0,0,0,24c18.16,0,20,6.06,20,32,0,12.17,0,24.76,5.2,35.49A35.06,35.06,0,0,0,207,128a35.06,35.06,0,0,0-5.75,8.51C196,147.24,196,159.83,196,172c0,25.94-1.84,32-20,32a12,12,0,0,0,0,24c19.14,0,32.2-6.9,38.8-20.51C220,196.76,220,184.17,220,172c0-25.94,1.84-32,20-32a12,12,0,0,0,0-24Z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 256 256"><path fill="currentColor" d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 256 256"><path fill="currentColor" d="M216,28H88A12,12,0,0,0,76,40V76H40A12,12,0,0,0,28,88V216a12,12,0,0,0,12,12H168a12,12,0,0,0,12-12V180h36a12,12,0,0,0,12-12V40A12,12,0,0,0,216,28ZM156,204H52V100H156Zm48-48H180V88a12,12,0,0,0-12-12H100V52H204Z"/></symbol>
+  <symbol id="i-git-branch" viewBox="0 0 256 256"><path fill="currentColor" d="M236,64a36,36,0,1,0-48,33.94V112a4,4,0,0,1-4,4H96a27.8,27.8,0,0,0-4,.29V97.94a36,36,0,1,0-24,0v60.12a36,36,0,1,0,24,0V144a4,4,0,0,1,4-4h88a28,28,0,0,0,28-28V97.94A36.07,36.07,0,0,0,236,64ZM80,52A12,12,0,1,1,68,64,12,12,0,0,1,80,52Zm0,152a12,12,0,1,1,12-12A12,12,0,0,1,80,204ZM200,76a12,12,0,1,1,12-12A12,12,0,0,1,200,76Z"/></symbol>
+  <symbol id="i-github-logo" viewBox="0 0 256 256"><path fill="currentColor" d="M212.62,75.17A63.7,63.7,0,0,0,206.39,26,12,12,0,0,0,196,20a63.71,63.71,0,0,0-50,24H126A63.71,63.71,0,0,0,76,20a12,12,0,0,0-10.39,6,63.7,63.7,0,0,0-6.23,49.17A61.5,61.5,0,0,0,52,104v8a60.1,60.1,0,0,0,45.76,58.28A43.66,43.66,0,0,0,92,192v4H76a20,20,0,0,1-20-20,44.05,44.05,0,0,0-44-44,12,12,0,0,0,0,24,20,20,0,0,1,20,20,44.05,44.05,0,0,0,44,44H92v12a12,12,0,0,0,24,0V192a20,20,0,0,1,40,0v40a12,12,0,0,0,24,0V192a43.66,43.66,0,0,0-5.76-21.72A60.1,60.1,0,0,0,220,112v-8A61.5,61.5,0,0,0,212.62,75.17ZM196,112a36,36,0,0,1-36,36H112a36,36,0,0,1-36-36v-8a37.87,37.87,0,0,1,6.13-20.12,11.65,11.65,0,0,0,1.58-11.49,39.9,39.9,0,0,1-.4-27.72,39.87,39.87,0,0,1,26.41,17.8A12,12,0,0,0,119.82,68h32.35a12,12,0,0,0,10.11-5.53,39.84,39.84,0,0,1,26.41-17.8,39.9,39.9,0,0,1-.4,27.72,12,12,0,0,0,1.61,11.53A37.85,37.85,0,0,1,196,104Z"/></symbol>
+  <symbol id="i-hammer" viewBox="0 0 256 256"><path fill="currentColor" d="M250.18,105.17L186.71,41.25a100.11,100.11,0,0,0-141.43,0l-.13.14L31.37,55.61a12,12,0,1,0,17.24,16.7L62.32,58.16A75.68,75.68,0,0,1,77.49,46.43L119,88,25.85,181.16a20,20,0,0,0,0,28.29l20.69,20.69a20,20,0,0,0,28.28,0L168,137l1.51,1.51h0l23.65,23.66a20,20,0,0,0,28.29,0l28.69-28.7A20,20,0,0,0,250.18,105.17ZM60.68,210.34l-15-15L108,133l15,15ZM140,131l-15-15,19.51-19.51a12,12,0,0,0,0-17L102.24,37.24a75.94,75.94,0,0,1,67.47,20.95l31.44,31.67L178,113l-1.51-1.51a12,12,0,0,0-17,0Zm67.32,11.31L195,130l23.09-23.09,12.3,12.39Z"/></symbol>
+  <symbol id="i-magic-wand" viewBox="0 0 256 256"><path fill="currentColor" d="M252,152a12,12,0,0,1-12,12H228v12a12,12,0,0,1-24,0V164H192a12,12,0,0,1,0-24h12V128a12,12,0,0,1,24,0v12h12A12,12,0,0,1,252,152ZM56,76H68V88a12,12,0,0,0,24,0V76h12a12,12,0,1,0,0-24H92V40a12,12,0,0,0-24,0V52H56a12,12,0,0,0,0,24ZM184,188h-4v-4a12,12,0,0,0-24,0v4h-4a12,12,0,0,0,0,24h4v4a12,12,0,0,0,24,0v-4h4a12,12,0,0,0,0-24ZM222.14,82.83,82.82,222.14a20,20,0,0,1-28.28,0L33.85,201.46a20,20,0,0,1,0-28.29L173.17,33.86a20,20,0,0,1,28.28,0l20.69,20.68A20,20,0,0,1,222.14,82.83ZM159,112,144,97,53.65,187.31l15,15Zm43.31-43.31-15-15L161,80l15,15Z"/></symbol>
+  <symbol id="i-plugs-connected" viewBox="0 0 256 256"><path fill="currentColor" d="M240.49,15.51a12,12,0,0,0-17,0L173.94,65.09l-2.54-2.55a36.05,36.05,0,0,0-50.91,0L100,83l-3.51-3.52a12,12,0,0,0-17,17L83,100,62.54,120.49a36,36,0,0,0,0,50.91l2.55,2.54L15.51,223.51a12,12,0,0,0,17,17l49.57-49.58,2.54,2.55a36.06,36.06,0,0,0,50.91,0L156,173l3.51,3.52a12,12,0,0,0,17-17L173,156l20.49-20.49a36,36,0,0,0,0-50.91l-2.55-2.54,49.58-49.57A12,12,0,0,0,240.49,15.51Zm-121.95,161a12,12,0,0,1-17,0L79.51,154.43a12,12,0,0,1,0-17L100,117l39,39Zm58-57.95h0L156,139l-39-39,20.49-20.49a12,12,0,0,1,17,0l22.06,22.06a12,12,0,0,1,0,17ZM85.27,33.37a12,12,0,0,1,21.46-10.74l8,16A12,12,0,1,1,93.27,49.37Zm-68,57.26a12,12,0,0,1,16.1-5.36l16,8a12,12,0,1,1-10.74,21.46l-16-8A12,12,0,0,1,17.27,90.63Zm221.46,74.74a12,12,0,0,1-16.1,5.36l-16-8a12,12,0,0,1,10.74-21.46l16,8A12,12,0,0,1,238.73,165.37Zm-68,57.26a12,12,0,1,1-21.46,10.74l-8-16a12,12,0,0,1,21.46-10.74Z"/></symbol>
+  <symbol id="i-puzzle-piece" viewBox="0 0 256 256"><path fill="currentColor" d="M222.41,155.16a12,12,0,0,0-11.56-.69A16,16,0,0,1,188,139,16.2,16.2,0,0,1,202.8,124a15.83,15.83,0,0,1,8,1.5A12,12,0,0,0,228,114.7V72a20,20,0,0,0-20-20H176a40.15,40.15,0,0,0-12.62-29.16,39.67,39.67,0,0,0-29.94-10.76,40.08,40.08,0,0,0-37.34,37C96,50.07,96,51,96,52H64A20,20,0,0,0,44,72v28a40.15,40.15,0,0,0-29.16,12.62A40,40,0,0,0,41.1,179.9a28.3,28.3,0,0,0,2.9.1v28a20,20,0,0,0,20,20H208a20,20,0,0,0,20-20V165.31A12,12,0,0,0,222.41,155.16ZM204,204H68V165.31a12,12,0,0,0-17.15-10.84A15.9,15.9,0,0,1,42.8,156,16.2,16.2,0,0,1,28,141.06a16,16,0,0,1,22.82-15.52A12,12,0,0,0,68,114.7V76h42.7a12,12,0,0,0,10.83-17.15A15.9,15.9,0,0,1,120,50.8,16.19,16.19,0,0,1,134.94,36a16,16,0,0,1,15.53,22.81A12,12,0,0,0,161.31,76H204v24c-1,0-1.93,0-2.9.11A40,40,0,0,0,204,180h0Z"/></symbol>
+  <symbol id="i-terminal-window" viewBox="0 0 256 256"><path fill="currentColor" d="M72.5,150.63,100.79,128,72.5,105.37a12,12,0,1,1,15-18.74l40,32a12,12,0,0,1,0,18.74l-40,32a12,12,0,0,1-15-18.74ZM144,172h32a12,12,0,0,0,0-24H144a12,12,0,0,0,0,24ZM236,56V200a20,20,0,0,1-20,20H40a20,20,0,0,1-20-20V56A20,20,0,0,1,40,36H216A20,20,0,0,1,236,56Zm-24,4H44V196H212Z"/></symbol>
+  <symbol id="i-warning" viewBox="0 0 256 256"><path fill="currentColor" d="M240.26,186.1,152.81,34.23h0a28.74,28.74,0,0,0-49.62,0L15.74,186.1a27.45,27.45,0,0,0,0,27.71A28.31,28.31,0,0,0,40.55,228h174.9a28.31,28.31,0,0,0,24.79-14.19A27.45,27.45,0,0,0,240.26,186.1Zm-20.8,15.7a4.46,4.46,0,0,1-4,2.2H40.55a4.46,4.46,0,0,1-4-2.2,3.56,3.56,0,0,1,0-3.73L124,46.2a4.77,4.77,0,0,1,8,0l87.44,151.87A3.56,3.56,0,0,1,219.46,201.8ZM116,136V104a12,12,0,0,1,24,0v32a12,12,0,0,1-24,0Zm28,40a16,16,0,1,1-16-16A16,16,0,0,1,144,176Z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 256 256"><path fill="currentColor" d="M240,102c0,70-103.79,126.66-108.21,129a8,8,0,0,1-7.58,0C119.79,228.66,16,172,16,102A62.07,62.07,0,0,1,78,40c20.65,0,38.73,8.88,50,23.89C139.27,48.88,157.35,40,178,40A62.07,62.07,0,0,1,240,102Z"/></symbol>
+</svg>
+
+<a class="skip button-sm" href="#content">Skip to content</a>
+<header>
+  <div class="nav-bar">
+    <a class="brand title-4" href="#content" aria-current="page">
+      <img src="/ackydevelop-icon.png" alt="ackyDevelop app icon" width="24" height="24">
+      <span>ackyDevelop</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a class="title-4" href="#features">Features</a>
+      <a class="title-4" href="#faq">FAQ</a>
+      <a class="title-4" href="https://github.com/ack3rs/ackyDevelop">GitHub <svg class="icon-sm" aria-hidden="true"><use href="#i-github-logo"></use></svg></a>
+    </nav>
+    <button type="button" class="menu-btn" id="menu-btn" aria-expanded="false" aria-controls="nav-panel" aria-label="Open menu">
+      <span class="menu-glyph" aria-hidden="true"><span></span><span></span></span>
+    </button>
+  </div>
+  <div id="nav-panel" class="nav-panel" hidden>
+    <nav aria-label="Mobile">
+      <a class="heading-5" href="#features">Features</a>
+      <a class="heading-5" href="#faq">FAQ</a>
+      <a class="heading-5" href="https://github.com/ack3rs/ackyDevelop">GitHub <svg class="icon" aria-hidden="true"><use href="#i-github-logo"></use></svg></a>
+    </nav>
+  </div>
+</header>
+
+<main id="content" tabindex="-1">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap hero-stack">
+      <div class="hero-top">
+        <h1 class="heading-hero" id="hero-title">
+          <span>A native editor</span>
+          <span>for Go, HTML</span>
+          <span>and HTMX.</span>
+        </h1>
+        <img class="hero-icon" src="/ackydevelop-icon.png" alt="ackyDevelop app icon" width="240" height="240">
+      </div>
+      <div class="hero-lead">
+        <p class="sub title-1">Edit your templates, jump to Go routes, run your Makefile and work with Git in the same workspace.</p>
+        <div class="actions">
+          <a class="btn btn-lg button-lg" href="https://github.com/ack3rs/ackyDevelop">
+            <svg class="icon-sm" aria-hidden="true"><use href="#i-github-logo"></use></svg>
+            View on GitHub
+          </a>
+        </div>
+      </div>
+      <div class="terminal" role="region" aria-label="Terminal">
+        <div class="term-bar">
+          <span class="dots" aria-hidden="true"><span class="dot dot-red"></span><span class="dot dot-yellow"></span><span class="dot dot-green"></span></span>
+          <span class="term-title mono caption-4">Terminal</span>
+          <button type="button" class="copy-btn button-sm" id="copy-brew">
+            <svg class="icon-sm copy-icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+            <svg class="icon-sm check-icon" aria-hidden="true"><use href="#i-check"></use></svg>
+            <span id="copy-label" aria-live="polite">Copy</span>
+          </button>
+        </div>
+        <div class="term-body mono">
+          <p class="term-comment caption-2"># macOS on Apple silicon: signed and notarised</p>
+          <p class="term-line caption-1"><span class="prompt">$</span> <code id="brew-cmd">brew install --cask ack3rs/tap/ackydevelop</code></p>
+        </div>
+      </div>
+      <div class="proof">
+        <p class="mono caption-1">Written in Rust · macOS and Linux · Free and open source · GPLv3</p>
+        <p class="caption-2">Or download it from <a href="https://github.com/ack3rs/ackyDevelop/releases">GitHub Releases</a>. On Linux, build it from source.</p>
+      </div>
+      <figure class="hero-shot">
+        <div class="frame hero-frame">
+          <div class="frame-bar"><span class="dots" aria-hidden="true"><span class="dot dot-red"></span><span class="dot dot-yellow"></span><span class="dot dot-green"></span></span></div>
+          <img class="shot" src="/ackydevelop-workspace.webp" width="2080" height="1365" fetchpriority="high" alt="The ackyDevelop workspace: a Go file and an HTMX template open, the project tree coloured by Git status, and a terminal below">
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band" id="features" aria-labelledby="features-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <h2 class="heading-2" id="features-title">Features</h2>
+      </header>
+      <div class="feature-list">
+        <article class="feature swish">
+          <div class="feature-copy">
+            <div class="kicker">
+              <p class="idx mono" aria-hidden="true">01</p>
+              <p class="label-row"><svg class="icon" aria-hidden="true"><use href="#i-brackets-curly"></use></svg><span class="mono caption-3">Go, HTML and HTMX</span></p>
+            </div>
+            <h3 class="heading-3">Jump from a template to its Go route</h3>
+            <p class="body-3">ackyDevelop keeps an index of your project in the background: Go routes, CSS classes and template names. Type <code class="inline-code">hx-get="</code> and the routes registered in your Go code appear, and ⌘ click or F12 jumps to the registration, the CSS rule or the template definition. Go itself gets completions, errors and go to definition through gopls.</p>
+            <p class="code-strip mono caption-4">search.gohtml → GET /notes/search → routes.go</p>
+            <ul class="ticks">
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Routes from net/http (including Go 1.22 patterns), chi, echo and gin</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">CSS classes and Go template names complete as you type</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Go errors, completions and definitions through gopls</span></li>
+            </ul>
+          </div>
+          <figure class="feature-media">
+            <div class="frame">
+              <div class="frame-bar"><span class="dots" aria-hidden="true"><span class="dot dot-red"></span><span class="dot dot-yellow"></span><span class="dot dot-green"></span></span></div>
+              <picture><source srcset="/ackydevelop-routes-still.webp" media="(prefers-reduced-motion: reduce)"><img class="shot" src="/ackydevelop-routes.gif" width="1280" height="840" loading="lazy" decoding="async" alt="In a template, the list of Go routes opens inside hx-get=&quot;&quot;"></picture>
+            </div>
+            <figcaption class="mono caption-5" aria-hidden="true">Inside hx-get="", the routes from your Go code</figcaption>
+          </figure>
+        </article>
+
+        <article class="feature is-flip swish">
+          <div class="feature-copy">
+            <div class="kicker">
+              <p class="idx mono" aria-hidden="true">02</p>
+              <p class="label-row"><svg class="icon" aria-hidden="true"><use href="#i-hammer"></use></svg><span class="mono caption-3">Makefile and debugging</span></p>
+            </div>
+            <h3 class="heading-3">Run the targets your project already uses</h3>
+            <p class="body-3">Your Makefile is the only run configuration. The make menu in the title bar runs any target in its own named terminal tab, and the Run, Debug and Build buttons use your run, debug and build targets. Debug starts Delve and opens a Debug window with breakpoints, a call stack, variables and watches.</p>
+            <p class="code-strip mono caption-4">make ▾  dev  test  build</p>
+            <ul class="ticks">
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Run and debug Go programs and tests</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Breakpoints, stepping, call stack, variables and watches through Delve</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Offers to add a starter run or debug target if you have none</span></li>
+            </ul>
+          </div>
+          <figure class="feature-media">
+            <div class="frame">
+              <div class="frame-bar"><span class="dots" aria-hidden="true"><span class="dot dot-red"></span><span class="dot dot-yellow"></span><span class="dot dot-green"></span></span></div>
+              <img class="shot" src="/ackydevelop-debug.webp" width="1600" height="1050" loading="lazy" decoding="async" alt="Debugging: paused at a breakpoint in main.go, with the call stack, and the shop in Variables">
+            </div>
+            <figcaption class="mono caption-5" aria-hidden="true">Paused at a breakpoint: frames, variables and watches</figcaption>
+          </figure>
+        </article>
+
+        <article class="feature swish">
+          <div class="feature-copy">
+            <div class="kicker">
+              <p class="idx mono" aria-hidden="true">03</p>
+              <p class="label-row"><svg class="icon" aria-hidden="true"><use href="#i-puzzle-piece"></use></svg><span class="mono caption-3">Plugins</span></p>
+            </div>
+            <h3 class="heading-3">Any command line tool is a plugin</h3>
+            <p class="body-3">A plugin is a command you would run in a terminal, set to run on the current file or on the selected text. On a file it gets the path in <code class="inline-code">$FILE</code> and edits it. On a selection it reads the text on stdin, and what it prints replaces the selection. Either way the change is one undo step. Write it in sh, Python, Node, Ruby or anything else a <code class="inline-code">#!</code> line can name.</p>
+            <p class="code-strip mono caption-4">gofmt -w "$FILE"   ·   sort -u   ·   jq .</p>
+            <ul class="ticks">
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Run one from the command palette, a shortcut or its own tool strip button</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Run on save, only for the files you choose, such as *.go</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">gofmt, goimports and prettier come as examples, and a project&#39;s plugins stay off until you approve them</span></li>
+            </ul>
+          </div>
+          <figure class="feature-media">
+            <div class="frame">
+              <div class="frame-bar"><span class="dots" aria-hidden="true"><span class="dot dot-red"></span><span class="dot dot-yellow"></span><span class="dot dot-green"></span></span></div>
+              <img class="shot" src="/ackydevelop-plugin-editor.webp" width="1600" height="1050" loading="lazy" decoding="async" alt="The Plugin Editor: a list of plugins and a Python script that formats JSON">
+            </div>
+            <figcaption class="mono caption-5" aria-hidden="true">The Plugin Editor: a Python script that formats the selected JSON</figcaption>
+          </figure>
+        </article>
+
+        <article class="feature is-flip swish">
+          <div class="feature-copy">
+            <div class="kicker">
+              <p class="idx mono" aria-hidden="true">04</p>
+              <p class="label-row"><svg class="icon" aria-hidden="true"><use href="#i-terminal-window"></use></svg><span class="mono caption-3">Ghostty terminal</span></p>
+            </div>
+            <h3 class="heading-3">A terminal that runs your own shell</h3>
+            <p class="body-3">The bottom panel runs your own login shell in the project folder on Ghostty's terminal engine. New tabs open where you are working, the scrollback is searchable, and any tab can float into its own window. On macOS you get a desktop notification when a long job finishes while the app is in the background.</p>
+            <p class="code-strip mono caption-4">❯ make test</p>
+            <ul class="ticks">
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Multiple tabs and searchable scrollback</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Theme colours, wide characters and emoji</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Desktop notifications for finished jobs on macOS</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Float any tab into its own window</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Our own zsh, fish and bash integration</span><span class="pill mono caption-3">Planned</span></li>
+            </ul>
+          </div>
+          <figure class="feature-media">
+            <div class="frame">
+              <div class="frame-bar"><span class="dots" aria-hidden="true"><span class="dot dot-red"></span><span class="dot dot-yellow"></span><span class="dot dot-green"></span></span></div>
+              <img class="shot" src="/ackydevelop-terminal.webp" width="1600" height="1050" loading="lazy" decoding="async" alt="A terminal tab floated into its own window over the editor, showing git log, git status and a build">
+            </div>
+            <figcaption class="mono caption-5" aria-hidden="true">A terminal tab, floated into a window of its own</figcaption>
+          </figure>
+        </article>
+
+        <article class="feature swish">
+          <div class="feature-copy">
+            <div class="kicker">
+              <p class="idx mono" aria-hidden="true">05</p>
+              <p class="label-row"><svg class="icon" aria-hidden="true"><use href="#i-magic-wand"></use></svg><span class="mono caption-3">Inline code suggestions</span></p>
+            </div>
+            <h3 class="heading-3">Choose the model behind suggestions</h3>
+            <p class="body-3">Point inline suggestions at a model on your own computer or any endpoint that follows the OpenAI chat format, and they appear dimmed at the cursor after a pause you choose. Tab accepts and Esc dismisses. They are off until you turn them on, and nearby code is only sent to the endpoint you set.</p>
+            <p class="code-strip mono caption-4">return renderNotes(w, results)  Tab</p>
+            <ul class="ticks">
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Tab accepts a dimmed suggestion and Esc dismisses it</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">You set how much code is sent and you see the token count</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Your .env files and known credential files are never sent</span></li>
+            </ul>
+          </div>
+          <figure class="feature-media">
+            <div class="frame">
+              <div class="frame-bar"><span class="dots" aria-hidden="true"><span class="dot dot-red"></span><span class="dot dot-yellow"></span><span class="dot dot-green"></span></span></div>
+              <picture><source srcset="/ackydevelop-suggestion-still.webp" media="(prefers-reduced-motion: reduce)"><img class="shot" src="/ackydevelop-suggestion.gif" width="1280" height="840" loading="lazy" decoding="async" alt="Typing fmt brings a dimmed suggestion of the rest of the line, and Tab accepts it"></picture>
+            </div>
+            <figcaption class="mono caption-5" aria-hidden="true">A dimmed suggestion at the cursor; Tab takes it</figcaption>
+          </figure>
+        </article>
+
+        <article class="feature is-flip swish">
+          <div class="feature-copy">
+            <div class="kicker">
+              <p class="idx mono" aria-hidden="true">06</p>
+              <p class="label-row"><svg class="icon" aria-hidden="true"><use href="#i-warning"></use></svg><span class="mono caption-3">YAML and Helm</span></p>
+            </div>
+            <h3 class="heading-3">Read the error. Preview the fix.</h3>
+            <p class="body-3">A YAML file is checked a moment after you stop typing, and every YAML file in the project is checked in the background too. Problems are underlined and explained in plain English, and where there is a sure fix, Fix… shows the lines before and after so you can apply it as one undo step. Helm charts and other YAML with Go template actions are understood.</p>
+            <p class="code-strip mono caption-4">Fix… (⌥↩): add the missing ':'</p>
+            <ul class="ticks">
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Checks every YAML file in the project, not only the open ones</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Understands Helm charts and other YAML with Go template actions</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Shows each fix before it is applied, and one undo reverses it</span></li>
+            </ul>
+          </div>
+          <figure class="feature-media">
+            <div class="frame">
+              <div class="frame-bar"><span class="dots" aria-hidden="true"><span class="dot dot-red"></span><span class="dot dot-yellow"></span><span class="dot dot-green"></span></span></div>
+              <picture><source srcset="/ackydevelop-yaml-still.webp" media="(prefers-reduced-motion: reduce)"><img class="shot" src="/ackydevelop-yaml.gif" width="1280" height="840" loading="lazy" decoding="async" alt="A YAML line with no colon is underlined, and Fix shows the line before and after"></picture>
+            </div>
+            <figcaption class="mono caption-5" aria-hidden="true">Fix… shows the change before it is made</figcaption>
+          </figure>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="moment" aria-labelledby="tagline-title">
+    <div class="wrap">
+      <h2 class="tagline heading-1 reveal" id="tagline-title">
+        <span class="word">Your</span> <span class="word">routes,</span> <span class="word">templates,</span> <span class="word">Makefile</span> <span class="word">and</span> <span class="word">Git</span> <span class="word">live</span> <span class="word">in</span> <span class="word">one</span> <span class="word">window.</span>
+        <br>
+        <span class="word">Stop</span> <span class="word">switching</span> <span class="word">tools</span> <span class="word">to</span> <span class="word">find</span> <span class="word">where</span> <span class="word">something</span> <span class="word">is</span> <span class="word">defined.</span>
+      </h2>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="also-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <h2 class="heading-2" id="also-title">Also built in</h2>
+      </header>
+      <div class="gallery reveal">
+        <figure class="tile">
+          <div class="frame">
+            <div class="frame-bar"><span class="dots" aria-hidden="true"><span class="dot dot-red"></span><span class="dot dot-yellow"></span><span class="dot dot-green"></span></span></div>
+            <picture><source srcset="/ackydevelop-palette-still.webp" media="(prefers-reduced-motion: reduce)"><img class="shot" src="/ackydevelop-palette.gif" width="1280" height="840" loading="lazy" decoding="async" alt="Typing commit into the command palette narrows it to the Commit commands and settings"></picture>
+          </div>
+          <figcaption class="mono caption-5">Command palette: ⇧⌘P, then type</figcaption>
+        </figure>
+        <figure class="tile">
+          <div class="frame">
+            <div class="frame-bar"><span class="dots" aria-hidden="true"><span class="dot dot-red"></span><span class="dot dot-yellow"></span><span class="dot dot-green"></span></span></div>
+            <img class="shot" src="/ackydevelop-welcome.webp" width="1600" height="1050" loading="lazy" decoding="async" alt="The Welcome screen: recent projects with badges for problems, uncommitted files, ahead and behind, pull requests and issues">
+          </div>
+          <figcaption class="mono caption-5">Welcome: every project’s state at a glance</figcaption>
+        </figure>
+        <figure class="tile">
+          <div class="frame">
+            <div class="frame-bar"><span class="dots" aria-hidden="true"><span class="dot dot-red"></span><span class="dot dot-yellow"></span><span class="dot dot-green"></span></span></div>
+            <picture><source srcset="/ackydevelop-branches-still.webp" media="(prefers-reduced-motion: reduce)"><img class="shot" src="/ackydevelop-branches.gif" width="1280" height="840" loading="lazy" decoding="async" alt="Moving down the branch popup to feat/search and opening its options"></picture>
+          </div>
+          <figcaption class="mono caption-5">Git: branches, and what you can do with each</figcaption>
+        </figure>
+        <figure class="tile">
+          <div class="frame">
+            <div class="frame-bar"><span class="dots" aria-hidden="true"><span class="dot dot-red"></span><span class="dot dot-yellow"></span><span class="dot dot-green"></span></span></div>
+            <img class="shot" src="/ackydevelop-settings-appearance.webp" width="1600" height="1050" loading="lazy" decoding="async" alt="Appearance settings with the menu of settings pages and colour controls">
+          </div>
+          <figcaption class="mono caption-5">Settings: colours, fonts and spacing</figcaption>
+        </figure>
+      </div>
+      <ul class="built reveal">
+        <li>
+          <h3 class="title-2">Command palette</h3>
+          <p class="body-6">⇧⌘P runs any command by name; press Shift twice for Search Everywhere.</p>
+        </li>
+        <li>
+          <h3 class="title-2">Find and navigate</h3>
+          <p class="body-6">Find and replace across the project, Go to File, recent files with ⌘E.</p>
+        </li>
+        <li>
+          <h3 class="title-2">Bookmarks, TODOs and links</h3>
+          <p class="body-6">Written as comments and collected in one panel.</p>
+        </li>
+        <li>
+          <h3 class="title-2">Code folding</h3>
+          <p class="body-6">Go, HTML, CSS, JavaScript, Markdown, YAML and TOML.</p>
+        </li>
+        <li>
+          <h3 class="title-2">Syntax colouring</h3>
+          <p class="body-6">Go, Go templates, HTML, CSS, JavaScript, Markdown, YAML, TOML, .env files and Makefiles.</p>
+        </li>
+        <li>
+          <h3 class="title-2">Projects reopen as you left them</h3>
+          <p class="body-6">Tabs, positions, panels.</p>
+        </li>
+        <li>
+          <h3 class="title-2">Your own themes</h3>
+          <p class="body-6">Duplicate the default and change colours, fonts and spacing. There is one built in theme.</p>
+        </li>
+        <li>
+          <h3 class="title-2">Editing</h3>
+          <p class="body-6">Multiple cursors, comment, duplicate, indent and outdent lines, optional wrapping and nesting guides.</p>
+        </li>
+        <li>
+          <h3 class="title-2">Git</h3>
+          <p class="body-6">Gutter markers with one click rollback, side by side diffs, blame, a commit graph you can filter, branches, worktrees, and a conflict resolver showing theirs, result and yours.</p>
+        </li>
+        <li>
+          <h3 class="title-2">AI tools</h3>
+          <p class="body-6">A built in MCP server lets an assistant such as Claude Code work in the editor. It is off until you turn it on, and it asks before it edits, saves or runs anything.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="try-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <h2 class="heading-2" id="try-title">How to try it</h2>
+      </header>
+      <ol class="steps reveal">
+        <li class="step">
+          <p class="step-num mono heading-6" aria-hidden="true">01</p>
+          <h3 class="heading-5">Install it</h3>
+          <p class="code-strip mono caption-4"><code>brew install --cask ack3rs/tap/ackydevelop</code></p>
+          <p class="body-6">Or download it from <a href="https://github.com/ack3rs/ackyDevelop/releases">GitHub Releases</a>. On Linux, build it from source with <code class="inline-code">cargo run --release</code>, which needs a recent stable Rust.</p>
+        </li>
+        <li class="step">
+          <p class="step-num mono heading-6" aria-hidden="true">02</p>
+          <h3 class="heading-5">Install the tools it uses</h3>
+          <p class="body-6">git, make, gopls for Go errors and definitions, and Delve for debugging. You install these yourself.</p>
+        </li>
+        <li class="step">
+          <p class="step-num mono heading-6" aria-hidden="true">03</p>
+          <h3 class="heading-5">Open a folder</h3>
+          <p class="body-6">Pick a recent project, press ⌘O, or drop a folder on the window.</p>
+        </li>
+      </ol>
+      <aside class="limit reveal">
+        <svg class="icon" aria-hidden="true"><use href="#i-warning"></use></svg>
+        <p class="title-3">No Windows version.</p>
+      </aside>
+    </div>
+  </section>
+
+  <section class="band" id="faq" aria-labelledby="faq-title">
+    <div class="wrap">
+      <header class="section-head reveal">
+        <h2 class="heading-2" id="faq-title">FAQ</h2>
+      </header>
+      <div class="faq-list reveal">
+        <details class="faq-item">
+          <summary class="heading-6">Is it free?<span class="plus" aria-hidden="true"><span></span><span></span></span></summary>
+          <p class="body-3">Yes. ackyDevelop is free and open source under the GPLv3.</p>
+        </details>
+        <details class="faq-item">
+          <summary class="heading-6">Which platforms does it run on?<span class="plus" aria-hidden="true"><span></span><span></span></span></summary>
+          <p class="body-3">macOS on Apple silicon. On Linux it builds from source, and packages will come later. There is no Windows version.</p>
+        </details>
+        <details class="faq-item">
+          <summary class="heading-6">How do I install it?<span class="plus" aria-hidden="true"><span></span><span></span></span></summary>
+          <p class="body-3">On macOS, with Homebrew: <code class="inline-code">brew install --cask ack3rs/tap/ackydevelop</code>. Or download the signed and notarised app from <a href="https://github.com/ack3rs/ackyDevelop/releases">GitHub Releases</a>. On Linux, build it from source with <code class="inline-code">cargo run --release</code>.</p>
+        </details>
+        <details class="faq-item">
+          <summary class="heading-6">Which tools do I need?<span class="plus" aria-hidden="true"><span></span><span></span></span></summary>
+          <p class="body-3">git and make, plus gopls for Go errors and definitions and Delve for debugging.</p>
+        </details>
+        <details class="faq-item">
+          <summary class="heading-6">Does it send my code anywhere?<span class="plus" aria-hidden="true"><span></span><span></span></span></summary>
+          <p class="body-3">Not unless you turn on inline code suggestions and point them at an endpoint. Then nearby code is sent to the endpoint you choose. Your .env files and known credential files are never sent.</p>
+        </details>
+        <details class="faq-item">
+          <summary class="heading-6">Can I use my own AI assistant?<span class="plus" aria-hidden="true"><span></span><span></span></span></summary>
+          <p class="body-3">Yes. ackyDevelop has a built in MCP server, so a client such as Claude Code can read the open project, and edit, save and run things once you press Allow. Connect with <code class="inline-code">ackydevelop --mcp</code> or over local HTTP with a token. It is off until you turn it on in Settings, and your .env files and keys are never given out.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="band final" aria-labelledby="final-title">
+    <div class="wrap reveal">
+      <h2 class="heading-2" id="final-title">Free and open source.</h2>
+      <p class="body-3">Written in Rust for macOS and Linux, under the GPLv3.</p>
+      <div class="actions">
+        <a class="btn btn-lg button-lg" href="https://github.com/ack3rs/ackyDevelop">
+          <svg class="icon-sm" aria-hidden="true"><use href="#i-github-logo"></use></svg>
+          View on GitHub
+        </a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-row">
+    <p class="footer-meta caption-2">ackyDevelop · GPLv3</p>
+    <p class="made caption-2">Made with <svg class="heart" role="img" aria-label="love"><use href="#i-heart"></use></svg> by SpaceTent</p>
+    <nav class="footer-links" aria-label="Footer">
+      <a class="title-4" href="https://github.com/ack3rs/ackyDevelop">GitHub <svg class="icon-sm" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg></a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var btn = document.getElementById("menu-btn");
+  var panel = document.getElementById("nav-panel");
+  function closeMenu() {
+    if (!btn || !panel) return;
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-label", "Open menu");
+    panel.classList.remove("is-open");
+    panel.hidden = true;
+    document.body.classList.remove("menu-open");
+  }
+  function openMenu() {
+    panel.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    btn.setAttribute("aria-label", "Close menu");
+    document.body.classList.add("menu-open");
+    requestAnimationFrame(function () { panel.classList.add("is-open"); });
+  }
+  if (btn && panel) {
+    btn.addEventListener("click", function () {
+      if (btn.getAttribute("aria-expanded") === "true") closeMenu();
+      else openMenu();
+    });
+    panel.addEventListener("click", function (event) {
+      if (event.target.closest("a")) closeMenu();
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") closeMenu();
+    });
+    var desktop = window.matchMedia("(min-width: 640px)");
+    if (desktop.addEventListener) {
+      desktop.addEventListener("change", function (event) { if (event.matches) closeMenu(); });
+    }
+  }
+
+  var copyBtn = document.getElementById("copy-brew");
+  var copyLabel = document.getElementById("copy-label");
+  var brew = document.getElementById("brew-cmd");
+  var copyTimer = 0;
+  function showCopied() {
+    copyBtn.classList.add("is-copied");
+    copyLabel.textContent = "Copied";
+    window.clearTimeout(copyTimer);
+    copyTimer = window.setTimeout(function () {
+      copyBtn.classList.remove("is-copied");
+      copyLabel.textContent = "Copy";
+    }, 1500);
+  }
+  function fallbackCopy(text) {
+    try {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      var ok = document.execCommand("copy");
+      document.body.removeChild(area);
+      return ok;
+    } catch (err) {
+      return false;
+    }
+  }
+  if (copyBtn && brew) {
+    copyBtn.addEventListener("click", function () {
+      var text = brew.textContent || "";
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(showCopied).catch(function () {
+          if (fallbackCopy(text)) showCopied();
+        });
+      } else if (fallbackCopy(text)) {
+        showCopied();
+      }
+    });
+  }
+
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var reveals = document.querySelectorAll(".reveal");
+  var swishes = document.querySelectorAll(".swish");
+  if (reduce || !("IntersectionObserver" in window)) {
+    reveals.forEach(function (el) { el.classList.add("is-in"); });
+    swishes.forEach(function (el) { el.classList.add("is-in"); });
+    document.querySelectorAll(".word").forEach(function (word) { word.classList.add("is-lit"); });
+    return;
+  }
+  var revealObserver = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (!entry.isIntersecting) return;
+      entry.target.classList.add("is-in");
+      revealObserver.unobserve(entry.target);
+    });
+  }, { threshold: 0.12, rootMargin: "0px 0px -8% 0px" });
+  reveals.forEach(function (el) { revealObserver.observe(el); });
+
+  var wordObserver = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (!entry.isIntersecting) return;
+      entry.target.classList.add("is-lit");
+      wordObserver.unobserve(entry.target);
+    });
+  }, { threshold: 0, rootMargin: "0px 0px -50% 0px" });
+  document.querySelectorAll(".word").forEach(function (word) { wordObserver.observe(word); });
+
+  var swishObserver = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (!entry.isIntersecting) return;
+      entry.target.classList.add("is-in");
+      swishObserver.unobserve(entry.target);
+    });
+  }, { threshold: 0.25, rootMargin: "0px 0px -10% 0px" });
+  swishes.forEach(function (el) { swishObserver.observe(el); });
+
+  var visibleSwish = [];
+  var parallaxOn = false;
+  var parallaxQueued = false;
+  function measureParallax() {
+    parallaxQueued = false;
+    var height = window.innerHeight || 1;
+    var viewCentre = height / 2;
+    var i;
+    for (i = 0; i < visibleSwish.length; i++) {
+      var row = visibleSwish[i];
+      var rect = row.getBoundingClientRect();
+      var rowCentre = rect.top + rect.height / 2;
+      var offset = (viewCentre - rowCentre) / viewCentre * 16;
+      if (offset > 16) offset = 16;
+      if (offset < -16) offset = -16;
+      row.style.setProperty("--py", offset.toFixed(2) + "px");
+    }
+  }
+  function onParallaxScroll() {
+    if (parallaxQueued) return;
+    parallaxQueued = true;
+    requestAnimationFrame(measureParallax);
+  }
+  function syncParallaxListener() {
+    if (visibleSwish.length && !parallaxOn) {
+      window.addEventListener("scroll", onParallaxScroll, { passive: true });
+      parallaxOn = true;
+      onParallaxScroll();
+    } else if (!visibleSwish.length && parallaxOn) {
+      window.removeEventListener("scroll", onParallaxScroll);
+      parallaxOn = false;
+    }
+  }
+  var swishVisible = new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      var row = entry.target;
+      var index = visibleSwish.indexOf(row);
+      if (entry.isIntersecting) {
+        if (index === -1) visibleSwish.push(row);
+      } else if (index !== -1) {
+        visibleSwish.splice(index, 1);
+        row.style.setProperty("--py", "0px");
+      }
+    });
+    syncParallaxListener();
+  });
+  swishes.forEach(function (el) { swishVisible.observe(el); });
+})();
+</script>
+</body>
+</html>

@@ -176,6 +176,14 @@ impl Editor {
         self.ask(json!({"do": "click", "label": label})).unwrap();
     }
 
+    /// Right-click a button, for its context menu.
+    pub fn right_click(&mut self, label: &str) {
+        self.wait_for(&format!("the “{label}” button"), |s| {
+            s.has_button(label)
+        });
+        self.ask(json!({"do": "menu", "label": label})).unwrap();
+    }
+
     /// Type into whatever has the keyboard.
     pub fn type_text(&mut self, text: &str) {
         self.ask(json!({"do": "type", "text": text})).unwrap();

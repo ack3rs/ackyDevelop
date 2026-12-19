@@ -1,6 +1,8 @@
-//! The README's pictures and animations, in `docs/screenshots`.
-//! `make screenshots` makes them (the animations need ffmpeg). Not a test
-//! of anything: a script that drives the real app.
+//! The README's and the web page's pictures and animations, in
+//! `docs/screenshots`. `make screenshots` makes them (the animations need
+//! ffmpeg; the debugging one needs Go and Delve), and
+//! `make website-screenshots` copies the web page's into `website/public`.
+//! Not a test of anything: a script that drives the real app.
 
 #![cfg(debug_assertions)]
 
@@ -371,5 +373,216 @@ fn readme_pictures() {
     editor.run("file.close_project");
     editor.wait_for("the badges", |s| s.says("↑2 ↓1") && s.says("↓3"));
     shot(&mut editor, "welcome");
+    drop(client);
+}
+
+/// Answers inline suggestion requests (the OpenAI chat format) with
+/// `answer`, on a port of its own. Returns the endpoint.
+fn suggestion_server(answer: &'static str) -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                let lower = line.to_ascii_lowercase();
+                if let Some(n) = lower.strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap_or(0);
+                }
+                line.clear();
+            }
+            let mut body = vec![0; length];
+            let _ = reader.read_exact(&mut body);
+            let reply = json!({
+                "choices": [{"message": {"role": "assistant", "content": answer}}],
+                "usage": {"prompt_tokens": 412, "completion_tokens": 14},
+            })
+            .to_string();
+            let mut stream = stream;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+        }
+    });
+    format!("http://{at}/v1")
+}
+
+/// Wait longer than `Editor::wait_for` will: for a build, say.
+fn wait_long(editor: &mut Editor, what: &str, there: impl Fn(&editor::Screen) -> bool) {
+    let start = std::time::Instant::now();
+    while !there(&editor.look()) {
+        if start.elapsed() >= Duration::from_secs(180) {
+            let _ = editor.picture(&std::env::temp_dir().join("ackydevelop-wait-failed.png"));
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(180),
+            "no {what}. On screen:\n  {}",
+            editor.look().text.join("\n  ")
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+const DEPLOY: &str = "# Where the shop runs\nname: shop\nport: 8080\nreplicas 3\nenv:\n  - name: MODE\n    value: live\n";
+
+const DEBUG_MAKEFILE: &str = "# Run the shop\nrun:\n\tgo run .\n\ntest:\n\tgo test ./...\n\n\
+DLV ?= dlv\n\ndebug: ## Run under the debugger\n\t$(DLV) debug . --headless --listen=127.0.0.1:0 --output=/tmp/shop-debug\n";
+
+#[test]
+#[ignore = "makes the web page's pictures: run `make screenshots`"]
+fn site_pictures() {
+    let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/screenshots");
+    fs::create_dir_all(&to).unwrap();
+    let endpoint = suggestion_server(".Fprintf(w, \"%d items\\n\", len(s.Items))");
+    let extra = format!(
+        "[suggestions]\nenabled = true\nendpoint = \"{endpoint}\"\nmodel = \"local\"\ndelay_ms = 300\n"
+    );
+    let mut files: Vec<(&str, &str)> = FILES
+        .iter()
+        .copied()
+        .filter(|(path, _)| *path != "Makefile")
+        .collect();
+    files.retain(|(path, _)| *path != "templates/items.html");
+    files.push(("Makefile", DEBUG_MAKEFILE));
+    files.push((
+        "templates/items.html",
+        "<ul class=\"card\">\n  <li hx-get=\"/items\">Milk</li>\n  <li><a hx-get=\"\">Eggs</a></li>\n</ul>\n",
+    ));
+    let mut editor = Editor::start_with("Developer/shop", &files, true, &extra, |project| {
+        shop(project);
+        let home = project.parent().unwrap().parent().unwrap();
+        for profile in [".profile", ".bash_profile", ".bashrc"] {
+            fs::write(home.join(profile), "PS1='\\W $ '\n").unwrap();
+        }
+        // A breakpoint where the shop has just been made (0-based lines).
+        let cache = project.join(".acky/cache");
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(
+            cache.join("breakpoints.toml"),
+            "[files]\n\"main.go\" = [21]\n",
+        )
+        .unwrap();
+    });
+    let shot = |editor: &mut Editor, name: &str| {
+        std::thread::sleep(Duration::from_millis(500));
+        editor.picture(&to.join(format!("{name}.png"))).unwrap();
+    };
+    let mut client = editor.bridge();
+    editor.wait_for("the branch", |s| s.says("main"));
+
+    // Routes: typing hx-get=" in a template lists the Go routes.
+    client
+        .tool(
+            "open_file",
+            json!({"path": "templates/items.html", "line": 3}),
+        )
+        .unwrap();
+    let mut routes = Animation::new();
+    // Into the empty hx-get="": back from the end over `">Eggs</a></li>`.
+    editor.press("End");
+    for _ in 0..15 {
+        editor.press("ArrowLeft");
+    }
+    routes.frame(&mut editor, 8);
+    editor.press("Ctrl+Space");
+    editor.wait_for("the routes", |s| s.says("/items"));
+    routes.frame(&mut editor, 10);
+    editor.press("ArrowDown");
+    routes.frame(&mut editor, 14);
+    routes.save(&to.join("routes.gif"));
+    editor.press("Escape");
+    editor.run("edit.undo");
+    editor.run("file.close_tab");
+
+    // An inline suggestion: dimmed at the cursor, Tab takes it.
+    client
+        .tool("open_file", json!({"path": "main.go", "line": 17}))
+        .unwrap();
+    let mut suggestion = Animation::new();
+    editor.press("End");
+    suggestion.frame(&mut editor, 6);
+    editor.press("Enter");
+    // Not "fmt.": that opens Go's list of what's in fmt, over the suggestion.
+    for typed in ["f", "m", "t"] {
+        editor.type_text(typed);
+        suggestion.frame(&mut editor, 2);
+    }
+    // It's drawn, not text a screen reader gets: give it time to arrive.
+    std::thread::sleep(Duration::from_millis(1500));
+    suggestion.frame(&mut editor, 16);
+    editor.press("Tab");
+    suggestion.frame(&mut editor, 14);
+    suggestion.save(&to.join("suggestion.gif"));
+    // Back to the file as it was: Debug saves before it builds.
+    for _ in 0..12 {
+        editor.run("edit.undo");
+    }
+    assert!(
+        !editor.look().says("Fprintf(w, \"%d items"),
+        "the suggestion is undone"
+    );
+
+    // YAML: the error explained, and the fix shown before it's made.
+    // Written now, so the pictures before have no error in them.
+    fs::write(editor.project.join("deploy.yml"), DEPLOY).unwrap();
+    client
+        .tool("open_file", json!({"path": "deploy.yml", "line": 4}))
+        .unwrap();
+    let mut yaml = Animation::new();
+    // The check runs a moment after the file opens; its message is drawn.
+    std::thread::sleep(Duration::from_millis(1500));
+    yaml.frame(&mut editor, 14);
+    editor.press("Alt+Enter");
+    yaml.frame(&mut editor, 24);
+    editor.click("Apply Fix");
+    yaml.frame(&mut editor, 12);
+    yaml.save(&to.join("yaml.gif"));
+    editor.run("file.save");
+    editor.run("file.close_tab");
+
+    // Debugging: stopped at the breakpoint, the shop in Variables.
+    client
+        .tool("open_file", json!({"path": "main.go", "line": 22}))
+        .unwrap();
+    editor.run("run.debug");
+    wait_long(&mut editor, "the breakpoint", |s| {
+        s.says("Variables") && s.says("Corner")
+    });
+    shot(&mut editor, "debug");
+    editor.run("run.stop");
+
+    // A command in a terminal tab of its own, floated into a window.
+    editor.click("Close Debug");
+    editor.click("Close debug");
+    // Run as a client would, which asks first: Allow.
+    client
+        .tool_then(
+            &mut editor,
+            "run_command",
+            json!({
+                "command": "git --no-pager log --oneline --graph --all && git status --short \
+                            && go build -o /tmp/shop . && echo 'built shop'",
+                "timeout_seconds": 60,
+            }),
+            "Allow",
+        )
+        .unwrap();
+    let tab = editor
+        .look()
+        .buttons
+        .into_iter()
+        .find(|b| b.starts_with("MCP: git"))
+        .unwrap_or_else(|| panic!("the command's tab: {:?}", editor.look().buttons));
+    editor.right_click(&tab);
+    editor.click("Float");
+    std::thread::sleep(Duration::from_millis(800));
+    shot(&mut editor, "terminal");
+
     drop(client);
 }
