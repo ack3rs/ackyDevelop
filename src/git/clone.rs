@@ -18,6 +18,8 @@ pub fn check_address(address: &str) -> Result<(), String> {
     let after = address.split_once("://").map_or("", |(_, rest)| rest);
     let host = after.split('/').next().unwrap_or_default();
     let user = host.rsplit_once('@').map_or("", |(user, _)| user);
+    // Git keeps remote URLs in .git/config; credentials there have a talent for
+    // outliving intentions.
     let token = ["ghp_", "gho_", "ghs_", "github_pat_", "glpat-"];
     if user.contains(':') || token.iter().any(|t| user.starts_with(t)) {
         return Err(
@@ -44,7 +46,8 @@ pub fn clone(
         .env("SSH_ASKPASS_REQUIRE", "force")
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    // Its own group, so stopping ends git's helpers too.
+    // Clone may launch ssh and credential helpers; cancellation should stop the
+    // entire little family.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd.spawn().map_err(|e| format!("Couldn't run git: {e}"))?;

@@ -98,6 +98,8 @@ impl FileTree {
     }
 
     pub(super) fn menu(&mut self, ui: &mut Ui, entry: &Entry, clicked: &mut Option<PathBuf>) {
+        // Queue filesystem changes until drawing finishes; mutating this tree
+        // mid-iteration is how menus get haunted.
         let path = &entry.path;
         let root = *path == self.root;
         let parent = if entry.is_dir {

@@ -52,7 +52,8 @@ pub fn show(ui: &mut Ui, s: &mut Structure, doc: Option<&Doc>) -> Option<usize> 
     let mut area = egui::ScrollArea::vertical()
         .id_salt("structure")
         .auto_shrink(false);
-    // Keep the caret's entry on screen as it moves.
+    // Keep the caret's entry on screen as it moves; a highlighted item
+    // offscreen is a technically correct ghost story.
     if current != s.current
         && let Some(i) = current
     {

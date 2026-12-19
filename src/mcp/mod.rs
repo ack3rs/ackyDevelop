@@ -11,5 +11,7 @@ pub mod tools;
 
 /// Where running editors keep their sockets.
 pub fn socket_dir() -> Option<std::path::PathBuf> {
+    // Keep local IPC alongside user settings, outside any project a client
+    // might inspect or commit.
     Some(crate::settings::config_dir()?.join("mcp"))
 }

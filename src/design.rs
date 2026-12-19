@@ -2,6 +2,8 @@
 //! table there, rebuild, and it's applied. One that's missing or isn't a
 //! number stops the build.
 
+// Keep the human-edited design table authoritative; duplicated magic numbers
+// would eventually disagree, and the pixels would file a complaint.
 const DOC: &[u8] = include_bytes!("../docs/design.md");
 
 /// The value in the row "| `name` | value |".

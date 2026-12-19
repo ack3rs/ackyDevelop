@@ -8,7 +8,8 @@ use egui_phosphor::regular as icon;
 const GENERIC: (&str, &str) = ("Plugin", icon::PUZZLE_PIECE);
 
 /// (name in settings files, name shown, glyph). The first name is saved in
-/// people's files, so add icons but don't rename them.
+/// people's files, so add icons but don't rename them; breaking old settings
+/// for a cosmetic rename is a particularly boring kind of surprise.
 const ICONS: &[(&str, &str, &str)] = &[
     ("wrench", "Wrench", icon::WRENCH),
     ("code", "Code", icon::CODE),

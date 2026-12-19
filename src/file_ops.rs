@@ -189,7 +189,8 @@ impl Operation {
                 if matches!(self, Self::Move(..)) {
                     return move_new(from, to);
                 }
-                // Publish only after every child has been copied successfully.
+                // A half-copied folder looks real enough to ruin someone's afternoon;
+                // stage it privately and publish only when every child made it.
                 let stage = tempfile::Builder::new()
                     .prefix(".acky-copy-")
                     .tempdir_in(to.parent().unwrap())?;
@@ -222,6 +223,7 @@ impl Operation {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
+    // NOREPLACE closes the check-then-create race; "I checked a moment ago" is not a lock.
     Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
 }
 

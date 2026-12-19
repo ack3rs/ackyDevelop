@@ -44,6 +44,8 @@ impl Service {
         };
         let root = root.to_owned();
         std::thread::spawn(move || {
+            // Go may resolve modules or start a toolchain; none of that gets to
+            // hold up a keystroke.
             let mut cache: Option<BTreeMap<String, Vec<Member>>> = None;
             for (dir, path) in rx {
                 let entries = cache.get_or_insert_with(|| {

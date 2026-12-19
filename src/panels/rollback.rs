@@ -25,6 +25,8 @@ pub enum Answer {
 
 impl Ask {
     pub fn new(root: &Path, repo: &Repo, target: Target) -> Self {
+        // Compute the consequences before asking; a destructive button should
+        // not be a lucky dip.
         let wanted = target.clone();
         Self {
             root: root.to_path_buf(),

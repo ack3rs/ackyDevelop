@@ -38,7 +38,8 @@ pub fn show(
                 .show(ui, active)
                 .map(|path: PathBuf| Nav::Open { path, line: None });
         }
-        // Drawn by the app, which has what they need.
+        // These panels need workspace state owned by app.rs; duplicating that
+        // plumbing here buys only future confusion.
         SideTool::Commit | SideTool::Structure => {}
         SideTool::Bookmarks => return bookmarks::show(ui, marks),
     }

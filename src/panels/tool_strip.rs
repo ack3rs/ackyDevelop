@@ -53,7 +53,8 @@ pub fn show_right(ui: &mut Ui, toasts: &mut Toasts, plugins: &[PluginRow]) -> Op
         toasts.bell(ui);
         egui::ScrollArea::vertical()
             .id_salt("pinned_plugins")
-            // A bar would cover the icons.
+            // A scrollbar would sit on top of the buttons; users already have
+            // enough tiny targets.
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(ui, |ui| {
                 for row in plugins.iter().filter(|p| p.pinned) {

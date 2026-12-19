@@ -35,7 +35,8 @@ pub fn show_floating(
 pub fn show(ui: &mut Ui, term: &mut TerminalPanel, settings: &Settings) {
     let ctx = ui.ctx().clone();
     let ts = &settings.terminal;
-    // Shells start on demand: the first time this panel is shown.
+    // Don't start a shell for every project the user merely opens; idle shells
+    // are still processes.
     term.ensure_started(&ctx, ts);
 
     // Session tabs and + are in the bottom strip (#49).

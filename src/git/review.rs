@@ -46,6 +46,8 @@ fn paths(bytes: &[u8]) -> impl Iterator<Item = PathBuf> + '_ {
 
 impl Comparison {
     pub fn load(top: &Path, left: &str, right: Option<&str>) -> Result<Self, String> {
+        // Resolve branch names once: a moving branch must not quietly rewrite
+        // the comparison mid-review.
         let nothing = || git(top, &["hash-object", "-t", "tree", "--stdin"]).map(text);
         let base = match revision(top, left) {
             _ if left == NO_FILE => nothing()?,
