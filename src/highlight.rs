@@ -33,6 +33,9 @@ pub enum Lang {
     Toml,
     Env,
     Make,
+    /// sh, bash and zsh scripts (#12).
+    Shell,
+    Python,
     Markdown,
     MarkdownInline,
     Plain,
@@ -68,6 +71,8 @@ impl Lang {
             "tmpl" | "gohtml" | "gotmpl" => Self::GoTemplate,
             "css" => Self::Css,
             "js" | "mjs" | "cjs" => Self::JavaScript,
+            "sh" | "bash" | "zsh" => Self::Shell,
+            "py" => Self::Python,
             _ => Self::Plain,
         }
     }
@@ -84,6 +89,8 @@ impl Lang {
             Self::Toml => "TOML",
             Self::Env => "Env",
             Self::Make => "Makefile",
+            Self::Shell => "Shell",
+            Self::Python => "Python",
             Self::Plain => "Plain Text",
         }
     }
@@ -165,6 +172,8 @@ struct Configs {
     html: HighlightConfiguration,
     css: HighlightConfiguration,
     js: HighlightConfiguration,
+    shell: HighlightConfiguration,
+    python: HighlightConfiguration,
 }
 
 impl Configs {
@@ -177,6 +186,8 @@ impl Configs {
             Lang::Html | Lang::GoTemplate => Some(&self.html),
             Lang::Css => Some(&self.css),
             Lang::JavaScript => Some(&self.js),
+            Lang::Shell => Some(&self.shell),
+            Lang::Python => Some(&self.python),
             Lang::Yaml => Some(&self.yaml),
             Lang::Toml => Some(&self.toml),
             Lang::Env | Lang::Make | Lang::Plain => None,
@@ -268,6 +279,18 @@ fn configs() -> &'static Configs {
             "javascript",
             tree_sitter_javascript::HIGHLIGHT_QUERY,
             tree_sitter_javascript::INJECTIONS_QUERY,
+        ),
+        shell: config(
+            tree_sitter_bash::LANGUAGE,
+            "bash",
+            tree_sitter_bash::HIGHLIGHT_QUERY,
+            "",
+        ),
+        python: config(
+            tree_sitter_python::LANGUAGE,
+            "python",
+            tree_sitter_python::HIGHLIGHTS_QUERY,
+            "",
         ),
     })
 }
@@ -363,6 +386,21 @@ mod tests {
         assert_eq!(Lang::GoTemplate.name(), "Go Template");
         assert_eq!(Lang::from_path(Path::new("site.CSS")), Lang::Css);
         assert_eq!(Lang::from_path(Path::new("README")), Lang::Plain);
+    }
+
+    #[test]
+    fn shell_and_python_are_coloured() {
+        assert_eq!(Lang::from_path(Path::new("run.sh")), Lang::Shell);
+        assert_eq!(Lang::from_path(Path::new("x.zsh")), Lang::Shell);
+        assert_eq!(Lang::from_path(Path::new("tool.py")), Lang::Python);
+        let sh = "if [ -n \"$x\" ]; then echo hi; fi # done";
+        assert_eq!(name_at(Lang::Shell, sh, "if"), Some("keyword"));
+        assert_eq!(name_at(Lang::Shell, sh, "\"$x"), Some("string"));
+        assert_eq!(name_at(Lang::Shell, sh, "# done"), Some("comment"));
+        let py = "def f():\n    return \"a\"  # hi\n";
+        assert_eq!(name_at(Lang::Python, py, "def"), Some("keyword"));
+        assert_eq!(name_at(Lang::Python, py, "\"a\""), Some("string"));
+        assert_eq!(name_at(Lang::Python, py, "# hi"), Some("comment"));
     }
 
     #[test]

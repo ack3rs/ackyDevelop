@@ -14,6 +14,7 @@ pub mod git_tool;
 pub mod merge;
 pub mod new_project;
 pub mod palette;
+pub mod plugin_editor;
 pub mod plugin_icons;
 pub mod plugin_settings;
 pub mod problems;

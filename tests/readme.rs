@@ -262,23 +262,24 @@ fn readme_pictures() {
     let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/screenshots");
     fs::create_dir_all(&to).unwrap();
     let mut others = Vec::new();
-    let mut editor = Editor::start_at("Developer/shop", FILES, true, |project| {
-        shop(project);
-        let dev = project.parent().unwrap();
-        let home = dev.parent().unwrap();
-        // A plain prompt: not this computer's name and its user's.
-        for profile in [".profile", ".bash_profile", ".bashrc"] {
-            fs::write(home.join(profile), "PS1='\\W $ '\n").unwrap();
-        }
-        others = other_projects(dev);
-        let mut recent: Vec<String> = others.iter().map(|p| p.display().to_string()).collect();
-        recent.insert(0, project.display().to_string());
-        fs::write(
-            config_dir(home).join("recent-projects.txt"),
-            recent.join("\n") + "\n",
-        )
-        .unwrap();
-    });
+    let mut editor =
+        Editor::start_with("Developer/shop", FILES, true, editor::PLUGINS, |project| {
+            shop(project);
+            let dev = project.parent().unwrap();
+            let home = dev.parent().unwrap();
+            // A plain prompt: not this computer's name and its user's.
+            for profile in [".profile", ".bash_profile", ".bashrc"] {
+                fs::write(home.join(profile), "PS1='\\W $ '\n").unwrap();
+            }
+            others = other_projects(dev);
+            let mut recent: Vec<String> = others.iter().map(|p| p.display().to_string()).collect();
+            recent.insert(0, project.display().to_string());
+            fs::write(
+                config_dir(home).join("recent-projects.txt"),
+                recent.join("\n") + "\n",
+            )
+            .unwrap();
+        });
     let shot = |editor: &mut Editor, name: &str| {
         std::thread::sleep(Duration::from_millis(500));
         editor.picture(&to.join(format!("{name}.png"))).unwrap();
@@ -353,6 +354,12 @@ fn readme_pictures() {
     // Git: the log.
     editor.run("view.git");
     shot(&mut editor, "git");
+    editor.run("view.git");
+
+    // The Plugin Editor, a Python script open.
+    editor.run("plugins.editor");
+    shot(&mut editor, "plugin-editor");
+    editor.run("file.close_tab");
 
     // Settings › Appearance.
     editor.run("app.settings");

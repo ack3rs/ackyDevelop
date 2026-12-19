@@ -50,6 +50,10 @@ brew install --cask ack3rs/tap/ackydevelop
 
 ![Typing “card” into Find in Files shows matches in the CSS and HTML templates](docs/screenshots/find-in-files.gif)
 
+**Plugin Editor**: your own commands for a file or the selected text, as scripts in any language (`#!`), each with a shortcut, file patterns, run on save, and a tool strip button in its own colour.
+
+![The Plugin Editor: a list of plugins and a Python script that formats JSON](docs/screenshots/plugin-editor.png)
+
 | Welcome | Git log |
 |---|---|
 | ![Welcome screen of recent projects with badges for problems, uncommitted files, ahead and behind, pull requests and issues](docs/screenshots/welcome.png) | ![Git log in the bottom panel with branch labels on each commit](docs/screenshots/git.png) |

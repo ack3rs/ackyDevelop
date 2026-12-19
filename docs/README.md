@@ -677,22 +677,54 @@ skipped. The magnifying glass at the top right offers all three.
 
 ## Plugins
 
-A **plugin** is a shell command that runs on the current file or the
-selected text (#40). Reformatting is one: **gofmt**, **goimports** and
+A **plugin** is a script that runs on the current file or the selected
+text (#40). Reformatting is one: **gofmt**, **goimports** and
 **prettier** are offered as examples.
 
-**Make one** in **Settings › Plugins**: a name; whether it works on the
-**File** or the **Selection**; the command (or a small script of several
-lines); optionally a shortcut (click the button and press the keys),
-"Only for" file patterns (`*.go, *.html`), and **Run on save**. Click the
-button before the name to choose an icon. Your plugins
-are kept in `settings.toml` and apply to every project. A project can
-share its own in `.acky/plugins.toml`, edited in the same page.
+![The Plugin Editor](screenshots/plugin-editor.png)
+
+**The Plugin Editor** (#12) is where they're made and changed. Open it with
+**Run › Plugin Editor…**, **Plugin Editor…** in the **⋮** menu, the command
+palette, or **Open Plugin Editor** in Settings › Plugins. It opens as an
+editor tab of its own, purple with a puzzle piece so it isn't taken for a
+file; it's remembered with your other tabs. On the Welcome screen,
+**Plugins** in the sidebar shows the same page with your plugins.
+
+- **The list** on the left has **Yours** (kept in `settings.toml`, for
+  every project) and the open project's (kept in its `.acky/plugins.toml`,
+  shared with the project's people). Each row says what it works on, its
+  file patterns, shortcut and whether it runs on save; type in **Search
+  plugins** to narrow it. Below: **+** for a new plugin (or one of the
+  examples), duplicate, delete, and **⋯** to import plugins from a TOML
+  file (they arrive switched off, for you to read first) or move one between
+  your list and the project's (not one with a key in its script, and not an
+  unapproved project's).
+- **The header** has the plugin's tile, its name (click to rename) and an
+  **Enabled** switch. A plugin that's switched off stays listed but
+  doesn't run, on save or otherwise. Click the tile to choose its
+  **colour** and **icon** (hover an icon for its name; the card under it
+  reminds you); the tool strip button uses both.
+- **The card** under it: **Runs on** File or Selection, a **Shortcut**
+  (click it and press the keys), **Only for** file patterns (`*.go`; click
+  **+**, type, press Enter; × removes one; none means any file), **Run on
+  save** and **Tool strip button**.
+- **The script** is edited in the real code editor, coloured for its
+  language. Changes are saved as you type. **$ Variables** lists what a
+  script gets, with their values right now, and inserts one at the caret.
+  The corner button gives the script the whole page.
+
+**`#!` picks the interpreter.** A script that starts with a `#!` line runs
+with that program, any program: `#!/usr/bin/env python3`, `#!/bin/bash`,
+`#!/usr/bin/env node`, `#!/usr/bin/env ruby`. The badge beside **Script**
+says which (green), or that it isn't installed (red, and the plugin can't
+run). Without a `#!` line it runs with `sh -c`, as a one-line command
+does. Plugins find what Homebrew installs (`/opt/homebrew/bin`,
+`/usr/local/bin`) even when ackyDevelop was opened from the Dock.
 
 **Run one** from the **⋮** menu at the top right, the command palette
-(⇧⌘P, by name; "Plugin" rows), or its shortcut. Tick **Show in right tool
-strip** to have a button for it below **Notifications** as well; if there are
-more than fit, scroll them. One that can't run now is greyed out and says why
+(⇧⌘P, by name; "Plugin" rows), or its shortcut. Switch on **Tool strip button** to have a button for it,
+in its colour, below **Notifications** as well; if there are more than fit,
+scroll them. One that can't run now is greyed out and says why
 ("Select some text first", "Only for *.go").
 
 - **On the file**, it's saved first (so the command sees what's on screen),
@@ -707,13 +739,14 @@ more than fit, scroll them. One that can't run now is greyed out and says why
 - Commands run in the project folder with `$FILE`, `$PROJECT`, `$LINE`
   (the caret's) and `$SELECTION`, one at a time. If one fails (non-zero
   exit, or it prints nothing usable), you get a message with its error
-  output and **nothing changes**. A command is ended after the **Plugin
+  output (a long one opens a bigger box, to read it) and **nothing changes**. A command is ended after the **Plugin
   timeout** (30 s by default, in Settings), or with **Stop** in the ⋮ menu.
 
 **Projects' plugins stay off until you approve them.** A project's
 `.acky/plugins.toml` can come from someone else's repository, and plugins
 run shell commands (some on save). So they're listed but disabled until you
-read them in Settings › Plugins and press **Approve these plugins**, and
+read them in the Plugin Editor (their tiles are dashed until then) and press
+**Approve these plugins**, and
 they're disabled again if the file changes. A plugin you edit yourself in
 an approved file stays approved. A plugin in the project with the same name
 as one of yours is shown as "name (project)". Keys and passwords never go

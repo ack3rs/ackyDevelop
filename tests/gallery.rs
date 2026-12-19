@@ -77,7 +77,9 @@ const PAGES: &[&str] = &[
 fn every_page() {
     let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/gallery");
     std::fs::create_dir_all(&to).unwrap();
-    let mut editor = Editor::start_after(FILES, true, |project| {
+    let mut editor = Editor::start_with("shop", FILES, true, editor::PLUGINS, |project| {
+        std::fs::create_dir_all(project.join(".acky")).unwrap();
+        std::fs::write(project.join(".acky/plugins.toml"), editor::PROJECT_PLUGINS).unwrap();
         let git = |args: &[&str]| {
             let who = ["-c", "user.name=Sam", "-c", "user.email=sam@example.com"];
             let mut git = Command::new("git");
@@ -126,6 +128,20 @@ fn every_page() {
     editor.run("go.command_palette");
     shot(&mut editor, "palette");
     editor.press("Escape");
+    editor.run("plugins.editor");
+    shot(&mut editor, "plugin-editor");
+    editor.click("Change the icon and colour");
+    shot(&mut editor, "plugin-editor-icons");
+    editor.press("Escape");
+    editor.click("prettier");
+    shot(&mut editor, "plugin-editor-patterns");
+    editor.click("Lint templates");
+    shot(&mut editor, "plugin-editor-review");
+    editor.click("Format JSON");
+    editor.click("$  Variables");
+    shot(&mut editor, "plugin-editor-variables");
+    editor.press("Escape");
+    editor.run("file.close_tab");
     let edit =
         json!({"path": "main.go", "old_text": "\"milk\", \"eggs\"", "new_text": "\"bread\""});
     std::thread::scope(|s| {

@@ -52,7 +52,7 @@ impl Mode {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Plugin {
     pub name: String,
@@ -73,6 +73,35 @@ pub struct Plugin {
     /// Show it in the right tool strip (#59).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// Off: listed, but it doesn't run, on save or otherwise (#12). Only
+    /// `enabled = false` is written.
+    #[serde(skip_serializing_if = "is_on")]
+    pub enabled: bool,
+    /// Its tile and tool strip colour by name (green, cyan, purple,
+    /// orange, red, pink); empty picks one from the name (#12).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub colour: String,
+}
+
+fn is_on(on: &bool) -> bool {
+    *on
+}
+
+impl Default for Plugin {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            mode: Mode::default(),
+            command: String::new(),
+            shortcut: String::new(),
+            files: String::new(),
+            on_save: false,
+            icon: String::new(),
+            pinned: false,
+            enabled: true,
+            colour: String::new(),
+        }
+    }
 }
 
 /// The shape of `.acky/plugins.toml`.
@@ -159,6 +188,21 @@ pub fn examples() -> Vec<Plugin> {
 
 // ---- the project's file --------------------------------------------------
 
+/// Plugins from a file you chose (#12): a project's plugins.toml, or a
+/// settings.toml with a `[[plugins]]` list.
+pub fn import(path: &Path) -> Result<Vec<Plugin>, String> {
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let text = std::fs::read_to_string(path).map_err(|e| format!("Couldn't open {name}: {e}"))?;
+    let file: ProjectFile =
+        toml::from_str(&text).map_err(|e| format!("Couldn't read {name}: {e}"))?;
+    if file.plugins.is_empty() {
+        return Err(format!("No plugins in {name}"));
+    }
+    Ok(file.plugins)
+}
+
 /// The project's plugins, and the file's text (what an approval is for).
 /// A missing file is no plugins; a broken one says why.
 pub fn load_project(root: &Path) -> (Vec<Plugin>, String, Option<String>) {
@@ -196,6 +240,84 @@ pub fn save_project(root: &Path, plugins: &[Plugin]) -> Result<String, String> {
     .map_err(|e| e.to_string())?;
     crate::project_dir::write_shared(&dir.join(PROJECT_FILE), &text)?;
     Ok(text)
+}
+
+// ---- the interpreter -----------------------------------------------------
+
+/// What runs a script (#12): the program its `#!` line names, or `sh`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Interpreter {
+    /// The program's name: `bash`, `python3`.
+    pub program: String,
+    /// How it's shown: "Bash", "Python 3".
+    pub label: String,
+    /// Where it is; None when it isn't installed.
+    pub path: Option<PathBuf>,
+    /// How to colour the script.
+    pub lang: crate::highlight::Lang,
+}
+
+/// The interpreter of `script`, from its first line.
+pub fn interpreter(script: &str) -> Interpreter {
+    let first = script.lines().next().unwrap_or("").trim_end_matches('\r');
+    let Some(line) = first.strip_prefix("#!") else {
+        return named("sh", Some(PathBuf::from("/bin/sh")));
+    };
+    let mut words = line.split_whitespace();
+    let Some(command) = words.next() else {
+        return named("sh", Some(PathBuf::from("/bin/sh")));
+    };
+    let base = command.rsplit('/').next().unwrap_or(command);
+    if base == "env" {
+        // `env [-S] [-u NAME] program args…`: the first word that isn't
+        // an option (or an option's value).
+        let mut program = None;
+        while let Some(word) = words.next() {
+            match word {
+                "-u" | "-P" => {
+                    words.next();
+                }
+                w if w.starts_with('-') || w.contains('=') => {}
+                w => {
+                    program = Some(w);
+                    break;
+                }
+            }
+        }
+        let program = program.unwrap_or("");
+        let path = std::env::split_paths(&crate::lsp::child_path())
+            .map(|d| d.join(program))
+            .find(|p| !program.is_empty() && executable(p));
+        return named(program, path);
+    }
+    let path = PathBuf::from(command);
+    named(base, executable(&path).then_some(path))
+}
+
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+fn named(program: &str, path: Option<PathBuf>) -> Interpreter {
+    use crate::highlight::Lang;
+    let (label, lang) = match program {
+        "sh" | "dash" => ("sh".to_owned(), Lang::Shell),
+        "bash" => ("Bash".to_owned(), Lang::Shell),
+        "zsh" => ("Zsh".to_owned(), Lang::Shell),
+        "python3" => ("Python 3".to_owned(), Lang::Python),
+        "python" => ("Python".to_owned(), Lang::Python),
+        "node" => ("Node".to_owned(), Lang::JavaScript),
+        "ruby" => ("Ruby".to_owned(), Lang::Plain),
+        "perl" => ("Perl".to_owned(), Lang::Plain),
+        other => (other.to_owned(), Lang::Plain),
+    };
+    Interpreter {
+        program: program.to_owned(),
+        label,
+        path,
+        lang,
+    }
 }
 
 // ---- running -------------------------------------------------------------
@@ -271,10 +393,31 @@ pub fn run(spec: Spec, wake: impl Fn() + Send + 'static) -> Running {
 fn execute(spec: &Spec, stop: &AtomicBool) -> Result<Output, String> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
-    let mut command = Command::new("sh");
+    // A `#!` script runs as a file, so the system starts its interpreter;
+    // anything else is a shell command. Either way with a PATH that has
+    // Homebrew's tools, which an app started from the Dock lacks.
+    let script = if spec.command.starts_with("#!") {
+        let found = interpreter(&spec.command);
+        if found.path.is_none() {
+            return Err(format!(
+                "{} isn't installed (not on your PATH)",
+                found.program
+            ));
+        }
+        Some(script_file(&spec.command).map_err(|e| format!("Couldn't write the script: {e}"))?)
+    } else {
+        None
+    };
+    let mut command = match &script {
+        Some(file) => Command::new(file),
+        None => {
+            let mut sh = Command::new("sh");
+            sh.arg("-c").arg(&spec.command);
+            sh
+        }
+    };
     command
-        .arg("-c")
-        .arg(&spec.command)
+        .env("PATH", crate::lsp::child_path())
         .current_dir(&spec.cwd)
         .envs(spec.env.iter().map(|(k, v)| (k, v)))
         .stdin(if spec.stdin.is_some() {
@@ -289,7 +432,7 @@ fn execute(spec: &Spec, stop: &AtomicBool) -> Result<Output, String> {
         .process_group(0);
     let mut child = command
         .spawn()
-        .map_err(|e| format!("Couldn't start the shell: {e}"))?;
+        .map_err(|e| format!("Couldn't start it: {e}"))?;
     let pid = child.id();
     // Feed stdin and read both outputs on their own threads, so a big
     // selection or a chatty command can't block each other.
@@ -373,6 +516,21 @@ fn execute(spec: &Spec, stop: &AtomicBool) -> Result<Output, String> {
     Ok(Output { stdout, stderr })
 }
 
+/// The script in a file only you can read and run, removed when dropped.
+/// Windows line endings become Unix ones: with a `\r` on the `#!` line the
+/// system looks for `/bin/bash\r`.
+fn script_file(text: &str) -> std::io::Result<tempfile::TempPath> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut file = tempfile::Builder::new()
+        .prefix("acky-plugin-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempfile()?;
+    file.write_all(text.replace("\r\n", "\n").as_bytes())?;
+    file.flush()?;
+    // Closed before it runs: a file open for writing can't be executed.
+    Ok(file.into_temp_path())
+}
+
 /// The last `lines` lines of `text`.
 fn tail(text: &str, lines: usize) -> String {
     let all: Vec<&str> = text.lines().collect();
@@ -415,6 +573,28 @@ pub fn minimal_edit(old: &str, new: &str) -> Option<(Range<usize>, String)> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn plugins_are_imported_from_a_project_file_or_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plugins.toml");
+        std::fs::write(
+            &file,
+            "theme = \"x\"\n[[plugins]]\nname = \"Tidy\"\ncommand = \"cat\"\n",
+        )
+        .unwrap();
+        let got = import(&file).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].name, "Tidy");
+        std::fs::write(&file, "nonsense = [").unwrap();
+        assert!(
+            import(&file)
+                .unwrap_err()
+                .starts_with("Couldn't read plugins.toml")
+        );
+        std::fs::write(&file, "theme = \"x\"\n").unwrap();
+        assert_eq!(import(&file).unwrap_err(), "No plugins in plugins.toml");
+    }
     use super::*;
 
     fn spec(command: &str, stdin: Option<&str>, timeout_ms: u64) -> Spec {
@@ -609,5 +789,78 @@ mod tests {
         .unwrap();
         let (none, _, error) = load_project(dir.path());
         assert!(none.is_empty() && error.unwrap().contains("plugins.toml"));
+    }
+
+    #[test]
+    fn plugins_are_on_unless_switched_off() {
+        let old: ProjectFile =
+            toml::from_str("[[plugins]]\nname = \"a\"\ncommand = \"cat\"\n").unwrap();
+        assert!(old.plugins[0].enabled);
+        assert!(Plugin::default().enabled);
+        let on = toml::to_string(&ProjectFile {
+            plugins: vec![Plugin {
+                name: "a".into(),
+                ..Plugin::default()
+            }],
+        })
+        .unwrap();
+        assert!(!on.contains("enabled"));
+        let off = toml::to_string(&ProjectFile {
+            plugins: vec![Plugin {
+                enabled: false,
+                ..Plugin::default()
+            }],
+        })
+        .unwrap();
+        assert!(off.contains("enabled = false"));
+    }
+
+    #[test]
+    fn interpreters_come_from_the_first_line() {
+        assert_eq!(interpreter("cat").label, "sh");
+        assert_eq!(interpreter("#!/bin/bash\ncat").label, "Bash");
+        assert_eq!(
+            interpreter("#!/usr/bin/env python3\nimport sys").label,
+            "Python 3"
+        );
+        assert_eq!(interpreter("#!/usr/bin/env node\n").label, "Node");
+        assert!(interpreter("#!/bin/sh\n").path.is_some());
+        assert!(
+            interpreter("#!/usr/bin/env no-such-interpreter-acky\n")
+                .path
+                .is_none()
+        );
+        assert!(interpreter("#!/no/such/bash\n").path.is_none());
+    }
+
+    #[test]
+    fn interpreters_are_read_from_awkward_lines() {
+        assert_eq!(
+            interpreter("#!/usr/bin/env -S python3 -u\r\nx").program,
+            "python3"
+        );
+        assert_eq!(interpreter("#!  /bin/bash   \n").program, "bash");
+        assert_eq!(interpreter("#!/bin/bash -e\n").program, "bash");
+        assert_eq!(interpreter("#!/bin/bash -e\n").label, "Bash");
+    }
+
+    #[test]
+    fn a_hash_bang_script_runs_with_its_interpreter() {
+        // [[ ]] is bash's, not sh's: it ran with bash.
+        let out = run_now(spec(
+            "#!/bin/bash\nread x\nif [[ $x == a ]]; then echo yes; fi",
+            Some("a\n"),
+            5000,
+        ))
+        .unwrap();
+        assert_eq!(out.stdout, "yes\n");
+        let err = run_now(spec("#!/usr/bin/env no-such-acky\necho", None, 5000)).unwrap_err();
+        assert!(err.contains("no-such-acky isn't installed"), "{err}");
+    }
+
+    #[test]
+    fn a_script_with_windows_line_endings_runs() {
+        let out = run_now(spec("#!/bin/bash\r\necho yes\r\n", None, 5000)).unwrap();
+        assert_eq!(out.stdout, "yes\n");
     }
 }

@@ -240,10 +240,10 @@ pub fn show_workspace(
                     action = Some(Action::StopPlugin);
                 }
                 if ui
-                    .button(format!("{}  Plugin Settings…", icon::GEAR))
+                    .button(format!("{}  Plugin Editor…", icon::PUZZLE_PIECE))
                     .clicked()
                 {
-                    action = Some(Action::PluginSettings);
+                    action = Some(Action::PluginEditor);
                 }
             });
             response.on_hover_text("Plugins: shell commands on the file or the selection");

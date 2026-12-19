@@ -31,7 +31,9 @@ fn marks(lang: Lang) -> Option<Marks> {
     let block = |open, close, end| Some(Marks { open, close, end });
     match lang {
         Lang::Go | Lang::JavaScript => Some(to_line_end("//")),
-        Lang::Yaml | Lang::Toml | Lang::Env | Lang::Make => Some(to_line_end("#")),
+        Lang::Yaml | Lang::Toml | Lang::Env | Lang::Make | Lang::Shell | Lang::Python => {
+            Some(to_line_end("#"))
+        }
         Lang::Css => block("/*", "*/", "*/"),
         Lang::Html | Lang::Markdown | Lang::MarkdownInline => block("<!--", "-->", "-->"),
         // An HTML comment would still run the actions inside it.

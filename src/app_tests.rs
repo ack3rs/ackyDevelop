@@ -5042,16 +5042,14 @@ fn the_edit_menus_line_commands_change_the_file() {
 }
 
 #[test]
-fn plugins_on_the_welcome_screen_opens_their_settings() {
+fn plugins_on_the_welcome_screen_shows_the_plugin_editor() {
     let mut h = Harness::new("welcome-plugins");
     h.app.handle(&h.ctx.clone(), Action::CloseProject);
     h.frame(vec![]);
     h.click("Plugins");
-    assert!(h.app.settings_ui.open);
-    assert_eq!(
-        h.app.settings_ui.pane(),
-        crate::panels::settings_window::Pane::Plugins
-    );
+    h.settle();
+    assert!(!h.app.settings_ui.open);
+    assert!(h.has_label_text("Yours"), "the page, in the main area");
 }
 
 /// Text in the app that promised something "with #17" outlived #17.
@@ -5903,6 +5901,362 @@ mod plugin_tests {
     }
 
     #[test]
+    fn a_switched_off_plugin_does_not_run_and_says_why() {
+        let mut h = Harness::new("plugin-off");
+        h.app.settings.plugins = vec![
+            Plugin {
+                enabled: false,
+                pinned: true,
+                ..plugin("Wrap", Mode::Selection, "echo hi")
+            },
+            Plugin {
+                enabled: false,
+                on_save: true,
+                ..plugin("Sign", Mode::File, "echo '// signed' >> \"$FILE\"")
+            },
+        ];
+        h.select(8..12);
+        assert_eq!(
+            h.reason("Wrap", false).as_deref(),
+            Some("Switched off in the Plugin Editor")
+        );
+        let settings = h.app.settings.clone();
+        let rows = h.ws().plugin_rows(&settings);
+        assert!(rows.iter().all(|r| !r.pinned), "no tool strip button");
+        h.run_plugin(id("Wrap"));
+        assert!(h.ws().plugins.running().is_none(), "it didn't start");
+        assert_eq!(h.doc_text(), "package main\n");
+        // Not on save either.
+        h.app.queue(Cmd::Save);
+        h.frame(vec![]);
+        assert!(h.ws().plugins.running().is_none());
+        assert_eq!(
+            std::fs::read_to_string(h.dir.join("main.go")).unwrap(),
+            "package main\n"
+        );
+    }
+
+    #[test]
+    fn a_script_whose_interpreter_is_missing_is_greyed_out() {
+        let mut h = Harness::new("plugin-missing");
+        h.app.settings.plugins = vec![plugin(
+            "Gem",
+            Mode::Selection,
+            "#!/usr/bin/env no-such-acky\nputs 1",
+        )];
+        h.select(8..12);
+        assert_eq!(
+            h.reason("Gem", false).as_deref(),
+            Some("no-such-acky isn't installed (not on your PATH)")
+        );
+    }
+
+    fn tabs_named(h: &mut Harness, title: &str) -> usize {
+        h.ws()
+            .editor
+            .docs
+            .iter()
+            .filter(|d| d.title() == title)
+            .count()
+    }
+
+    #[test]
+    fn the_plugin_editor_opens_as_a_tab_of_its_own() {
+        let mut h = Harness::new("plugin-editor-tab");
+        h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
+        h.app.queue(Cmd::PluginEditor);
+        h.settle();
+        h.settle();
+        let ws = h.ws();
+        let active = &ws.editor.docs[ws.editor.active];
+        assert!(active.is_plugin_editor());
+        assert_eq!(active.title(), "Plugin Editor");
+        assert!(ws.editor.active_doc().is_none(), "not a file");
+        assert!(h.has_button("Wrap"), "the list shows your plugins");
+        // Again, from the ⋮ menu's action: the same tab.
+        let main = h.dir.join("main.go");
+        h.ws().editor.open(&main);
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        assert_eq!(tabs_named(&mut h, "Plugin Editor"), 1);
+        let active = h.ws().editor.active;
+        assert!(h.ws().editor.docs[active].is_plugin_editor());
+        // ⌘W closes it.
+        h.app.queue(Cmd::CloseTab);
+        h.settle();
+        assert_eq!(tabs_named(&mut h, "Plugin Editor"), 0);
+    }
+
+    #[test]
+    fn a_variable_is_inserted_at_the_caret() {
+        let mut h = Harness::new("plugin-editor-vars");
+        h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        h.click("$  Variables");
+        h.settle();
+        h.click("$FILE");
+        h.settle();
+        assert_eq!(h.app.settings.plugins[0].command, "$FILEcat");
+        assert_eq!(
+            h.ws().plugin_page.script_text().as_deref(),
+            Some("$FILEcat")
+        );
+    }
+
+    #[test]
+    fn switching_a_plugin_off_in_the_editor_saves_it() {
+        let mut h = Harness::new("plugin-editor-switch");
+        h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        let switch = h.node_with_text("Enabled").expect("the switch");
+        h.press_node(switch);
+        assert!(!h.app.settings.plugins[0].enabled);
+    }
+
+    #[test]
+    fn a_plugins_colour_is_chosen_with_its_icon_and_shown_in_the_strip() {
+        let mut h = Harness::new("plugin-editor-colour");
+        let mut p = plugin("Wrap", Mode::Selection, "cat");
+        p.pinned = true;
+        h.app.settings.plugins = vec![p];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        h.click("Change the icon and colour");
+        h.click("Colour: Pink");
+        assert_eq!(h.app.settings.plugins[0].colour, "pink");
+        let settings = h.app.settings.clone();
+        let rows = h.ws().plugin_rows(&settings);
+        assert_eq!(rows[0].colour, crate::theme::c().pink);
+    }
+
+    #[test]
+    fn file_patterns_are_added_and_removed_and_the_page_stays_usable() {
+        let mut h = Harness::new("plugin-editor-patterns");
+        let mut p = plugin("prettier", Mode::File, "prettier --write \"$FILE\"");
+        p.files = "*.css".into();
+        h.app.settings.plugins = vec![p];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        // Enter adds it.
+        h.click("Add a pattern");
+        h.type_line("*.html");
+        h.settle();
+        assert_eq!(h.app.settings.plugins[0].files, "*.css, *.html");
+        // Leaving the field adds it too, and the rest of the page still works.
+        h.click("Add a pattern");
+        h.type_text("*.js");
+        h.press(Key::Tab, Modifiers::NONE);
+        let pin = h.node_with_text("Tool strip button").expect("the switch");
+        h.press_node(pin);
+        h.settle();
+        assert!(h.app.settings.plugins[0].pinned, "the switch still works");
+        assert_eq!(h.app.settings.plugins[0].files, "*.css, *.html, *.js");
+        // Escape drops it.
+        h.click("Add a pattern");
+        h.type_text("*.md");
+        h.press(Key::Escape, Modifiers::NONE);
+        h.settle();
+        assert_eq!(h.app.settings.plugins[0].files, "*.css, *.html, *.js");
+        h.click("Remove *.html");
+        assert_eq!(h.app.settings.plugins[0].files, "*.css, *.js");
+    }
+
+    #[test]
+    fn a_search_that_hides_the_selected_plugin_moves_the_selection() {
+        use crate::panels::plugin_editor::Pick;
+        let mut h = Harness::new("plugin-editor-search");
+        h.app.settings.plugins = vec![
+            plugin("Wrap", Mode::Selection, "cat"),
+            plugin("gofmt", Mode::File, "true"),
+        ];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        h.click("gofmt");
+        assert_eq!(
+            h.ws().plugin_page.selected,
+            Some(Pick {
+                project: false,
+                index: 1
+            })
+        );
+        h.ws().plugin_page.query = "wra".into();
+        h.settle();
+        assert_eq!(
+            h.ws().plugin_page.selected,
+            Some(Pick {
+                project: false,
+                index: 0
+            })
+        );
+        h.ws().plugin_page.query = "nothing like it".into();
+        h.settle();
+        assert_eq!(
+            h.ws().plugin_page.selected,
+            None,
+            "nothing to edit or delete"
+        );
+        h.click("Delete");
+        assert_eq!(h.app.settings.plugins.len(), 2);
+    }
+
+    #[test]
+    fn an_edit_does_not_write_over_a_plugin_file_changed_on_disk() {
+        let mut h = Harness::new("plugin-editor-clobber");
+        let dir = h.dir.clone();
+        crate::plugins::save_project(&dir, &[plugin("tidy", Mode::File, "echo one")]).unwrap();
+        h.app
+            .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+        h.frame(vec![]);
+        h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
+        h.settle();
+        // A pull lands, then a keystroke before the file is reread.
+        crate::plugins::save_project(&dir, &[plugin("tidy", Mode::File, "echo two")]).unwrap();
+        h.ws().plugins.project[0].command = "echo mine".into();
+        h.settle();
+        let (on_disk, _, _) = crate::plugins::load_project(&dir);
+        assert_eq!(on_disk[0].command, "echo two", "the pull is kept");
+        assert_eq!(h.ws().plugins.project[0].command, "echo two", "and shown");
+    }
+
+    #[test]
+    fn a_plugin_with_a_secret_is_not_moved_into_the_project() {
+        let mut h = Harness::new("plugin-editor-move");
+        let name = h.ws().project.name.clone();
+        h.app.settings.plugins = vec![plugin("deploy", Mode::File, "API_KEY=abc123 ./deploy")];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        h.click(egui_phosphor::regular::DOTS_THREE);
+        h.click(&format!("Move to {name}"));
+        h.settle();
+        assert_eq!(h.app.settings.plugins.len(), 1, "still yours");
+        assert!(h.ws().plugins.project.is_empty());
+    }
+
+    #[test]
+    fn recording_a_shortcut_in_use_records_it_rather_than_running_it() {
+        let mut h = Harness::new("plugin-editor-record");
+        let mut shout = plugin("Shout", Mode::Selection, "tr a-z A-Z");
+        shout.shortcut = "Ctrl+Alt+T".into();
+        h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat"), shout];
+        let main = h.dir.join("main.go");
+        h.ws().editor.open(&main);
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        h.click("None");
+        let keys = Modifiers {
+            ctrl: true,
+            alt: true,
+            ..Modifiers::NONE
+        };
+        h.press(Key::T, keys);
+        h.settle();
+        assert!(h.ws().plugins.running().is_none(), "Shout didn't run");
+        let recorded = crate::commands::egui_shortcut(&h.app.settings.plugins[0].shortcut);
+        assert_eq!(recorded, crate::commands::egui_shortcut("Ctrl+Alt+T"));
+        assert!(
+            h.nodes.iter().any(|(_, n)| n
+                .label()
+                .or(n.value())
+                .is_some_and(|l| l.contains("“Shout” already uses"))),
+            "and it says who else has it"
+        );
+    }
+
+    #[test]
+    fn the_page_says_how_to_change_the_icon_and_colour() {
+        let mut h = Harness::new("plugin-editor-look-note");
+        h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        assert!(h.nodes.iter().any(|(_, n)| {
+            n.label()
+                .or(n.value())
+                .is_some_and(|l| l.contains("Click the tile to change its icon and colour"))
+        }));
+    }
+
+    #[test]
+    fn the_open_script_follows_the_file_changing_on_disk() {
+        let mut h = Harness::new("plugin-editor-disk");
+        let dir = h.dir.clone();
+        crate::plugins::save_project(&dir, &[plugin("tidy", Mode::File, "echo one")]).unwrap();
+        h.app
+            .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+        h.frame(vec![]);
+        h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        h.click("tidy");
+        h.settle();
+        assert_eq!(
+            h.ws().plugin_page.script_text().as_deref(),
+            Some("echo one")
+        );
+        crate::plugins::save_project(&dir, &[plugin("tidy", Mode::File, "echo two")]).unwrap();
+        h.wait(3.0);
+        h.settle();
+        assert_eq!(
+            h.ws().plugin_page.script_text().as_deref(),
+            Some("echo two")
+        );
+        h.wait(3.0);
+        h.settle();
+        let (on_disk, _, _) = crate::plugins::load_project(&dir);
+        assert_eq!(on_disk[0].command, "echo two", "not written back");
+    }
+
+    #[test]
+    fn the_welcome_screen_edits_your_plugins() {
+        let mut h = Harness::new("plugin-editor-welcome");
+        let dir = h.dir.clone();
+        crate::plugins::save_project(&dir, &[plugin("theirs", Mode::File, "true")]).unwrap();
+        h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
+        let ctx = h.ctx.clone();
+        h.app.handle(&ctx, Action::CloseProject);
+        h.settle();
+        assert!(matches!(h.app.screen, Screen::Welcome(_)));
+        h.app.handle(&ctx, Action::PluginEditor);
+        h.settle();
+        h.settle();
+        assert!(!h.app.settings_ui.open, "the page, not Settings");
+        assert!(h.has_label_text("Yours"));
+        assert!(h.has_button("Wrap"));
+        assert!(!h.has_button("theirs"), "no project here");
+        let name = h.node_with_text("Wrap").unwrap();
+        h.press_node(name);
+        h.click("Duplicate");
+        h.settle();
+        let names: Vec<_> = h
+            .app
+            .settings
+            .plugins
+            .iter()
+            .map(|p| p.name.clone())
+            .collect();
+        assert_eq!(names, ["Wrap", "Wrap copy"]);
+        // Projects takes you back.
+        h.click("Projects");
+        h.settle();
+        assert!(!h.has_button("Wrap copy"));
+    }
+
+    #[test]
+    fn the_plugin_editor_tab_is_remembered() {
+        let mut h = Harness::new("plugin-editor-session");
+        let dir = h.dir.clone();
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        let ctx = h.ctx.clone();
+        h.app.handle(&ctx, Action::CloseProject);
+        h.frame(vec![]);
+        h.app.handle(&ctx, Action::OpenProject(dir.clone()));
+        h.frame(vec![]);
+        assert_eq!(tabs_named(&mut h, "Plugin Editor"), 1);
+    }
+
+    #[test]
     fn a_selection_plugin_wraps_the_text_in_one_undo_step() {
         let mut h = Harness::new("plugin-wrap");
         h.app.settings.plugins = vec![plugin(
@@ -6120,7 +6474,7 @@ mod plugin_tests {
         // Listed, but off, and you're told once.
         assert_eq!(
             h.reason("tidy", true).as_deref(),
-            Some("Not approved yet: review it in Settings › Plugins")
+            Some("Not approved yet: review it in the Plugin Editor")
         );
         h.run_plugin(id_project("tidy"));
         assert!(h.ws().plugins.running().is_none(), "it didn't start");
@@ -6151,10 +6505,7 @@ mod plugin_tests {
         );
 
         // Approve (the Settings button), and it works.
-        h.app
-            .settings_ui
-            .requests
-            .push(crate::panels::settings_window::Request::ApprovePlugins);
+        h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
         h.frame(vec![]);
         assert_eq!(h.reason("tidy", true), None);
 
@@ -6172,15 +6523,12 @@ mod plugin_tests {
         }
         assert_eq!(
             h.reason("tidy", true).as_deref(),
-            Some("Not approved yet: review it in Settings › Plugins"),
+            Some("Not approved yet: review it in the Plugin Editor"),
             "a changed file needs approving again"
         );
 
         // Approved again, then edited in Settings: still approved.
-        h.app
-            .settings_ui
-            .requests
-            .push(crate::panels::settings_window::Request::ApprovePlugins);
+        h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
         h.frame(vec![]);
         assert_eq!(h.reason("tidy", true), None);
         h.ws().plugins.project[0].command = "echo mine".into();
@@ -6237,7 +6585,7 @@ mod plugin_tests {
         // Click ⋮ as a screen reader would.
         h.click(egui_phosphor::regular::DOTS_THREE_VERTICAL);
         h.frame(vec![]);
-        for label in ["gofmt", "Wrap", "Plugin Settings…"] {
+        for label in ["gofmt", "Wrap", "Plugin Editor…"] {
             assert!(
                 h.nodes
                     .iter()
@@ -6355,10 +6703,7 @@ mod plugin_tests {
         h.click("tidy");
         assert!(h.ws().plugins.running().is_none());
         assert_eq!(h.doc_text(), "package main\n");
-        h.app
-            .settings_ui
-            .requests
-            .push(crate::panels::settings_window::Request::ApprovePlugins);
+        h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
         h.frame(vec![]);
         h.frame(vec![]);
         assert!(!in_strip(&h, "tidy").unwrap().1);

@@ -59,7 +59,9 @@ pub fn show_right(ui: &mut Ui, toasts: &mut Toasts, plugins: &[PluginRow]) -> Op
                 for row in plugins.iter().filter(|p| p.pinned) {
                     ui.add_enabled_ui(row.reason.is_none(), |ui| {
                         let glyph = plugin_icons::glyph(&row.icon);
-                        let button = widgets::icon_button(ui, glyph, false, &row.label);
+                        let colour = row.reason.is_none().then_some(row.colour);
+                        let button =
+                            widgets::icon_button_coloured(ui, glyph, false, &row.label, colour);
                         let button = match &row.reason {
                             Some(why) => {
                                 button.on_disabled_hover_text(format!("{}\n{why}", row.label))

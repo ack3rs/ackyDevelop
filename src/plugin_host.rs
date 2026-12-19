@@ -27,6 +27,8 @@ pub struct PluginRow {
     /// The icon's name, and whether it's in the right strip (#59).
     pub icon: String,
     pub pinned: bool,
+    /// Its colour in the strip (#12).
+    pub colour: egui::Color32,
 }
 
 /// A plugin that's running.
@@ -140,11 +142,23 @@ impl Workspace {
         project: bool,
         settings: &Settings,
     ) -> Result<(), String> {
+        if !plugin.enabled {
+            return Err("Switched off in the Plugin Editor".into());
+        }
         if project && !self.plugins_approved(settings) {
-            return Err("Not approved yet: review it in Settings › Plugins".into());
+            return Err("Not approved yet: review it in the Plugin Editor".into());
         }
         if plugin.command.trim().is_empty() {
             return Err("It has no command yet".into());
+        }
+        if plugin.command.starts_with("#!") {
+            let found = crate::plugins::interpreter(&plugin.command);
+            if found.path.is_none() {
+                return Err(format!(
+                    "{} isn't installed (not on your PATH)",
+                    found.program
+                ));
+            }
         }
         if self.plugins.run.is_some() {
             return Err("Another plugin is running".into());
@@ -191,7 +205,8 @@ impl Workspace {
                     shortcut: p.shortcut.clone(),
                     reason: self.availability(p, project, settings).err(),
                     icon: p.icon.clone(),
-                    pinned: p.pinned,
+                    pinned: p.pinned && p.enabled,
+                    colour: crate::panels::plugin_editor::plugin_colour(p),
                 });
             }
         }
@@ -340,7 +355,7 @@ impl Workspace {
                     continue;
                 }
                 for p in list {
-                    if p.on_save && p.mode == Mode::File && p.applies_to(&path) {
+                    if p.enabled && p.on_save && p.mode == Mode::File && p.applies_to(&path) {
                         wanted.push((
                             Id {
                                 project,
@@ -456,6 +471,22 @@ impl Workspace {
         // so by editing one plugin in it, since the others may not have
         // been read.
         if self.plugins.project != self.plugins.saved {
+            // Changed on disk since it was read (a pull, an edit in a tab):
+            // take that, rather than write this older list over it.
+            let (on_disk, text, error) = plugins::load_project(&self.project.path);
+            if text != self.plugins.text {
+                self.plugins.project = on_disk.clone();
+                self.plugins.saved = on_disk;
+                self.plugins.text = text;
+                self.plugins.error = error;
+                self.plugins.checked = now;
+                self.toasts.error(
+                    "Project plugins changed on disk",
+                    ".acky/plugins.toml was changed elsewhere, so your last edit to it wasn't \
+                     saved. It shows the new file now.",
+                );
+                return;
+            }
             let was_approved = self.plugins_approved(settings);
             match plugins::save_project(&self.project.path, &self.plugins.project) {
                 Ok(text) => {
@@ -490,7 +521,7 @@ impl Workspace {
             self.plugins.notified = true;
             self.toasts.success(
                 "This project has plugins",
-                "They're in .acky/plugins.toml and stay off until you approve them: Settings › Plugins.",
+                "They're in .acky/plugins.toml and stay off until you approve them in the Plugin Editor (Run › Plugin Editor…).",
             );
         }
     }

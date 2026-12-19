@@ -156,15 +156,6 @@ pub fn workspace_corners(side: bool, bottom: bool) -> (Corners, Corners, Corners
     (side_panel, editor, bottom_panel)
 }
 
-/// A rounded, outlined group of rows (Settings rows, welcome project lists).
-pub fn group() -> egui::Frame {
-    egui::Frame::new()
-        .fill(c().group_bg)
-        .stroke(Stroke::new(1.0, c().hairline))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(14, 2))
-}
-
 /// Plain frame in the window background colour (title bar, strips, status bar).
 pub fn chrome() -> egui::Frame {
     egui::Frame::new().fill(c().window_bg)

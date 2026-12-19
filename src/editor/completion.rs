@@ -109,6 +109,8 @@ impl CompletionProvider for Local {
             | Lang::Toml
             | Lang::Env
             | Lang::Make
+            | Lang::Shell
+            | Lang::Python
             | Lang::Markdown
             | Lang::MarkdownInline
             | Lang::Plain => {}

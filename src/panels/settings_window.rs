@@ -10,7 +10,6 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 
-pub use super::plugin_settings::ProjectPlugins;
 use crate::design;
 use crate::settings::{BUNDLED_FONT, DEFAULT_THEME, Palette, Settings};
 use crate::theme;
@@ -194,8 +193,8 @@ pub enum Request {
     EditFile,
     /// Read settings.toml again.
     Reload,
-    /// Approve the open project's plugins as they are (#40).
-    ApprovePlugins,
+    /// Close Settings and show the Plugin Editor (#12).
+    OpenPluginEditor,
     /// Open a web page.
     OpenUrl(&'static str),
 }
@@ -229,12 +228,7 @@ pub fn viewport_id() -> ViewportId {
 const CLOSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::W);
 
 /// Show the window while `state.open`. Call every frame from the main window.
-pub fn show(
-    ctx: &egui::Context,
-    state: &mut SettingsUi,
-    settings: &mut Settings,
-    mut project: Option<ProjectPlugins>,
-) {
+pub fn show(ctx: &egui::Context, state: &mut SettingsUi, settings: &mut Settings) {
     if !state.open {
         state.frames = 0;
         state.focused = false;
@@ -299,7 +293,7 @@ pub fn show(
                     .fill(theme::c().island_bg)
                     .inner_margin(Margin::symmetric(design::PAGE_MARGIN as i8, 10)),
             )
-            .show(ui, |ui| content(ui, state, settings, project.as_mut()));
+            .show(ui, |ui| content(ui, state, settings));
     });
 }
 
@@ -318,12 +312,7 @@ fn sidebar(ui: &mut Ui, state: &mut SettingsUi) {
     }
 }
 
-fn content(
-    ui: &mut Ui,
-    state: &mut SettingsUi,
-    settings: &mut Settings,
-    project: Option<&mut ProjectPlugins>,
-) {
+fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
     let query = state.search.trim().to_lowercase();
     let searching = !query.is_empty();
 
@@ -378,18 +367,12 @@ fn content(
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
-            // The plugin cards (#40), above the page's rows.
+            // What plugins are, and the way to the Plugin Editor (#12).
+            if !searching && state.pane == Pane::Plugins && super::plugin_settings::section(ui) {
+                state.requests.push(Request::OpenPluginEditor);
+            }
             if !searching && state.pane == Pane::Plugins {
-                let mut asks = Vec::new();
-                super::plugin_settings::section(ui, settings, project, &mut asks);
                 ui.add_space(14.0);
-                for ask in asks {
-                    match ask {
-                        super::plugin_settings::Ask::ApproveProject => {
-                            state.requests.push(Request::ApprovePlugins)
-                        }
-                    }
-                }
             }
             if !searching && state.pane == Pane::About {
                 about_header(ui, state);
