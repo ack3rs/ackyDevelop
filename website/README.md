@@ -36,16 +36,6 @@ Stills become WebP at web sizes. The animated GIFs are copied as they are, along
 make website-deploy     # or: website/deploy.sh [-y] [--force]
 ```
 
-The `acky-com` Cloudflare Worker serves all of www.acky.com from the acky.com repo (`/Users/ackers/Dropbox/Projects/ack3rs/acky.com`; set `ACKY_COM` to use another path). The deploy script:
+Set `ACKY_SITE` in your environment to the site's repo first. The script copies `public/` into it, shows what changed and asks before deploying (`-y` skips the question; `--force` deploys even when nothing changed). It refuses if the site's repo has other uncommitted changes, because those would go live too.
 
-1. Refuses to run if acky.com has uncommitted changes to anything other than these files. Wrangler uploads the whole of `acky.com/public`, so those changes would go live too.
-2. Copies `public/` into `acky.com/public`, with `ackydevelop.html` renamed to the extensionless `ackydevelop`, and shows what changed. If nothing changed it stops there (`--force` deploys anyway).
-3. Asks before deploying (`-y` skips the question), then runs acky.com's `deploy.sh` (`wrangler deploy`). Wrangler must be logged in to the Cloudflare account.
-4. Commits the copied files in acky.com, naming the ackyDevelop commit they came from.
-
-This repo is now the source of the page. Don't edit `public/ackydevelop` in acky.com: the next deploy from here overwrites it.
-
-Things the script doesn't do:
-
-- **Removing a file**: deleting a file here doesn't delete it from acky.com. Delete it there too (`git rm`) before deploying.
-- **A file with no extension**: the page is the only extensionless file. Any other would need a Content-Type in `acky.com/public/_headers`, so the script refuses such a file.
+Don't edit the page in the site's repo: the next deploy from here overwrites it. Deleting a file here doesn't delete it there.
