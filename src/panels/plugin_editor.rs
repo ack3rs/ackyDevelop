@@ -80,6 +80,8 @@ pub struct PluginEditor {
     pattern: Option<String>,
     /// The pattern field has just opened: focus it.
     pattern_opened: bool,
+    /// The plugin shown last frame.
+    shown: Option<Pick>,
 }
 
 impl PluginEditor {
@@ -223,6 +225,22 @@ fn unique_name(list: &[Plugin], wanted: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Add plugins from a file you chose (#12): switched off, since you haven't
+/// read them yet (the file may come from anyone's repository), and renamed
+/// where a name is taken, as plugins are run by name. Returns how many.
+pub fn add_imported(mine: &mut Vec<Plugin>, imported: Vec<Plugin>) -> usize {
+    let n = imported.len();
+    for p in imported {
+        let name = unique_name(mine, &p.name);
+        mine.push(Plugin {
+            name,
+            enabled: false,
+            ..p
+        });
+    }
+    n
+}
+
 /// The whole page. Edits `mine` and the project's list in place.
 pub fn show(
     ui: &mut Ui,
@@ -243,11 +261,23 @@ pub fn show(
     if state.selected.is_some_and(|s| s.index >= len(s, &project)) {
         state.selected = None;
     }
-    if state.selected.is_none() {
-        state.selected = visible(mine, project.as_ref().map(|p| p.plugins.as_slice()), "")
-            .first()
-            .copied();
+    // Only what the list shows can be selected: a search that hides the
+    // selected plugin moves to the first it shows, or none (so Delete can't
+    // remove a plugin you can't see).
+    let shown = visible(
+        mine,
+        project.as_ref().map(|p| p.plugins.as_slice()),
+        &state.query,
+    );
+    if state.selected.is_none_or(|s| !shown.contains(&s)) {
+        state.selected = shown.first().copied();
     }
+    // A pattern half typed belongs to the plugin it was typed for.
+    if state.selected != state.shown {
+        state.pattern = None;
+        state.shown = state.selected;
+    }
+    let searching = !state.query.trim().is_empty();
     let c = theme::c();
     egui::Panel::left("plugin_editor_list")
         .exact_size(LIST_WIDTH)
@@ -272,6 +302,12 @@ pub fn show(
             );
             match state.selected {
                 Some(pick) => detail(ui, state, pick, mine, project.as_mut(), vars, &mut asks),
+                None if searching => {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(ui.available_height() / 3.0);
+                        ui.label(widgets::dim("No plugins match your search"));
+                    });
+                }
                 None => empty(ui, mine, state),
             }
         });
@@ -596,7 +632,31 @@ fn toolbar(
                 } else {
                     format!("Move to {}", p.name)
                 };
-                if ui.button(label).clicked() {
+                let plugin = if pick.project {
+                    p.plugins.get(pick.index)
+                } else {
+                    mine.get(pick.index)
+                };
+                // Keys never go in .acky/; and a project's plugin you
+                // haven't approved doesn't become one of yours, unread.
+                let secret = !pick.project
+                    && plugin
+                        .is_some_and(|q| q.command.lines().any(crate::project_dir::sets_a_secret));
+                let why = if secret {
+                    Some(
+                        "Its script sets a key or password, and .acky/ may be committed. Read \
+                         secrets from the environment instead.",
+                    )
+                } else if pick.project && !p.approved {
+                    Some("Approve the project's plugins first")
+                } else {
+                    None
+                };
+                if ui
+                    .add_enabled(why.is_none(), egui::Button::new(label))
+                    .on_disabled_hover_text(why.unwrap_or_default())
+                    .clicked()
+                {
                     let (from, to): (&mut Vec<Plugin>, &mut Vec<Plugin>) = if pick.project {
                         (p.plugins, mine)
                     } else {
@@ -1475,6 +1535,26 @@ mod tests {
         );
         assert_eq!(visible(&mine, Some(&project), "zzz"), vec![]);
         assert_eq!(visible(&mine, None, "TID").len(), 2);
+    }
+
+    #[test]
+    fn imported_plugins_arrive_switched_off_with_names_of_their_own() {
+        let mut mine = vec![named("Tidy")];
+        let theirs = vec![
+            Plugin {
+                on_save: true,
+                ..named("Tidy")
+            },
+            named("Shout"),
+        ];
+        assert_eq!(add_imported(&mut mine, theirs), 2);
+        let names: Vec<&str> = mine.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Tidy", "Tidy 2", "Shout"]);
+        assert!(mine[0].enabled, "yours as they were");
+        assert!(
+            !mine[1].enabled && !mine[2].enabled,
+            "off until you've read them"
+        );
     }
 
     #[test]

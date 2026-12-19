@@ -516,20 +516,22 @@ fn execute(spec: &Spec, stop: &AtomicBool) -> Result<Output, String> {
     Ok(Output { stdout, stderr })
 }
 
-/// The last `lines` lines of `text`.
 /// The script in a file only you can read and run, removed when dropped.
+/// Windows line endings become Unix ones: with a `\r` on the `#!` line the
+/// system looks for `/bin/bash\r`.
 fn script_file(text: &str) -> std::io::Result<tempfile::TempPath> {
     use std::os::unix::fs::PermissionsExt;
     let mut file = tempfile::Builder::new()
         .prefix("acky-plugin-")
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempfile()?;
-    file.write_all(text.as_bytes())?;
+    file.write_all(text.replace("\r\n", "\n").as_bytes())?;
     file.flush()?;
     // Closed before it runs: a file open for writing can't be executed.
     Ok(file.into_temp_path())
 }
 
+/// The last `lines` lines of `text`.
 fn tail(text: &str, lines: usize) -> String {
     let all: Vec<&str> = text.lines().collect();
     all[all.len().saturating_sub(lines)..].join("\n")
@@ -854,5 +856,11 @@ mod tests {
         assert_eq!(out.stdout, "yes\n");
         let err = run_now(spec("#!/usr/bin/env no-such-acky\necho", None, 5000)).unwrap_err();
         assert!(err.contains("no-such-acky isn't installed"), "{err}");
+    }
+
+    #[test]
+    fn a_script_with_windows_line_endings_runs() {
+        let out = run_now(spec("#!/bin/bash\r\necho yes\r\n", None, 5000)).unwrap();
+        assert_eq!(out.stdout, "yes\n");
     }
 }

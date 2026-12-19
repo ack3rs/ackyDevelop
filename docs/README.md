@@ -696,7 +696,9 @@ file; it's remembered with your other tabs. On the Welcome screen,
   file patterns, shortcut and whether it runs on save; type in **Search
   plugins** to narrow it. Below: **+** for a new plugin (or one of the
   examples), duplicate, delete, and **⋯** to import plugins from a TOML
-  file or move one between your list and the project's.
+  file (they arrive switched off, for you to read first) or move one between
+  your list and the project's (not one with a key in its script, and not an
+  unapproved project's).
 - **The header** has the plugin's tile, its name (click to rename) and an
   **Enabled** switch. A plugin that's switched off stays listed but
   doesn't run, on save or otherwise. Click the tile to choose its

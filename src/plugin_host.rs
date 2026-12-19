@@ -471,6 +471,22 @@ impl Workspace {
         // so by editing one plugin in it, since the others may not have
         // been read.
         if self.plugins.project != self.plugins.saved {
+            // Changed on disk since it was read (a pull, an edit in a tab):
+            // take that, rather than write this older list over it.
+            let (on_disk, text, error) = plugins::load_project(&self.project.path);
+            if text != self.plugins.text {
+                self.plugins.project = on_disk.clone();
+                self.plugins.saved = on_disk;
+                self.plugins.text = text;
+                self.plugins.error = error;
+                self.plugins.checked = now;
+                self.toasts.error(
+                    "Project plugins changed on disk",
+                    ".acky/plugins.toml was changed elsewhere, so your last edit to it wasn't \
+                     saved. It shows the new file now.",
+                );
+                return;
+            }
             let was_approved = self.plugins_approved(settings);
             match plugins::save_project(&self.project.path, &self.plugins.project) {
                 Ok(text) => {

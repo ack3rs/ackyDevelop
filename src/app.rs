@@ -1688,12 +1688,17 @@ impl AckyDevelop {
             DialogFor::OpenFolder => self.handle(ctx, Action::OpenProject(path)),
             DialogFor::ImportPlugins => match crate::plugins::import(&path) {
                 Ok(plugins) => {
-                    let n = plugins.len();
-                    self.settings.plugins.extend(plugins);
+                    let n = crate::panels::plugin_editor::add_imported(
+                        &mut self.settings.plugins,
+                        plugins,
+                    );
                     let noun = if n == 1 { "plugin" } else { "plugins" };
                     if let Screen::Workspace(ws) = &mut self.screen {
                         ws.toasts
-                            .success(format!("Added {n} {noun} to yours"), String::new());
+                            .success(
+                            format!("Added {n} {noun} to yours"),
+                            "Switched off until you've read them: turn each on in the Plugin Editor.",
+                        );
                     }
                 }
                 Err(e) => {
@@ -2611,9 +2616,16 @@ impl AckyDevelop {
             }
         }
         let state = self.command_state(&ctx);
-        cmds.extend(shortcuts(&ctx, &state));
+        // While a shortcut recorder listens (the Plugin Editor, #12), the
+        // keys are the shortcut being recorded, not commands to run.
+        let recording = crate::widgets::recording_shortcut(&ctx);
+        if !recording {
+            cmds.extend(shortcuts(&ctx, &state));
+        }
         // Plugin shortcuts (#40). One that can't run now says why.
-        if let Screen::Workspace(ws) = &self.screen {
+        if let Screen::Workspace(ws) = &self.screen
+            && !recording
+        {
             for row in ws.plugin_rows(&self.settings) {
                 if let Some(shortcut) = commands::egui_shortcut(&row.shortcut)
                     && ctx.input_mut(|i| i.consume_shortcut(&shortcut))

@@ -6064,6 +6064,107 @@ mod plugin_tests {
     }
 
     #[test]
+    fn a_search_that_hides_the_selected_plugin_moves_the_selection() {
+        use crate::panels::plugin_editor::Pick;
+        let mut h = Harness::new("plugin-editor-search");
+        h.app.settings.plugins = vec![
+            plugin("Wrap", Mode::Selection, "cat"),
+            plugin("gofmt", Mode::File, "true"),
+        ];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        h.click("gofmt");
+        assert_eq!(
+            h.ws().plugin_page.selected,
+            Some(Pick {
+                project: false,
+                index: 1
+            })
+        );
+        h.ws().plugin_page.query = "wra".into();
+        h.settle();
+        assert_eq!(
+            h.ws().plugin_page.selected,
+            Some(Pick {
+                project: false,
+                index: 0
+            })
+        );
+        h.ws().plugin_page.query = "nothing like it".into();
+        h.settle();
+        assert_eq!(
+            h.ws().plugin_page.selected,
+            None,
+            "nothing to edit or delete"
+        );
+        h.click("Delete");
+        assert_eq!(h.app.settings.plugins.len(), 2);
+    }
+
+    #[test]
+    fn an_edit_does_not_write_over_a_plugin_file_changed_on_disk() {
+        let mut h = Harness::new("plugin-editor-clobber");
+        let dir = h.dir.clone();
+        crate::plugins::save_project(&dir, &[plugin("tidy", Mode::File, "echo one")]).unwrap();
+        h.app
+            .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+        h.frame(vec![]);
+        h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
+        h.settle();
+        // A pull lands, then a keystroke before the file is reread.
+        crate::plugins::save_project(&dir, &[plugin("tidy", Mode::File, "echo two")]).unwrap();
+        h.ws().plugins.project[0].command = "echo mine".into();
+        h.settle();
+        let (on_disk, _, _) = crate::plugins::load_project(&dir);
+        assert_eq!(on_disk[0].command, "echo two", "the pull is kept");
+        assert_eq!(h.ws().plugins.project[0].command, "echo two", "and shown");
+    }
+
+    #[test]
+    fn a_plugin_with_a_secret_is_not_moved_into_the_project() {
+        let mut h = Harness::new("plugin-editor-move");
+        let name = h.ws().project.name.clone();
+        h.app.settings.plugins = vec![plugin("deploy", Mode::File, "API_KEY=abc123 ./deploy")];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        h.click(egui_phosphor::regular::DOTS_THREE);
+        h.click(&format!("Move to {name}"));
+        h.settle();
+        assert_eq!(h.app.settings.plugins.len(), 1, "still yours");
+        assert!(h.ws().plugins.project.is_empty());
+    }
+
+    #[test]
+    fn recording_a_shortcut_in_use_records_it_rather_than_running_it() {
+        let mut h = Harness::new("plugin-editor-record");
+        let mut shout = plugin("Shout", Mode::Selection, "tr a-z A-Z");
+        shout.shortcut = "Ctrl+Alt+T".into();
+        h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat"), shout];
+        let main = h.dir.join("main.go");
+        h.ws().editor.open(&main);
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        h.click("None");
+        let keys = Modifiers {
+            ctrl: true,
+            alt: true,
+            ..Modifiers::NONE
+        };
+        h.press(Key::T, keys);
+        h.settle();
+        assert!(h.ws().plugins.running().is_none(), "Shout didn't run");
+        let recorded = crate::commands::egui_shortcut(&h.app.settings.plugins[0].shortcut);
+        assert_eq!(recorded, crate::commands::egui_shortcut("Ctrl+Alt+T"));
+        assert!(
+            h.nodes.iter().any(|(_, n)| n
+                .label()
+                .or(n.value())
+                .is_some_and(|l| l.contains("“Shout” already uses"))),
+            "and it says who else has it"
+        );
+    }
+
+    #[test]
     fn the_open_script_follows_the_file_changing_on_disk() {
         let mut h = Harness::new("plugin-editor-disk");
         let dir = h.dir.clone();
