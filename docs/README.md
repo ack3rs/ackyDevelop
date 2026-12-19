@@ -702,7 +702,8 @@ file; it's remembered with your other tabs. On the Welcome screen,
 - **The header** has the plugin's tile, its name (click to rename) and an
   **Enabled** switch. A plugin that's switched off stays listed but
   doesn't run, on save or otherwise. Click the tile to choose its
-  **colour** and **icon**; the tool strip button uses both.
+  **colour** and **icon** (hover an icon for its name; the card under it
+  reminds you); the tool strip button uses both.
 - **The card** under it: **Runs on** File or Selection, a **Shortcut**
   (click it and press the keys), **Only for** file patterns (`*.go`; click
   **+**, type, press Enter; × removes one; none means any file), **Run on
@@ -738,7 +739,7 @@ scroll them. One that can't run now is greyed out and says why
 - Commands run in the project folder with `$FILE`, `$PROJECT`, `$LINE`
   (the caret's) and `$SELECTION`, one at a time. If one fails (non-zero
   exit, or it prints nothing usable), you get a message with its error
-  output and **nothing changes**. A command is ended after the **Plugin
+  output (a long one opens a bigger box, to read it) and **nothing changes**. A command is ended after the **Plugin
   timeout** (30 s by default, in Settings), or with **Stop** in the ⋮ menu.
 
 **Projects' plugins stay off until you approve them.** A project's
