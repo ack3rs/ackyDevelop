@@ -396,20 +396,11 @@ mod tests {
         let sh = "if [ -n \"$x\" ]; then echo hi; fi # done";
         assert_eq!(name_at(Lang::Shell, sh, "if"), Some("keyword"));
         assert_eq!(name_at(Lang::Shell, sh, "\"$x"), Some("string"));
-        assert_eq!(
-            name_at(Lang::Shell, sh, "# done").as_deref(),
-            Some("comment")
-        );
+        assert_eq!(name_at(Lang::Shell, sh, "# done"), Some("comment"));
         let py = "def f():\n    return \"a\"  # hi\n";
         assert_eq!(name_at(Lang::Python, py, "def"), Some("keyword"));
-        assert_eq!(
-            name_at(Lang::Python, py, "\"a\"").as_deref(),
-            Some("string")
-        );
-        assert_eq!(
-            name_at(Lang::Python, py, "# hi").as_deref(),
-            Some("comment")
-        );
+        assert_eq!(name_at(Lang::Python, py, "\"a\""), Some("string"));
+        assert_eq!(name_at(Lang::Python, py, "# hi"), Some("comment"));
     }
 
     #[test]
