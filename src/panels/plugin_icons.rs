@@ -86,16 +86,6 @@ pub fn grid(ui: &mut Ui, key: &mut String) {
     });
 }
 
-/// A button showing the icon chosen, which opens all of them.
-pub fn picker(ui: &mut Ui, key: &mut String) {
-    let (name, glyph) = find(key);
-    let menu = ui.menu_button(glyph, |ui| grid(ui, key));
-    let tip = format!("Icon: {name}");
-    menu.response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
-    menu.response.on_hover_text(tip);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

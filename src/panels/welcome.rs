@@ -18,10 +18,12 @@ pub struct WelcomeState {
     pub query: String,
     /// Clone Repository or New Project, when open.
     pub dialog: Option<new_project::Dialog>,
+    /// The Plugins page, when it's showing instead of the projects (#12).
+    pub plugins: Option<Box<super::plugin_editor::PluginEditor>>,
 }
 
 /// Left column: app name, version and navigation.
-pub fn show_sidebar(ui: &mut Ui, icon: &egui::TextureHandle) -> Option<Action> {
+pub fn show_sidebar(ui: &mut Ui, icon: &egui::TextureHandle, plugins: bool) -> Option<Action> {
     let mut action = None;
     ui.add_space(12.0);
     ui.horizontal(|ui| {
@@ -35,15 +37,17 @@ pub fn show_sidebar(ui: &mut Ui, icon: &egui::TextureHandle) -> Option<Action> {
     ui.add_space(16.0);
 
     let c = theme::c();
-    widgets::nav_row(ui, icon::FOLDERS, c.cyan, "Projects", true);
+    if widgets::nav_row(ui, icon::FOLDERS, c.cyan, "Projects", !plugins).clicked() {
+        action = Some(Action::WelcomeProjects);
+    }
     if widgets::nav_row(ui, icon::PALETTE, c.purple, "Customize", false)
         .on_hover_text("Open Settings (⌘,)")
         .clicked()
     {
         action = Some(Action::Settings);
     }
-    if widgets::nav_row(ui, icon::PUZZLE_PIECE, c.orange, "Plugins", false)
-        .on_hover_text("Open Settings › Plugins")
+    if widgets::nav_row(ui, icon::PUZZLE_PIECE, c.orange, "Plugins", plugins)
+        .on_hover_text("Your plugins, in the Plugin Editor")
         .clicked()
     {
         action = Some(Action::PluginEditor);

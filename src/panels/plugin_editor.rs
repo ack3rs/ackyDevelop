@@ -319,6 +319,19 @@ fn group_header(ui: &mut Ui, name: &str, file: &str, count: usize, review: bool)
     ui.add_space(4.0);
 }
 
+/// An icon button's name for screen readers (and tests).
+trait Labelled {
+    fn labelled(self, label: &str) -> Self;
+}
+
+impl Labelled for egui::Response {
+    fn labelled(self, label: &str) -> Self {
+        let enabled = self.enabled();
+        self.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        self
+    }
+}
+
 /// A plugin's coloured tile with its icon. Dashed and empty until approved;
 /// faded when switched off.
 fn tile(painter: &egui::Painter, rect: egui::Rect, p: &Plugin, approved: bool) {
@@ -467,6 +480,7 @@ fn toolbar(
                 have,
                 egui::Button::new(icon::COPY).frame_when_inactive(false),
             )
+            .labelled("Duplicate")
             .on_hover_text("Duplicate")
             .clicked()
             && let Some(pick) = selected
@@ -493,6 +507,7 @@ fn toolbar(
                 have,
                 egui::Button::new(icon::TRASH).frame_when_inactive(false),
             )
+            .labelled("Delete")
             .on_hover_text("Delete")
             .clicked()
             && let Some(pick) = selected

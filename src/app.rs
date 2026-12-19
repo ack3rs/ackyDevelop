@@ -66,9 +66,11 @@ pub enum Action {
     RunPlugin(crate::plugins::Id),
     /// End the plugin that's running.
     StopPlugin,
-    /// Open the Plugin Editor (#12): its tab, or Settings › Plugins on
-    /// the Welcome screen.
+    /// Open the Plugin Editor (#12): its tab, or the Welcome screen's
+    /// Plugins page.
     PluginEditor,
+    /// The Welcome screen's Projects page.
+    WelcomeProjects,
     /// Your plugins as the Plugin Editor left them.
     SetMyPlugins(Vec<crate::plugins::Plugin>),
     /// Approve the project's plugin file as it is now.
@@ -255,7 +257,7 @@ impl Layout {
 }
 
 pub enum Screen {
-    Welcome(welcome::WelcomeState),
+    Welcome(Box<welcome::WelcomeState>),
     Workspace(Box<Workspace>),
 }
 
@@ -1950,11 +1952,15 @@ impl AckyDevelop {
             }
             Action::PluginEditor => match &mut self.screen {
                 Screen::Workspace(ws) => ws.editor.open_plugin_editor(),
-                Screen::Welcome(_) => {
-                    self.settings_ui.show_pane(settings_window::Pane::Plugins);
-                    self.handle(ctx, Action::Settings);
+                Screen::Welcome(w) => {
+                    w.plugins.get_or_insert_default();
                 }
             },
+            Action::WelcomeProjects => {
+                if let Screen::Welcome(w) = &mut self.screen {
+                    w.plugins = None;
+                }
+            }
             Action::SetMyPlugins(plugins) => self.settings.plugins = plugins,
             Action::ApprovePlugins => {
                 if let Screen::Workspace(ws) = &self.screen {
@@ -2666,7 +2672,11 @@ impl AckyDevelop {
                     .show_separator_line(false)
                     .frame(theme::chrome().inner_margin(egui::Margin::symmetric(12, 0)))
                     .show(ui, |ui| {
-                        actions.extend(welcome::show_sidebar(ui, &self.sidebar_icon))
+                        actions.extend(welcome::show_sidebar(
+                            ui,
+                            &self.sidebar_icon,
+                            state.plugins.is_some(),
+                        ))
                     });
                 let projects = self
                     .recent
@@ -2678,13 +2688,17 @@ impl AckyDevelop {
                 egui::CentralPanel::default()
                     .frame(theme::content().inner_margin(egui::Margin::symmetric(20, 12)))
                     .show(ui, |ui| {
-                        actions.extend(welcome::show_main(
-                            ui,
-                            state,
-                            &self.recent,
-                            &self.project_stats,
-                            &self.icon,
-                        ))
+                        if let Some(page) = &mut state.plugins {
+                            actions.extend(welcome_plugins(ui, page, &self.settings));
+                        } else {
+                            actions.extend(welcome::show_main(
+                                ui,
+                                state,
+                                &self.recent,
+                                &self.project_stats,
+                                &self.icon,
+                            ))
+                        }
                     });
             }
             Screen::Workspace(ws) => {
@@ -2748,19 +2762,8 @@ impl AckyDevelop {
         if let Screen::Workspace(ws) = &mut self.screen {
             ws.plugin_tick(&ctx, &mut self.settings);
         }
-        let approved =
-            matches!(&self.screen, Screen::Workspace(ws) if ws.plugins_approved(&self.settings));
-        let project = match &mut self.screen {
-            Screen::Workspace(ws) => Some(settings_window::ProjectPlugins {
-                name: &ws.project.name,
-                plugins: &mut ws.plugins.project,
-                approved,
-                error: ws.plugins.error.as_deref(),
-            }),
-            Screen::Welcome(_) => None,
-        };
         self.settings_ui.mcp = self.mcp.http();
-        settings_window::show(&ctx, &mut self.settings_ui, &mut self.settings, project);
+        settings_window::show(&ctx, &mut self.settings_ui, &mut self.settings);
         for request in std::mem::take(&mut self.settings_ui.requests) {
             match request {
                 settings_window::Request::EditFile => self.edit_settings_file(&ctx),
@@ -2771,10 +2774,9 @@ impl AckyDevelop {
                     #[cfg(not(test))]
                     open_url(url);
                 }
-                settings_window::Request::ApprovePlugins => {
-                    if let Screen::Workspace(ws) = &self.screen {
-                        ws.approve_plugins(&mut self.settings);
-                    }
+                settings_window::Request::OpenPluginEditor => {
+                    self.settings_ui.open = false;
+                    self.handle(&ctx, Action::PluginEditor);
                 }
             }
         }
@@ -2884,6 +2886,26 @@ fn ask_create_makefile(ctx: &egui::Context, project: &str) -> Option<bool> {
 /// background, so switching tools never changes the pane's colour.
 fn side_panel_frame(_tool: SideTool) -> egui::Frame {
     theme::content()
+}
+
+/// The Welcome screen's Plugins page (#12): yours only, as there's no project.
+fn welcome_plugins(
+    ui: &mut Ui,
+    page: &mut crate::panels::plugin_editor::PluginEditor,
+    settings: &Settings,
+) -> Vec<Action> {
+    use crate::panels::plugin_editor::{self, Ask, Vars};
+    let mut mine = settings.plugins.clone();
+    let asks = plugin_editor::show(ui, page, &mut mine, None, &Vars::default());
+    let mut actions: Vec<Action> = asks
+        .into_iter()
+        .filter(|a| *a == Ask::Import)
+        .map(|_| Action::ImportPlugins)
+        .collect();
+    if mine != settings.plugins {
+        actions.push(Action::SetMyPlugins(mine));
+    }
+    actions
 }
 
 /// The Plugin Editor's tab (#12): your plugins and the project's. Your

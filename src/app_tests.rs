@@ -5042,16 +5042,14 @@ fn the_edit_menus_line_commands_change_the_file() {
 }
 
 #[test]
-fn plugins_on_the_welcome_screen_opens_their_settings() {
+fn plugins_on_the_welcome_screen_shows_the_plugin_editor() {
     let mut h = Harness::new("welcome-plugins");
     h.app.handle(&h.ctx.clone(), Action::CloseProject);
     h.frame(vec![]);
     h.click("Plugins");
-    assert!(h.app.settings_ui.open);
-    assert_eq!(
-        h.app.settings_ui.pane(),
-        crate::panels::settings_window::Pane::Plugins
-    );
+    h.settle();
+    assert!(!h.app.settings_ui.open);
+    assert!(h.has_label_text("Yours"), "the page, in the main area");
 }
 
 /// Text in the app that promised something "with #17" outlived #17.
@@ -6048,6 +6046,41 @@ mod plugin_tests {
     }
 
     #[test]
+    fn the_welcome_screen_edits_your_plugins() {
+        let mut h = Harness::new("plugin-editor-welcome");
+        let dir = h.dir.clone();
+        crate::plugins::save_project(&dir, &[plugin("theirs", Mode::File, "true")]).unwrap();
+        h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
+        let ctx = h.ctx.clone();
+        h.app.handle(&ctx, Action::CloseProject);
+        h.settle();
+        assert!(matches!(h.app.screen, Screen::Welcome(_)));
+        h.app.handle(&ctx, Action::PluginEditor);
+        h.settle();
+        h.settle();
+        assert!(!h.app.settings_ui.open, "the page, not Settings");
+        assert!(h.has_label_text("Yours"));
+        assert!(h.has_button("Wrap"));
+        assert!(!h.has_button("theirs"), "no project here");
+        let name = h.node_with_text("Wrap").unwrap();
+        h.press_node(name);
+        h.click("Duplicate");
+        h.settle();
+        let names: Vec<_> = h
+            .app
+            .settings
+            .plugins
+            .iter()
+            .map(|p| p.name.clone())
+            .collect();
+        assert_eq!(names, ["Wrap", "Wrap copy"]);
+        // Projects takes you back.
+        h.click("Projects");
+        h.settle();
+        assert!(!h.has_button("Wrap copy"));
+    }
+
+    #[test]
     fn the_plugin_editor_tab_is_remembered() {
         let mut h = Harness::new("plugin-editor-session");
         let dir = h.dir.clone();
@@ -6310,10 +6343,7 @@ mod plugin_tests {
         );
 
         // Approve (the Settings button), and it works.
-        h.app
-            .settings_ui
-            .requests
-            .push(crate::panels::settings_window::Request::ApprovePlugins);
+        h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
         h.frame(vec![]);
         assert_eq!(h.reason("tidy", true), None);
 
@@ -6336,10 +6366,7 @@ mod plugin_tests {
         );
 
         // Approved again, then edited in Settings: still approved.
-        h.app
-            .settings_ui
-            .requests
-            .push(crate::panels::settings_window::Request::ApprovePlugins);
+        h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
         h.frame(vec![]);
         assert_eq!(h.reason("tidy", true), None);
         h.ws().plugins.project[0].command = "echo mine".into();
@@ -6514,10 +6541,7 @@ mod plugin_tests {
         h.click("tidy");
         assert!(h.ws().plugins.running().is_none());
         assert_eq!(h.doc_text(), "package main\n");
-        h.app
-            .settings_ui
-            .requests
-            .push(crate::panels::settings_window::Request::ApprovePlugins);
+        h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
         h.frame(vec![]);
         h.frame(vec![]);
         assert!(!in_strip(&h, "tidy").unwrap().1);

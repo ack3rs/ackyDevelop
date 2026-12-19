@@ -491,6 +491,30 @@ fn the_debug_window_and_its_terminal_work_floating() {
 }
 
 #[test]
+fn settings_plugins_opens_the_plugin_editor() {
+    let mut h = Harness::windowed("plugin-editor-from-settings", &[]);
+    h.app
+        .settings_ui
+        .show_pane(crate::panels::settings_window::Pane::Plugins);
+    h.app.handle(&h.ctx.clone(), Action::Settings);
+    h.settle();
+    let title = titles().pop().expect("the Settings window");
+    let shows = |label: &str| {
+        with_window(&title, |w| {
+            w.nodes
+                .iter()
+                .any(|(_, n)| n.label().is_some_and(|l| l.contains(label)))
+        })
+    };
+    assert!(!shows("Run on save"), "no plugin cards in Settings");
+    h.window_click(&title, "Open Plugin Editor");
+    h.settle();
+    assert!(!h.app.settings_ui.open, "Settings closes");
+    let active = h.ws().editor.active;
+    assert!(h.ws().editor.docs[active].is_plugin_editor());
+}
+
+#[test]
 fn a_plugins_icon_and_pin_are_chosen_in_the_plugin_editor() {
     let mut h = Harness::windowed("plugin-icon-picker", &[]);
     h.app.settings.plugins = vec![crate::plugins::Plugin {

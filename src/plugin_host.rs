@@ -502,7 +502,7 @@ impl Workspace {
             self.plugins.notified = true;
             self.toasts.success(
                 "This project has plugins",
-                "They're in .acky/plugins.toml and stay off until you approve them: Settings › Plugins.",
+                "They're in .acky/plugins.toml and stay off until you approve them in the Plugin Editor (Run › Plugin Editor…).",
             );
         }
     }
