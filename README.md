@@ -60,7 +60,7 @@ brew install --cask ack3rs/tap/ackydevelop
 
 | Settings › Appearance |
 |---|
-| ![Appearance settings with the menu of settings pages and colour controls](docs/screenshots/settings-appearance.png) |
+| ![Appearance settings with a live Go theme preview and grouped colour swatches](docs/screenshots/settings-appearance.png) |
 
 The pictures are made by driving the app: `make screenshots` (needs ffmpeg for the animations).
 
