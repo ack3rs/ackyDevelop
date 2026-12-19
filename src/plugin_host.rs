@@ -140,8 +140,11 @@ impl Workspace {
         project: bool,
         settings: &Settings,
     ) -> Result<(), String> {
+        if !plugin.enabled {
+            return Err("Switched off in the Plugin Editor".into());
+        }
         if project && !self.plugins_approved(settings) {
-            return Err("Not approved yet: review it in Settings › Plugins".into());
+            return Err("Not approved yet: review it in the Plugin Editor".into());
         }
         if plugin.command.trim().is_empty() {
             return Err("It has no command yet".into());
@@ -191,7 +194,7 @@ impl Workspace {
                     shortcut: p.shortcut.clone(),
                     reason: self.availability(p, project, settings).err(),
                     icon: p.icon.clone(),
-                    pinned: p.pinned,
+                    pinned: p.pinned && p.enabled,
                 });
             }
         }
@@ -340,7 +343,7 @@ impl Workspace {
                     continue;
                 }
                 for p in list {
-                    if p.on_save && p.mode == Mode::File && p.applies_to(&path) {
+                    if p.enabled && p.on_save && p.mode == Mode::File && p.applies_to(&path) {
                         wanted.push((
                             Id {
                                 project,

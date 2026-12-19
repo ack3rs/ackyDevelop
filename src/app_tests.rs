@@ -5903,6 +5903,42 @@ mod plugin_tests {
     }
 
     #[test]
+    fn a_switched_off_plugin_does_not_run_and_says_why() {
+        let mut h = Harness::new("plugin-off");
+        h.app.settings.plugins = vec![
+            Plugin {
+                enabled: false,
+                pinned: true,
+                ..plugin("Wrap", Mode::Selection, "echo hi")
+            },
+            Plugin {
+                enabled: false,
+                on_save: true,
+                ..plugin("Sign", Mode::File, "echo '// signed' >> \"$FILE\"")
+            },
+        ];
+        h.select(8..12);
+        assert_eq!(
+            h.reason("Wrap", false).as_deref(),
+            Some("Switched off in the Plugin Editor")
+        );
+        let settings = h.app.settings.clone();
+        let rows = h.ws().plugin_rows(&settings);
+        assert!(rows.iter().all(|r| !r.pinned), "no tool strip button");
+        h.run_plugin(id("Wrap"));
+        assert!(h.ws().plugins.running().is_none(), "it didn't start");
+        assert_eq!(h.doc_text(), "package main\n");
+        // Not on save either.
+        h.app.queue(Cmd::Save);
+        h.frame(vec![]);
+        assert!(h.ws().plugins.running().is_none());
+        assert_eq!(
+            std::fs::read_to_string(h.dir.join("main.go")).unwrap(),
+            "package main\n"
+        );
+    }
+
+    #[test]
     fn a_selection_plugin_wraps_the_text_in_one_undo_step() {
         let mut h = Harness::new("plugin-wrap");
         h.app.settings.plugins = vec![plugin(
@@ -6120,7 +6156,7 @@ mod plugin_tests {
         // Listed, but off, and you're told once.
         assert_eq!(
             h.reason("tidy", true).as_deref(),
-            Some("Not approved yet: review it in Settings › Plugins")
+            Some("Not approved yet: review it in the Plugin Editor")
         );
         h.run_plugin(id_project("tidy"));
         assert!(h.ws().plugins.running().is_none(), "it didn't start");
@@ -6172,7 +6208,7 @@ mod plugin_tests {
         }
         assert_eq!(
             h.reason("tidy", true).as_deref(),
-            Some("Not approved yet: review it in Settings › Plugins"),
+            Some("Not approved yet: review it in the Plugin Editor"),
             "a changed file needs approving again"
         );
 

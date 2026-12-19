@@ -52,7 +52,7 @@ impl Mode {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Plugin {
     pub name: String,
@@ -73,6 +73,30 @@ pub struct Plugin {
     /// Show it in the right tool strip (#59).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// Off: listed, but it doesn't run, on save or otherwise (#12). Only
+    /// `enabled = false` is written.
+    #[serde(skip_serializing_if = "is_on")]
+    pub enabled: bool,
+}
+
+fn is_on(on: &bool) -> bool {
+    *on
+}
+
+impl Default for Plugin {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            mode: Mode::default(),
+            command: String::new(),
+            shortcut: String::new(),
+            files: String::new(),
+            on_save: false,
+            icon: String::new(),
+            pinned: false,
+            enabled: true,
+        }
+    }
 }
 
 /// The shape of `.acky/plugins.toml`.
@@ -609,5 +633,29 @@ mod tests {
         .unwrap();
         let (none, _, error) = load_project(dir.path());
         assert!(none.is_empty() && error.unwrap().contains("plugins.toml"));
+    }
+
+    #[test]
+    fn plugins_are_on_unless_switched_off() {
+        let old: ProjectFile =
+            toml::from_str("[[plugins]]\nname = \"a\"\ncommand = \"cat\"\n").unwrap();
+        assert!(old.plugins[0].enabled);
+        assert!(Plugin::default().enabled);
+        let on = toml::to_string(&ProjectFile {
+            plugins: vec![Plugin {
+                name: "a".into(),
+                ..Plugin::default()
+            }],
+        })
+        .unwrap();
+        assert!(!on.contains("enabled"));
+        let off = toml::to_string(&ProjectFile {
+            plugins: vec![Plugin {
+                enabled: false,
+                ..Plugin::default()
+            }],
+        })
+        .unwrap();
+        assert!(off.contains("enabled = false"));
     }
 }
