@@ -222,6 +222,84 @@ pub fn save_project(root: &Path, plugins: &[Plugin]) -> Result<String, String> {
     Ok(text)
 }
 
+// ---- the interpreter -----------------------------------------------------
+
+/// What runs a script (#12): the program its `#!` line names, or `sh`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Interpreter {
+    /// The program's name: `bash`, `python3`.
+    pub program: String,
+    /// How it's shown: "Bash", "Python 3".
+    pub label: String,
+    /// Where it is; None when it isn't installed.
+    pub path: Option<PathBuf>,
+    /// How to colour the script.
+    pub lang: crate::highlight::Lang,
+}
+
+/// The interpreter of `script`, from its first line.
+pub fn interpreter(script: &str) -> Interpreter {
+    let first = script.lines().next().unwrap_or("").trim_end_matches('\r');
+    let Some(line) = first.strip_prefix("#!") else {
+        return named("sh", Some(PathBuf::from("/bin/sh")));
+    };
+    let mut words = line.split_whitespace();
+    let Some(command) = words.next() else {
+        return named("sh", Some(PathBuf::from("/bin/sh")));
+    };
+    let base = command.rsplit('/').next().unwrap_or(command);
+    if base == "env" {
+        // `env [-S] [-u NAME] program args…`: the first word that isn't
+        // an option (or an option's value).
+        let mut program = None;
+        while let Some(word) = words.next() {
+            match word {
+                "-u" | "-P" => {
+                    words.next();
+                }
+                w if w.starts_with('-') || w.contains('=') => {}
+                w => {
+                    program = Some(w);
+                    break;
+                }
+            }
+        }
+        let program = program.unwrap_or("");
+        let path = std::env::split_paths(&crate::lsp::child_path())
+            .map(|d| d.join(program))
+            .find(|p| !program.is_empty() && executable(p));
+        return named(program, path);
+    }
+    let path = PathBuf::from(command);
+    named(base, executable(&path).then_some(path))
+}
+
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+fn named(program: &str, path: Option<PathBuf>) -> Interpreter {
+    use crate::highlight::Lang;
+    let (label, lang) = match program {
+        "sh" | "dash" => ("sh".to_owned(), Lang::Plain),
+        "bash" => ("Bash".to_owned(), Lang::Plain),
+        "zsh" => ("Zsh".to_owned(), Lang::Plain),
+        "python3" => ("Python 3".to_owned(), Lang::Plain),
+        "python" => ("Python".to_owned(), Lang::Plain),
+        "node" => ("Node".to_owned(), Lang::JavaScript),
+        "ruby" => ("Ruby".to_owned(), Lang::Plain),
+        "perl" => ("Perl".to_owned(), Lang::Plain),
+        other => (other.to_owned(), Lang::Plain),
+    };
+    Interpreter {
+        program: program.to_owned(),
+        label,
+        path,
+        lang,
+    }
+}
+
 // ---- running -------------------------------------------------------------
 
 /// The largest selection put in `$SELECTION`.
@@ -295,10 +373,31 @@ pub fn run(spec: Spec, wake: impl Fn() + Send + 'static) -> Running {
 fn execute(spec: &Spec, stop: &AtomicBool) -> Result<Output, String> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
-    let mut command = Command::new("sh");
+    // A `#!` script runs as a file, so the system starts its interpreter;
+    // anything else is a shell command. Either way with a PATH that has
+    // Homebrew's tools, which an app started from the Dock lacks.
+    let script = if spec.command.starts_with("#!") {
+        let found = interpreter(&spec.command);
+        if found.path.is_none() {
+            return Err(format!(
+                "{} isn't installed (not on your PATH)",
+                found.program
+            ));
+        }
+        Some(script_file(&spec.command).map_err(|e| format!("Couldn't write the script: {e}"))?)
+    } else {
+        None
+    };
+    let mut command = match &script {
+        Some(file) => Command::new(file),
+        None => {
+            let mut sh = Command::new("sh");
+            sh.arg("-c").arg(&spec.command);
+            sh
+        }
+    };
     command
-        .arg("-c")
-        .arg(&spec.command)
+        .env("PATH", crate::lsp::child_path())
         .current_dir(&spec.cwd)
         .envs(spec.env.iter().map(|(k, v)| (k, v)))
         .stdin(if spec.stdin.is_some() {
@@ -313,7 +412,7 @@ fn execute(spec: &Spec, stop: &AtomicBool) -> Result<Output, String> {
         .process_group(0);
     let mut child = command
         .spawn()
-        .map_err(|e| format!("Couldn't start the shell: {e}"))?;
+        .map_err(|e| format!("Couldn't start it: {e}"))?;
     let pid = child.id();
     // Feed stdin and read both outputs on their own threads, so a big
     // selection or a chatty command can't block each other.
@@ -398,6 +497,19 @@ fn execute(spec: &Spec, stop: &AtomicBool) -> Result<Output, String> {
 }
 
 /// The last `lines` lines of `text`.
+/// The script in a file only you can read and run, removed when dropped.
+fn script_file(text: &str) -> std::io::Result<tempfile::TempPath> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut file = tempfile::Builder::new()
+        .prefix("acky-plugin-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempfile()?;
+    file.write_all(text.as_bytes())?;
+    file.flush()?;
+    // Closed before it runs: a file open for writing can't be executed.
+    Ok(file.into_temp_path())
+}
+
 fn tail(text: &str, lines: usize) -> String {
     let all: Vec<&str> = text.lines().collect();
     all[all.len().saturating_sub(lines)..].join("\n")
@@ -657,5 +769,48 @@ mod tests {
         })
         .unwrap();
         assert!(off.contains("enabled = false"));
+    }
+
+    #[test]
+    fn interpreters_come_from_the_first_line() {
+        assert_eq!(interpreter("cat").label, "sh");
+        assert_eq!(interpreter("#!/bin/bash\ncat").label, "Bash");
+        assert_eq!(
+            interpreter("#!/usr/bin/env python3\nimport sys").label,
+            "Python 3"
+        );
+        assert_eq!(interpreter("#!/usr/bin/env node\n").label, "Node");
+        assert!(interpreter("#!/bin/sh\n").path.is_some());
+        assert!(
+            interpreter("#!/usr/bin/env no-such-interpreter-acky\n")
+                .path
+                .is_none()
+        );
+        assert!(interpreter("#!/no/such/bash\n").path.is_none());
+    }
+
+    #[test]
+    fn interpreters_are_read_from_awkward_lines() {
+        assert_eq!(
+            interpreter("#!/usr/bin/env -S python3 -u\r\nx").program,
+            "python3"
+        );
+        assert_eq!(interpreter("#!  /bin/bash   \n").program, "bash");
+        assert_eq!(interpreter("#!/bin/bash -e\n").program, "bash");
+        assert_eq!(interpreter("#!/bin/bash -e\n").label, "Bash");
+    }
+
+    #[test]
+    fn a_hash_bang_script_runs_with_its_interpreter() {
+        // [[ ]] is bash's, not sh's: it ran with bash.
+        let out = run_now(spec(
+            "#!/bin/bash\nread x\nif [[ $x == a ]]; then echo yes; fi",
+            Some("a\n"),
+            5000,
+        ))
+        .unwrap();
+        assert_eq!(out.stdout, "yes\n");
+        let err = run_now(spec("#!/usr/bin/env no-such-acky\necho", None, 5000)).unwrap_err();
+        assert!(err.contains("no-such-acky isn't installed"), "{err}");
     }
 }

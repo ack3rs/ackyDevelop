@@ -149,6 +149,15 @@ impl Workspace {
         if plugin.command.trim().is_empty() {
             return Err("It has no command yet".into());
         }
+        if plugin.command.starts_with("#!") {
+            let found = crate::plugins::interpreter(&plugin.command);
+            if found.path.is_none() {
+                return Err(format!(
+                    "{} isn't installed (not on your PATH)",
+                    found.program
+                ));
+            }
+        }
         if self.plugins.run.is_some() {
             return Err("Another plugin is running".into());
         }

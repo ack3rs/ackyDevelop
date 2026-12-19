@@ -5939,6 +5939,21 @@ mod plugin_tests {
     }
 
     #[test]
+    fn a_script_whose_interpreter_is_missing_is_greyed_out() {
+        let mut h = Harness::new("plugin-missing");
+        h.app.settings.plugins = vec![plugin(
+            "Gem",
+            Mode::Selection,
+            "#!/usr/bin/env no-such-acky\nputs 1",
+        )];
+        h.select(8..12);
+        assert_eq!(
+            h.reason("Gem", false).as_deref(),
+            Some("no-such-acky isn't installed (not on your PATH)")
+        );
+    }
+
+    #[test]
     fn a_selection_plugin_wraps_the_text_in_one_undo_step() {
         let mut h = Harness::new("plugin-wrap");
         h.app.settings.plugins = vec![plugin(
