@@ -61,32 +61,35 @@ pub fn glyph(key: &str) -> &'static str {
     find(key).1
 }
 
+/// Every icon, the chosen one marked; a click chooses and closes the menu.
+pub fn grid(ui: &mut Ui, key: &mut String) {
+    ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+        Grid::new("plugin_icons").num_columns(3).show(ui, |ui| {
+            let generic = ("", GENERIC.0, GENERIC.1);
+            let all = std::iter::once(&generic).chain(ICONS);
+            for (i, (k, name, glyph)) in all.enumerate() {
+                let chosen = find(key).0 == *name;
+                let button = Button::selectable(chosen, format!("{glyph}  {name}"));
+                let button = ui.add(button);
+                button.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, chosen, *name)
+                });
+                if button.clicked() {
+                    *key = (*k).to_owned();
+                    ui.close();
+                }
+                if i % 3 == 2 {
+                    ui.end_row();
+                }
+            }
+        });
+    });
+}
+
 /// A button showing the icon chosen, which opens all of them.
 pub fn picker(ui: &mut Ui, key: &mut String) {
     let (name, glyph) = find(key);
-    let menu = ui.menu_button(glyph, |ui| {
-        ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-            Grid::new("plugin_icons").num_columns(3).show(ui, |ui| {
-                let generic = ("", GENERIC.0, GENERIC.1);
-                let all = std::iter::once(&generic).chain(ICONS);
-                for (i, (k, name, glyph)) in all.enumerate() {
-                    let chosen = find(key).0 == *name;
-                    let button = Button::selectable(chosen, format!("{glyph}  {name}"));
-                    let button = ui.add(button);
-                    button.widget_info(|| {
-                        egui::WidgetInfo::selected(egui::Role::Button, true, chosen, *name)
-                    });
-                    if button.clicked() {
-                        *key = (*k).to_owned();
-                        ui.close();
-                    }
-                    if i % 3 == 2 {
-                        ui.end_row();
-                    }
-                }
-            });
-        });
-    });
+    let menu = ui.menu_button(glyph, |ui| grid(ui, key));
     let tip = format!("Icon: {name}");
     menu.response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));

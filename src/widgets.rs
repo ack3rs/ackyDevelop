@@ -144,6 +144,60 @@ pub fn pill(ui: &mut Ui, label: &str, selected: bool) -> Response {
     response
 }
 
+/// An on/off switch with its label after it (#12): a pill whose knob
+/// slides right, filled with `colour` when on. Returns the response,
+/// clicked when it changed.
+pub fn switch(ui: &mut Ui, on: &mut bool, label: &str, colour: Color32) -> Response {
+    let c = theme::c();
+    let enabled = ui.is_enabled();
+    let font = FontId::proportional(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    let track = vec2(30.0, 18.0);
+    let gap = if label.is_empty() { 0.0 } else { 9.0 };
+    let size = vec2(
+        track.x + gap + galley.size().x,
+        track.y.max(galley.size().y),
+    );
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let t = ui.ctx().animate_bool(response.id, *on);
+    let track_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.center().y - track.y / 2.0),
+        track,
+    );
+    let painter = ui.painter();
+    let off_fill = c.pressed_bg;
+    let fill = if enabled {
+        off_fill.lerp_to_gamma(colour, t)
+    } else {
+        off_fill
+    };
+    painter.rect_filled(track_rect, CornerRadius::same(9), fill);
+    let knob_x = egui::lerp(track_rect.left() + 9.0..=track_rect.right() - 9.0, t);
+    let knob = if enabled && *on {
+        c.island_bg
+    } else {
+        c.text_dim
+    };
+    painter.circle_filled(egui::pos2(knob_x, track_rect.center().y), 6.0, knob);
+    let text = if enabled { c.label } else { c.text_dim };
+    painter.galley(
+        egui::pos2(
+            track_rect.right() + gap,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        text,
+    );
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *on, label));
+    response
+}
+
 /// A coloured square with a project's initials.
 pub fn badge(ui: &mut Ui, initials: &str, colour: Color32, size: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
