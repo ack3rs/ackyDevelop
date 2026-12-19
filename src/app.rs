@@ -2005,6 +2005,7 @@ impl AckyDevelop {
         let Some(file) = &self.settings_file else {
             return;
         };
+        self.settings_ui.theme_reloaded();
         self.settings = Settings::load_from(file);
         self.saved_settings = self.settings.clone();
         self.settings_stamp = Settings::modified(file);

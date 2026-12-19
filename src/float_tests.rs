@@ -544,3 +544,96 @@ fn a_plugins_icon_and_pin_are_chosen_in_the_plugin_editor() {
     h.click("Plugin");
     assert_eq!(h.app.settings.plugins[0].icon, "");
 }
+
+#[test]
+fn appearance_theme_rename_reset_and_undo() {
+    let mut h = Harness::windowed("appearance-rename-reset", &[]);
+    h.app.settings.theme_mut().palette.cyan = egui::Color32::from_rgb(12, 34, 56);
+    h.app.handle(&h.ctx.clone(), Action::Settings);
+    h.settle();
+    h.window_click("Settings", "Duplicate");
+    assert_eq!(h.app.settings.appearance.theme, "Default copy");
+
+    h.window_click("Settings", "Rename…");
+    h.window(
+        "Settings",
+        vec![Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    assert!(
+        h.app.settings_ui.open,
+        "Escape cancels the rename, not Settings"
+    );
+    assert_eq!(h.app.settings.appearance.theme, "Default copy");
+
+    h.window_click("Settings", "Rename…");
+    h.window(
+        "Settings",
+        vec![
+            Event::Key {
+                key: Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            },
+            Event::Text("Night".into()),
+        ],
+    );
+    h.window("Settings", vec![enter()]);
+    assert_eq!(h.app.settings.appearance.theme, "Night");
+
+    h.window_click("Settings", "Reset to Default");
+    assert_eq!(
+        h.app.settings.theme().palette,
+        crate::settings::Palette::default()
+    );
+    h.window_click("Settings", "Undo");
+    assert_eq!(
+        h.app.settings.theme().palette.cyan,
+        egui::Color32::from_rgb(12, 34, 56)
+    );
+    assert_eq!(
+        h.app.settings.themes["Default"].palette.cyan,
+        egui::Color32::from_rgb(12, 34, 56)
+    );
+    h.window_click("Settings", "Change Accent colour");
+    let hex_field = with_window("Settings", |w| {
+        w.nodes
+            .iter()
+            .find(|(_, node)| {
+                node.supports_action(accesskit::Action::SetValue) && node.value() == Some("#0C2238")
+            })
+            .map(|(id, _)| *id)
+    })
+    .expect("the editable hex field");
+    for (text, expected) in [
+        ("#12", egui::Color32::from_rgb(12, 34, 56)),
+        ("#112233", egui::Color32::from_rgb(17, 34, 51)),
+    ] {
+        h.window(
+            "Settings",
+            vec![Event::AccessKitActionRequest(accesskit::ActionRequest {
+                action: accesskit::Action::SetValue,
+                target_tree: accesskit::TreeId::ROOT,
+                target_node: hex_field,
+                data: Some(accesskit::ActionData::Value(text.into())),
+            })],
+        );
+        assert_eq!(h.app.settings.theme().palette.cyan, expected);
+    }
+    h.window_click("Settings", "Default");
+    assert_eq!(
+        h.app.settings.theme().palette.cyan,
+        crate::settings::Palette::default().cyan
+    );
+    h.app.settings.theme_mut().palette = Default::default();
+    h.app.settings.appearance.theme = "Default".into();
+    h.app.settings.theme_mut().palette = Default::default();
+    h.frame(vec![]);
+}
