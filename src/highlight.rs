@@ -394,14 +394,14 @@ mod tests {
         assert_eq!(Lang::from_path(Path::new("x.zsh")), Lang::Shell);
         assert_eq!(Lang::from_path(Path::new("tool.py")), Lang::Python);
         let sh = "if [ -n \"$x\" ]; then echo hi; fi # done";
-        assert_eq!(name_at(Lang::Shell, sh, "if").as_deref(), Some("keyword"));
-        assert_eq!(name_at(Lang::Shell, sh, "\"$x").as_deref(), Some("string"));
+        assert_eq!(name_at(Lang::Shell, sh, "if"), Some("keyword"));
+        assert_eq!(name_at(Lang::Shell, sh, "\"$x"), Some("string"));
         assert_eq!(
             name_at(Lang::Shell, sh, "# done").as_deref(),
             Some("comment")
         );
         let py = "def f():\n    return \"a\"  # hi\n";
-        assert_eq!(name_at(Lang::Python, py, "def").as_deref(), Some("keyword"));
+        assert_eq!(name_at(Lang::Python, py, "def"), Some("keyword"));
         assert_eq!(
             name_at(Lang::Python, py, "\"a\"").as_deref(),
             Some("string")
