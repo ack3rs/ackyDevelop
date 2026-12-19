@@ -28,7 +28,12 @@ pub fn supported(lang: Lang) -> bool {
     match lang {
         Lang::Go | Lang::Html | Lang::GoTemplate | Lang::Css => true,
         Lang::Markdown | Lang::Yaml | Lang::Toml | Lang::Make => true,
-        Lang::JavaScript | Lang::Env | Lang::MarkdownInline | Lang::Plain => false,
+        Lang::JavaScript
+        | Lang::Shell
+        | Lang::Python
+        | Lang::Env
+        | Lang::MarkdownInline
+        | Lang::Plain => false,
     }
 }
 
@@ -42,7 +47,12 @@ pub fn outline(lang: Lang, text: &str) -> Vec<Entry> {
         Lang::Yaml => nested(tree_sitter_yaml::LANGUAGE, text, yaml_key),
         Lang::Toml => nested(tree_sitter_toml_ng::LANGUAGE, text, toml_key),
         Lang::Make => makefile(text),
-        Lang::JavaScript | Lang::Env | Lang::MarkdownInline | Lang::Plain => Vec::new(),
+        Lang::JavaScript
+        | Lang::Shell
+        | Lang::Python
+        | Lang::Env
+        | Lang::MarkdownInline
+        | Lang::Plain => Vec::new(),
     }
 }
 

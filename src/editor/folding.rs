@@ -71,7 +71,12 @@ fn kinds(lang: Lang) -> &'static [(&'static str, bool)] {
             ("block_sequence_item", false),
         ],
         Lang::Toml => &[("table", false), ("table_array_element", false)],
-        Lang::Env | Lang::Make | Lang::MarkdownInline | Lang::Plain => &[],
+        Lang::Env
+        | Lang::Make
+        | Lang::Shell
+        | Lang::Python
+        | Lang::MarkdownInline
+        | Lang::Plain => &[],
     }
 }
 

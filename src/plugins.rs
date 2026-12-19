@@ -282,11 +282,11 @@ fn executable(path: &Path) -> bool {
 fn named(program: &str, path: Option<PathBuf>) -> Interpreter {
     use crate::highlight::Lang;
     let (label, lang) = match program {
-        "sh" | "dash" => ("sh".to_owned(), Lang::Plain),
-        "bash" => ("Bash".to_owned(), Lang::Plain),
-        "zsh" => ("Zsh".to_owned(), Lang::Plain),
-        "python3" => ("Python 3".to_owned(), Lang::Plain),
-        "python" => ("Python".to_owned(), Lang::Plain),
+        "sh" | "dash" => ("sh".to_owned(), Lang::Shell),
+        "bash" => ("Bash".to_owned(), Lang::Shell),
+        "zsh" => ("Zsh".to_owned(), Lang::Shell),
+        "python3" => ("Python 3".to_owned(), Lang::Python),
+        "python" => ("Python".to_owned(), Lang::Python),
         "node" => ("Node".to_owned(), Lang::JavaScript),
         "ruby" => ("Ruby".to_owned(), Lang::Plain),
         "perl" => ("Perl".to_owned(), Lang::Plain),
