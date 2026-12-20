@@ -29,7 +29,7 @@ impl Harness {
             reply,
             gone: gone.clone(),
         };
-        self.app.mcp.sender().send(call).unwrap();
+        self.app.win.mcp.sender().send(call).unwrap();
         self.frame(vec![]);
         self.frame(vec![]);
         Pending { answer, gone }
@@ -350,15 +350,15 @@ fn settings_turn_it_on_and_show_how_to_connect() {
         .prefix("am")
         .tempdir_in("/tmp")
         .unwrap();
-    h.app.mcp.set_dir(place.path().join("mcp"));
+    h.app.win.mcp.set_dir(place.path().join("mcp"));
     h.app.settings.mcp.port = 0;
     h.frame(vec![]);
-    assert!(h.app.mcp.http().is_none(), "nothing listens until it's on");
+    assert!(h.app.win.mcp.http().is_none(), "nothing listens until it's on");
     assert!(h.app.settings.mcp.token.is_empty());
     h.app.settings.mcp.enabled = true;
     h.frame(vec![]);
     h.frame(vec![]);
-    let at = h.app.mcp.http().unwrap().unwrap();
+    let at = h.app.win.mcp.http().unwrap().unwrap();
     let token = h.app.settings.mcp.token.clone();
     assert_eq!(token.len(), 64);
     assert!(!format!("{:?}", h.app.settings).contains(&token));
@@ -378,7 +378,7 @@ fn settings_turn_it_on_and_show_how_to_connect() {
     h.app.settings.mcp.enabled = false;
     h.frame(vec![]);
     h.frame(vec![]);
-    assert!(h.app.mcp.http().is_none());
+    assert!(h.app.win.mcp.http().is_none());
     assert!(std::net::TcpStream::connect(at).is_err());
 }
 
@@ -401,7 +401,7 @@ fn the_status_bar_says_whether_it_is_on_and_opens_its_settings() {
         .prefix("am")
         .tempdir_in("/tmp")
         .unwrap();
-    h.app.mcp.set_dir(place.path().join("mcp"));
+    h.app.win.mcp.set_dir(place.path().join("mcp"));
     h.app.settings.mcp.port = 0;
     h.frame(vec![]);
     assert!(h.has_button("MCP off"));

@@ -3,7 +3,7 @@
 //! and a status bar. See docs/2026-12-12-look-and-feel.md.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, TryRecvError};
 
 use egui::{Key, Modifiers, Ui, ViewportCommand};
 use egui_phosphor::regular as icon;
@@ -80,7 +80,7 @@ pub enum Action {
 }
 
 /// A native file dialog that is open; see [`AckyDevelop::start_dialog`].
-enum DialogFor {
+pub(crate) enum DialogFor {
     OpenFolder,
     /// Where the Welcome screen's dialog will put a project.
     ProjectFolder,
@@ -94,7 +94,7 @@ enum DialogFor {
 
 /// Leaving the workspace, waiting on "unsaved changes" confirmation.
 #[derive(Clone, Debug, PartialEq)]
-enum Leave {
+pub(crate) enum Leave {
     Quit,
     CloseProject,
     OpenProject(PathBuf),
@@ -1525,7 +1525,8 @@ impl Workspace {
 }
 
 pub struct AckyDevelop {
-    pub screen: Screen,
+    /// The window being drawn (#28); see [`WindowState`].
+    pub win: WindowState,
     pub recent: RecentProjects,
     /// The Welcome screen's badges (#5).
     pub project_stats: crate::project_stats::ProjectStats,
@@ -1539,10 +1540,6 @@ pub struct AckyDevelop {
     /// Web pages asked for; tests don't open a browser.
     #[cfg(test)]
     opened_urls: Vec<&'static str>,
-    /// A native file dialog that is still showing, and what it is for.
-    dialog: Option<(Receiver<Option<PathBuf>>, DialogFor)>,
-    /// Waiting on the user before leaving a workspace with unsaved changes.
-    leaving: Option<Leave>,
     /// Set once the user has agreed to quit, so the close goes through.
     allow_close: bool,
     /// settings.toml: changes are written there, and edits made to it
@@ -1554,12 +1551,6 @@ pub struct AckyDevelop {
     settings_checked: Option<std::time::Instant>,
     /// The native menu bar (macOS). None in tests.
     menu: Option<menu::MenuBar>,
-    /// Commands to run at the start of the next frame (palette, tests).
-    queued: Vec<Cmd>,
-    /// What MCP clients ask for (#34).
-    pub mcp: crate::mcp::host::Host,
-    /// The command palette (#9).
-    pub palette: crate::panels::palette::Palette,
 }
 
 impl AckyDevelop {
@@ -1579,31 +1570,22 @@ impl AckyDevelop {
             .map(Settings::load_from)
             .unwrap_or_default();
         theme::apply(ctx, &settings);
-        let mut mcp = crate::mcp::host::Host::default();
-        if let Some(dir) = crate::mcp::socket_dir() {
-            mcp.set_dir(dir);
-        }
         let mut app = Self {
             saved_settings: settings.clone(),
             settings,
             settings_ui: SettingsUi::default(),
             #[cfg(test)]
             opened_urls: Vec::new(),
-            screen: Screen::Welcome(Default::default()),
+            win: WindowState::welcome(egui::ViewportId::ROOT, true),
             recent: RecentProjects::load(),
             project_stats: crate::project_stats::ProjectStats::load(),
             icon: crate::icon::texture(ctx),
             sidebar_icon: crate::icon::sidebar_texture(ctx),
-            dialog: None,
-            leaving: None,
             allow_close: false,
             settings_stamp: settings_file.as_deref().and_then(Settings::modified),
             settings_file,
             settings_checked: None,
             menu: None,
-            queued: Vec::new(),
-            palette: Default::default(),
-            mcp,
         };
         // A file opens its folder as the project, with the file in a tab.
         match folder.and_then(|f| f.canonicalize().ok()) {
@@ -1611,7 +1593,7 @@ impl AckyDevelop {
                 if let Some(dir) = path.parent() {
                     app.open(ctx, dir);
                 }
-                if let Screen::Workspace(ws) = &mut app.screen {
+                if let Screen::Workspace(ws) = &mut app.win.screen {
                     ws.editor.open(&path);
                 }
             }
@@ -1633,21 +1615,16 @@ impl AckyDevelop {
             settings_ui: SettingsUi::default(),
             #[cfg(test)]
             opened_urls: Vec::new(),
-            screen: Screen::Welcome(Default::default()),
+            win: WindowState::welcome(egui::ViewportId::ROOT, false),
             recent: RecentProjects::default(),
             project_stats: Default::default(),
             icon: crate::icon::texture(ctx),
             sidebar_icon: crate::icon::sidebar_texture(ctx),
-            dialog: None,
-            leaving: None,
             allow_close: false,
             settings_file: None,
             settings_stamp: None,
             settings_checked: None,
             menu: None,
-            queued: Vec::new(),
-            palette: Default::default(),
-            mcp: Default::default(),
         }
     }
 
@@ -1664,7 +1641,7 @@ impl AckyDevelop {
         purpose: DialogFor,
         dialog: impl FnOnce() -> Option<PathBuf> + Send + 'static,
     ) {
-        if self.dialog.is_some() {
+        if self.win.dialog.is_some() {
             return; // one at a time
         }
         let (tx, rx) = mpsc::channel();
@@ -1673,18 +1650,18 @@ impl AckyDevelop {
             let _ = tx.send(dialog());
             ctx.request_repaint();
         });
-        self.dialog = Some((rx, purpose));
+        self.win.dialog = Some((rx, purpose));
     }
 
     /// Act on a finished dialog, if any.
     fn poll_dialog(&mut self, ctx: &egui::Context) {
-        let Some((rx, _)) = &self.dialog else { return };
+        let Some((rx, _)) = &self.win.dialog else { return };
         let path = match rx.try_recv() {
             Ok(path) => path,
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => None,
         };
-        let Some((_, purpose)) = self.dialog.take() else {
+        let Some((_, purpose)) = self.win.dialog.take() else {
             return;
         };
         let Some(path) = path else { return }; // cancelled
@@ -1697,7 +1674,7 @@ impl AckyDevelop {
                         plugins,
                     );
                     let noun = if n == 1 { "plugin" } else { "plugins" };
-                    if let Screen::Workspace(ws) = &mut self.screen {
+                    if let Screen::Workspace(ws) = &mut self.win.screen {
                         ws.toasts
                             .success(
                             format!("Added {n} {noun} to yours"),
@@ -1706,20 +1683,20 @@ impl AckyDevelop {
                     }
                 }
                 Err(e) => {
-                    if let Screen::Workspace(ws) = &mut self.screen {
+                    if let Screen::Workspace(ws) = &mut self.win.screen {
                         ws.toasts.error("Couldn't import plugins", e);
                     }
                 }
             },
             DialogFor::ProjectFolder => {
-                if let Screen::Welcome(w) = &mut self.screen
+                if let Screen::Welcome(w) = &mut self.win.screen
                     && let Some(dialog) = &mut w.dialog
                 {
                     dialog.folder = crate::projects::tilde(&path);
                 }
             }
             DialogFor::SaveAs { id, close } => {
-                if let Screen::Workspace(ws) = &mut self.screen {
+                if let Screen::Workspace(ws) = &mut self.win.screen {
                     // The dialog already confirmed replacing an existing file.
                     let result = ws.editor.doc_mut(id).map(|d| d.write(Some(path)));
                     match result {
@@ -1739,17 +1716,17 @@ impl AckyDevelop {
     }
 
     fn has_unsaved(&self) -> bool {
-        matches!(&self.screen, Screen::Workspace(ws) if ws.editor.any_dirty())
+        matches!(&self.win.screen, Screen::Workspace(ws) if ws.editor.any_dirty())
     }
 
     /// Leave now, or ask first when there are unsaved changes.
     fn leave(&mut self, ctx: &egui::Context, leave: Leave) {
         if self.has_unsaved() {
-            self.leaving = Some(leave);
+            self.win.leaving = Some(leave);
             return;
         }
         // Remember the tabs for next time (#50).
-        if let Screen::Workspace(ws) = &mut self.screen {
+        if let Screen::Workspace(ws) = &mut self.win.screen {
             ws.save_session(ctx.input(|i| i.time), true);
         }
         match leave {
@@ -1760,8 +1737,8 @@ impl AckyDevelop {
             Leave::CloseProject => {
                 self.recent.reload();
                 self.project_stats.invalidate();
-                self.screen = Screen::Welcome(Default::default());
-                self.mcp.reset("The project was closed");
+                self.win.screen = Screen::Welcome(Default::default());
+                self.win.mcp.reset("The project was closed");
                 ctx.send_viewport_cmd(ViewportCommand::Title("ackyDevelop".to_owned()));
             }
             Leave::OpenProject(path) => self.open(ctx, &path),
@@ -1770,11 +1747,11 @@ impl AckyDevelop {
 
     /// "Unsaved changes" prompt while leaving.
     fn confirm_leave(&mut self, ctx: &egui::Context) {
-        let Some(leave) = self.leaving.clone() else {
+        let Some(leave) = self.win.leaving.clone() else {
             return;
         };
-        let Screen::Workspace(ws) = &mut self.screen else {
-            self.leaving = None;
+        let Screen::Workspace(ws) = &mut self.win.screen else {
+            self.win.leaving = None;
             return;
         };
         let dirty: Vec<String> = ws
@@ -1812,17 +1789,17 @@ impl AckyDevelop {
         match choice {
             1 => {
                 if ws.editor.save_all() {
-                    self.leaving = None;
+                    self.win.leaving = None;
                     self.leave(ctx, leave);
                 } else if ws.editor.error.is_none() {
                     ws.editor.error =
                         Some("Untitled files need a name: save them with ⌘S first".to_owned());
                 }
             }
-            2 => self.leaving = None,
+            2 => self.win.leaving = None,
             3 => {
                 ws.editor.docs.clear();
-                self.leaving = None;
+                self.win.leaving = None;
                 self.leave(ctx, leave);
             }
             _ => {}
@@ -1849,7 +1826,7 @@ impl AckyDevelop {
             Action::CloseProject => self.leave(ctx, Leave::CloseProject),
             Action::Quit => self.leave(ctx, Leave::Quit),
             Action::SaveAs { id, close } => {
-                let (dir, name) = match &self.screen {
+                let (dir, name) = match &self.win.screen {
                     Screen::Workspace(ws) => (
                         ws.project.path.clone(),
                         ws.editor
@@ -1879,7 +1856,7 @@ impl AckyDevelop {
                 }
             }
             Action::Branches(at) => {
-                if let Screen::Workspace(ws) = &mut self.screen
+                if let Screen::Workspace(ws) = &mut self.win.screen
                     && ws.git.is_repo() == Some(true)
                 {
                     let (anchor, upwards) =
@@ -1890,12 +1867,12 @@ impl AckyDevelop {
                 }
             }
             Action::ShowProblems => {
-                if let Screen::Workspace(ws) = &mut self.screen {
+                if let Screen::Workspace(ws) = &mut self.win.screen {
                     ws.layout.show_bottom(BottomTool::Problems);
                 }
             }
             Action::OpenMakefile => {
-                if let Screen::Workspace(ws) = &mut self.screen {
+                if let Screen::Workspace(ws) = &mut self.win.screen {
                     match crate::makefile::find(&ws.project.path) {
                         Some(path) => {
                             ws.editor.open(&path);
@@ -1906,7 +1883,7 @@ impl AckyDevelop {
                 }
             }
             Action::CreateMakefile => {
-                if let Screen::Workspace(ws) = &mut self.screen {
+                if let Screen::Workspace(ws) = &mut self.win.screen {
                     ws.ask_create_makefile = false;
                     let root = ws.project.path.clone();
                     let path = root.join("Makefile");
@@ -1929,12 +1906,12 @@ impl AckyDevelop {
                 }
             }
             Action::RunMakeTarget(target) => {
-                if let Screen::Workspace(ws) = &mut self.screen {
+                if let Screen::Workspace(ws) = &mut self.win.screen {
                     ws.run_target(ctx, &target, &self.settings);
                 }
             }
             Action::OfferDebugTarget => {
-                if let Screen::Workspace(ws) = &mut self.screen {
+                if let Screen::Workspace(ws) = &mut self.win.screen {
                     ws.offer_target(Wanted::Debug, false);
                 }
             }
@@ -1948,31 +1925,31 @@ impl AckyDevelop {
                 self.settings_ui.open = true;
             }
             Action::RunPlugin(id) => {
-                if let Screen::Workspace(ws) = &mut self.screen
+                if let Screen::Workspace(ws) = &mut self.win.screen
                     && let Err(why) = ws.run_plugin(ctx, &self.settings, &id)
                 {
                     ws.toasts.error(format!("{} didn't run", id.name), why);
                 }
             }
             Action::StopPlugin => {
-                if let Screen::Workspace(ws) = &self.screen {
+                if let Screen::Workspace(ws) = &self.win.screen {
                     ws.plugins.stop();
                 }
             }
-            Action::PluginEditor => match &mut self.screen {
+            Action::PluginEditor => match &mut self.win.screen {
                 Screen::Workspace(ws) => ws.editor.open_plugin_editor(),
                 Screen::Welcome(w) => {
                     w.plugins.get_or_insert_default();
                 }
             },
             Action::WelcomeProjects => {
-                if let Screen::Welcome(w) = &mut self.screen {
+                if let Screen::Welcome(w) = &mut self.win.screen {
                     w.plugins = None;
                 }
             }
             Action::SetMyPlugins(plugins) => self.settings.plugins = plugins,
             Action::ApprovePlugins => {
-                if let Screen::Workspace(ws) = &self.screen {
+                if let Screen::Workspace(ws) = &self.win.screen {
                     ws.approve_plugins(&mut self.settings);
                 }
             }
@@ -1995,7 +1972,7 @@ impl AckyDevelop {
             self.settings.save_to(&file);
             self.settings_stamp = Settings::modified(&file);
         }
-        match &mut self.screen {
+        match &mut self.win.screen {
             Screen::Workspace(ws) => {
                 ws.editor.open(&file);
                 ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
@@ -2015,7 +1992,7 @@ impl AckyDevelop {
         self.settings_stamp = Settings::modified(file);
         theme::apply(ctx, &self.settings);
         if !self.settings.problems.is_empty()
-            && let Screen::Workspace(ws) = &mut self.screen
+            && let Screen::Workspace(ws) = &mut self.win.screen
         {
             ws.toasts.error(
                 "Problems in settings.toml",
@@ -2048,28 +2025,28 @@ impl AckyDevelop {
     /// Run `cmd` at the start of the next frame, as if picked from the menu.
     /// Used by the command palette (#9) and tests.
     pub fn queue(&mut self, cmd: Cmd) {
-        self.queued.push(cmd);
+        self.win.queued.push(cmd);
     }
 
     /// Draw the palette (before the panels, so its keys don't reach them)
     /// and carry out what was picked.
     fn show_palette(&mut self, ctx: &egui::Context) {
         use crate::panels::palette::{self, PaletteAction};
-        if !self.palette.open {
+        if !self.win.palette.open {
             return;
         }
         let state = self.command_state(ctx);
-        let plugins = match &self.screen {
+        let plugins = match &self.win.screen {
             Screen::Workspace(ws) => ws.plugin_rows(&self.settings),
             Screen::Welcome(_) => Vec::new(),
         };
-        let recent_files = match &self.screen {
-            Screen::Workspace(ws) if self.palette.scope == palette::Scope::Recent => {
+        let recent_files = match &self.win.screen {
+            Screen::Workspace(ws) if self.win.palette.scope == palette::Scope::Recent => {
                 ws.recent_files.others(ws.editor.active_path())
             }
             _ => Vec::new(),
         };
-        let (shared, file) = match &self.screen {
+        let (shared, file) = match &self.win.screen {
             Screen::Workspace(ws) => (
                 Some(ws.index.shared.clone()),
                 ws.editor.active_path().map(Path::to_path_buf),
@@ -2085,7 +2062,7 @@ impl AckyDevelop {
             index: index.as_deref(),
             file: file.as_deref(),
         };
-        let action = palette::show(ctx, &mut self.palette, &cx);
+        let action = palette::show(ctx, &mut self.win.palette, &cx);
         // Carrying it out may need to write to the index.
         drop(index);
         let Some(action) = action else {
@@ -2100,7 +2077,7 @@ impl AckyDevelop {
                 ctx.request_repaint();
             }
             PaletteAction::OpenFile(path, line) => {
-                if let Screen::Workspace(ws) = &mut self.screen {
+                if let Screen::Workspace(ws) = &mut self.win.screen {
                     ws.editor.open_at(&path, line.map(|l| l - 1));
                     ws.editor.focus_active();
                 }
@@ -2113,7 +2090,7 @@ impl AckyDevelop {
                 self.handle(ctx, Action::Settings);
             }
             PaletteAction::GoToLine(line) => {
-                if let Screen::Workspace(ws) = &mut self.screen {
+                if let Screen::Workspace(ws) = &mut self.win.screen {
                     let active = ws.editor.active;
                     if let Some(doc) = ws.editor.docs.get_mut(active) {
                         doc.go_to_line(line - 1);
@@ -2128,21 +2105,21 @@ impl AckyDevelop {
     /// (#34).
     fn poll_mcp(&mut self, ctx: &egui::Context) {
         let state = self.command_state(ctx);
-        let ws = match &mut self.screen {
+        let ws = match &mut self.win.screen {
             Screen::Workspace(ws) => Some(&mut **ws),
             Screen::Welcome(_) => None,
         };
         let project = ws.as_ref().map(|ws| ws.project.path.clone());
-        self.mcp
+        self.win.mcp
             .sync(ctx, &mut self.settings.mcp, project.as_deref());
-        let commands = self.mcp.poll(ctx, ws, &self.settings, &state);
-        self.queued.extend(commands);
+        let commands = self.win.mcp.poll(ctx, ws, &self.settings, &state);
+        self.win.queued.extend(commands);
     }
 
     /// What the app looks like, for command availability.
     fn command_state(&self, ctx: &egui::Context) -> commands::State {
         let recent_projects = !self.recent.projects.is_empty();
-        match &self.screen {
+        match &self.win.screen {
             Screen::Welcome(_) => commands::State {
                 recent_projects,
                 ..Default::default()
@@ -2180,7 +2157,7 @@ impl AckyDevelop {
     /// Ticks on the View menu.
     fn menu_checks(&self) -> menu::Checks {
         let wrap = self.settings.editor.wrap_lines;
-        match &self.screen {
+        match &self.win.screen {
             Screen::Welcome(_) => menu::Checks {
                 wrap,
                 ..Default::default()
@@ -2205,7 +2182,7 @@ impl AckyDevelop {
         }
         let settings_focused = self.settings_ui.open && self.settings_ui.focused;
         if !settings_focused
-            && let Screen::Workspace(ws) = &mut self.screen
+            && let Screen::Workspace(ws) = &mut self.win.screen
             && ws.floating_command(ctx, cmd)
         {
             ctx.request_repaint();
@@ -2232,7 +2209,7 @@ impl AckyDevelop {
             };
         };
         let default_size = crate::settings::Theme::default().editor_font_size;
-        let ws = match &mut self.screen {
+        let ws = match &mut self.win.screen {
             Screen::Workspace(ws) => Some(ws.as_mut()),
             Screen::Welcome(_) => None,
         };
@@ -2265,7 +2242,7 @@ impl AckyDevelop {
                     _ => Scope::Commands,
                 };
                 let root = ws.map(|ws| ws.project.path.clone());
-                self.palette.open(ctx, scope, root.as_deref());
+                self.win.palette.open(ctx, scope, root.as_deref());
             }
             (Cmd::Help, _) => open_url("https://github.com/ack3rs/ackyDevelop#readme"),
             (Cmd::ReportIssue, _) => open_url("https://github.com/ack3rs/ackyDevelop/issues/new"),
@@ -2458,7 +2435,7 @@ impl AckyDevelop {
             return;
         }
         self.recent.touch(path);
-        self.mcp.reset("Another project was opened");
+        self.win.mcp.reset("Another project was opened");
         let project = Project::new(path);
         ctx.send_viewport_cmd(ViewportCommand::Title(format!(
             "{} — ackyDevelop",
@@ -2472,7 +2449,7 @@ impl AckyDevelop {
             crate::git::Repo::open(path, move || ctx.request_repaint())
         };
         editor.git = Some(git.clone());
-        self.screen = Screen::Workspace(Box::new(Workspace {
+        self.win.screen = Screen::Workspace(Box::new(Workspace {
             index,
             yaml: crate::yaml_check::project::Scanner::start(path, ctx),
             git,
@@ -2521,7 +2498,7 @@ impl AckyDevelop {
             plugin_page: Default::default(),
         }));
         // Back where you left it (#50).
-        if let Screen::Workspace(ws) = &mut self.screen {
+        if let Screen::Workspace(ws) = &mut self.win.screen {
             ws.restore_session();
             if let Some(window) = ws.window {
                 place_window(ctx, window);
@@ -2583,8 +2560,8 @@ impl eframe::App for AckyDevelop {
     /// Also called while the window is hidden, when `ui` isn't: an MCP
     /// client's reading and commands carry on.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.mcp.is_waiting()
-            && let Screen::Workspace(ws) = &mut self.screen
+        if self.win.mcp.is_waiting()
+            && let Screen::Workspace(ws) = &mut self.win.screen
         {
             let shown = ws.layout.bottom == Some(BottomTool::Terminal);
             ws.terminal
@@ -2620,7 +2597,7 @@ impl AckyDevelop {
 
         // The window is closing: remember the tabs for next time (#50).
         if ctx.input(|i| i.viewport().close_requested()) {
-            match &mut self.screen {
+            match &mut self.win.screen {
                 Screen::Workspace(ws) => ws.save_session(ctx.input(|i| i.time), true),
                 // Stops a clone that's running (#69).
                 Screen::Welcome(w) => w.dialog = None,
@@ -2637,7 +2614,7 @@ impl AckyDevelop {
         // Commands: menu picks, then shortcuts no native menu took first
         // (tests, other platforms, disabled menu items). Run before the
         // panels so forwarded edit events reach the focused widget.
-        let mut cmds: Vec<Cmd> = std::mem::take(&mut self.queued);
+        let mut cmds: Vec<Cmd> = std::mem::take(&mut self.win.queued);
         #[cfg(target_os = "macos")]
         if let Some(menu) = &self.menu {
             for pick in menu.poll() {
@@ -2655,7 +2632,7 @@ impl AckyDevelop {
             cmds.extend(shortcuts(&ctx, &state));
         }
         // Plugin shortcuts (#40). One that can't run now says why.
-        if let Screen::Workspace(ws) = &self.screen
+        if let Screen::Workspace(ws) = &self.win.screen
             && !recording
         {
             for row in ws.plugin_rows(&self.settings) {
@@ -2679,7 +2656,7 @@ impl AckyDevelop {
             });
             (i.modifiers.shift, other, i.time)
         });
-        if self.palette.double_shift.update(shift, other, time) && !self.palette.open {
+        if self.win.palette.double_shift.update(shift, other, time) && !self.win.palette.open {
             cmds.push(Cmd::SearchEverywhere);
         }
         for cmd in cmds {
@@ -2697,13 +2674,13 @@ impl AckyDevelop {
         });
         if let Some(dir) = dropped.iter().find(|p| p.is_dir()) {
             actions.push(Action::OpenProject(dir.clone()));
-        } else if let Screen::Workspace(ws) = &mut self.screen {
+        } else if let Screen::Workspace(ws) = &mut self.win.screen {
             for file in dropped.iter().filter(|p| p.is_file()) {
                 ws.editor.open(file);
             }
         }
 
-        match &mut self.screen {
+        match &mut self.win.screen {
             Screen::Welcome(state) => {
                 egui::Panel::top("title_bar")
                     .exact_size(theme::TITLE_BAR_HEIGHT)
@@ -2763,7 +2740,7 @@ impl AckyDevelop {
                     .pump(&ctx, shown, self.settings.terminal.notifications);
                 ws.watch_for_delve(&ctx, &self.settings);
                 ws.sync_bookmarks();
-                let mcp = crate::panels::status_bar::mcp_item(&self.mcp);
+                let mcp = crate::panels::status_bar::mcp_item(&self.win.mcp);
                 show_workspace(ui, ws, &self.settings, mcp, &mut actions);
                 ws.editor.save_folds();
                 ws.window = ctx
@@ -2797,19 +2774,19 @@ impl AckyDevelop {
         self.confirm_leave(&ctx);
         // What an MCP client wants to change (#34).
         let state = self.command_state(&ctx);
-        let ws = match &mut self.screen {
+        let ws = match &mut self.win.screen {
             Screen::Workspace(ws) => Some(&mut **ws),
             Screen::Welcome(_) => None,
         };
-        let asked = self.mcp.show(&ctx, ws, &self.settings, &state);
-        self.queued.extend(asked);
+        let asked = self.win.mcp.show(&ctx, ws, &self.settings, &state);
+        self.win.queued.extend(asked);
 
         // Plugins (#40): finish a run, start the next after a save, and keep
         // the project's plugin file and Settings in step.
-        if let Screen::Workspace(ws) = &mut self.screen {
+        if let Screen::Workspace(ws) = &mut self.win.screen {
             ws.plugin_tick(&ctx, &mut self.settings);
         }
-        self.settings_ui.mcp = self.mcp.http();
+        self.settings_ui.mcp = self.win.mcp.http();
         settings_window::show(&ctx, &mut self.settings_ui, &mut self.settings);
         for request in std::mem::take(&mut self.settings_ui.requests) {
             match request {
@@ -3332,6 +3309,10 @@ fn show_workspace(
             }
         });
 }
+
+#[path = "app_window.rs"]
+mod app_window;
+pub use app_window::WindowState;
 
 #[path = "bottom.rs"]
 mod bottom;

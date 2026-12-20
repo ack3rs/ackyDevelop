@@ -431,7 +431,7 @@ fn a_reopened_project_has_its_floating_tabs_docked() {
     h.app.handle(&ctx, Action::CloseProject);
     h.frame(vec![]);
     h.frame(vec![]);
-    assert!(matches!(h.app.screen, Screen::Welcome(_)));
+    assert!(matches!(h.app.win.screen, Screen::Welcome(_)));
     assert!(titles().is_empty(), "windows go with their project");
     h.app.handle(&ctx, Action::OpenProject(dir));
     h.frame(vec![]);

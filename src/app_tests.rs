@@ -84,7 +84,7 @@ impl Harness {
     }
 
     fn ws(&mut self) -> &mut Workspace {
-        match &mut self.app.screen {
+        match &mut self.app.win.screen {
             Screen::Workspace(ws) => ws,
             Screen::Welcome(_) => panic!("expected a workspace"),
         }
@@ -317,14 +317,14 @@ fn closing_the_project_with_unsaved_changes_asks_first() {
     h.app.handle(&h.ctx.clone(), Action::CloseProject);
     h.frame(vec![]);
     h.settle();
-    assert!(matches!(h.app.screen, Screen::Workspace(_)), "still open");
+    assert!(matches!(h.app.win.screen, Screen::Workspace(_)), "still open");
     h.click("Cancel");
-    assert!(matches!(h.app.screen, Screen::Workspace(_)));
+    assert!(matches!(h.app.win.screen, Screen::Workspace(_)));
     h.app.handle(&h.ctx.clone(), Action::CloseProject);
     h.frame(vec![]);
     h.settle();
     h.click("Don’t Save");
-    assert!(matches!(h.app.screen, Screen::Welcome(_)));
+    assert!(matches!(h.app.win.screen, Screen::Welcome(_)));
     assert_eq!(h.file(), "package main\n");
 }
 
@@ -1759,8 +1759,8 @@ fn shift_cmd_p_and_a_open_the_palette_and_esc_gives_focus_back() {
     for key in [Key::P, Key::A] {
         h.press(key, Modifiers::COMMAND | Modifiers::SHIFT);
         h.frame(vec![]);
-        assert!(h.app.palette.open, "⇧⌘{key:?} opens the palette");
-        assert_eq!(h.app.palette.query, ">", "command mode");
+        assert!(h.app.win.palette.open, "⇧⌘{key:?} opens the palette");
+        assert_eq!(h.app.win.palette.query, ">", "command mode");
         assert_ne!(
             h.ctx.memory(|m| m.focused()),
             focused,
@@ -1770,7 +1770,7 @@ fn shift_cmd_p_and_a_open_the_palette_and_esc_gives_focus_back() {
         assert_eq!(h.doc_text(), before, "typing goes to the palette");
         h.key_with(Key::Escape, Modifiers::NONE);
         h.frame(vec![]);
-        assert!(!h.app.palette.open);
+        assert!(!h.app.win.palette.open);
         assert_eq!(h.ctx.memory(|m| m.focused()), focused, "focus back");
         assert_eq!(h.selection(), 6..10, "selection kept");
     }
@@ -1786,7 +1786,7 @@ fn running_a_command_from_the_palette_runs_it_once_and_remembers_it() {
     h.type_text("tgterm");
     h.key_with(Key::Enter, Modifiers::NONE);
     h.frame(vec![]);
-    assert!(!h.app.palette.open);
+    assert!(!h.app.win.palette.open);
     assert_eq!(
         h.ws().layout.bottom,
         Some(BottomTool::Terminal),
@@ -1810,7 +1810,7 @@ fn running_a_command_from_the_palette_runs_it_once_and_remembers_it() {
         index: None,
         file: None,
     };
-    let first = h.app.palette.items(&cx).remove(0);
+    let first = h.app.win.palette.items(&cx).remove(0);
     assert!(
         matches!(
             first,
@@ -1830,11 +1830,11 @@ fn the_palette_goes_to_symbols_with_unsaved_edits() {
     let go = |h: &mut Harness, query: &str| {
         h.menu(Cmd::CommandPalette);
         h.settle();
-        h.app.palette.query = query.into();
+        h.app.win.palette.query = query.into();
         h.settle();
         h.key_with(Key::Enter, Modifiers::NONE);
         h.settle();
-        assert!(!h.app.palette.open, "{query} found something");
+        assert!(!h.app.win.palette.open, "{query} found something");
     };
     let path = h.dir.join("main.go");
     h.ws().editor.open(&path);
@@ -1869,7 +1869,7 @@ fn the_palette_from_welcome_explains_and_enter_on_disabled_does_nothing() {
     let mut h = Harness::new("palette-welcome");
     h.app.handle(&h.ctx.clone(), Action::CloseProject);
     h.frame(vec![]);
-    assert!(matches!(h.app.screen, Screen::Welcome(_)));
+    assert!(matches!(h.app.win.screen, Screen::Welcome(_)));
     h.menu(Cmd::CommandPalette);
     h.frame(vec![]);
     h.type_text("save");
@@ -1881,15 +1881,15 @@ fn the_palette_from_welcome_explains_and_enter_on_disabled_does_nothing() {
     h.key_with(Key::Enter, Modifiers::NONE);
     h.frame(vec![]);
     assert!(
-        h.app.palette.open,
+        h.app.win.palette.open,
         "a disabled command doesn't run or close"
     );
-    assert!(matches!(h.app.screen, Screen::Welcome(_)));
+    assert!(matches!(h.app.win.screen, Screen::Welcome(_)));
     // No results at all: Enter does nothing either.
     h.type_text("zzzzqqq");
     h.key_with(Key::Enter, Modifiers::NONE);
-    assert!(h.app.palette.open);
-    assert!(matches!(h.app.screen, Screen::Welcome(_)));
+    assert!(h.app.win.palette.open);
+    assert!(matches!(h.app.win.screen, Screen::Welcome(_)));
 }
 
 #[test]
@@ -1901,7 +1901,7 @@ fn go_to_file_opens_a_file_at_a_line() {
     h.menu(Cmd::GoToFile);
     // The list arrives from a thread.
     let start = std::time::Instant::now();
-    while h.app.palette.files_loading() && start.elapsed() < std::time::Duration::from_secs(5) {
+    while h.app.win.palette.files_loading() && start.elapsed() < std::time::Duration::from_secs(5) {
         std::thread::sleep(std::time::Duration::from_millis(10));
         h.frame(vec![]);
     }
@@ -1919,7 +1919,7 @@ fn go_to_file_opens_a_file_at_a_line() {
     // `:` jumps within the current file.
     h.menu(Cmd::CommandPalette);
     h.frame(vec![]);
-    h.app.palette.query = ":2".into();
+    h.app.win.palette.query = ":2".into();
     h.key_with(Key::Enter, Modifiers::NONE);
     assert_eq!(h.selection(), 13..13, "start of line 2");
 }
@@ -1931,9 +1931,9 @@ fn double_shift_opens_search_everywhere() {
         h.frame(vec![Event::ModifiersChanged(Modifiers::SHIFT)]);
         h.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
     }
-    assert!(h.app.palette.open);
+    assert!(h.app.win.palette.open);
     assert_eq!(
-        h.app.palette.scope,
+        h.app.win.palette.scope,
         crate::panels::palette::Scope::Everything
     );
 }
@@ -4472,7 +4472,7 @@ impl Harness {
     }
 
     fn dialog(&mut self) -> &mut crate::panels::new_project::Dialog {
-        match &mut self.app.screen {
+        match &mut self.app.win.screen {
             Screen::Welcome(w) => w.dialog.as_mut().expect("a dialog"),
             Screen::Workspace(_) => panic!("expected Welcome"),
         }
@@ -4499,7 +4499,7 @@ fn cloning_from_welcome_opens_the_project() {
     h.settle();
     h.click("Clone");
     h.until("the project", |h| {
-        matches!(h.app.screen, Screen::Workspace(_))
+        matches!(h.app.win.screen, Screen::Workspace(_))
     });
     assert_eq!(h.ws().project.path, top.join("mine"));
     assert!(top.join("mine/main.go").is_file());
@@ -4543,7 +4543,7 @@ fn a_new_go_project_is_made_and_opened() {
     h.settle();
     h.click("Create");
     h.until("the project", |h| {
-        matches!(h.app.screen, Screen::Workspace(_))
+        matches!(h.app.win.screen, Screen::Workspace(_))
     });
     assert_eq!(h.ws().project.path, top.join("shop"));
     let module = fs::read_to_string(top.join("shop/go.mod")).unwrap();
@@ -5242,11 +5242,11 @@ fn recent_files_go_back_to_the_previous_one() {
     for want in ["a.go", "b.go", "a.go"] {
         h.shortcut(Key::E);
         h.settle();
-        assert!(h.app.palette.open);
+        assert!(h.app.win.palette.open);
         h.key_with(Key::Enter, Modifiers::NONE);
         h.settle();
         assert_eq!(h.shown_file(), want);
-        assert!(!h.app.palette.open);
+        assert!(!h.app.win.palette.open);
     }
     // The editor has the keyboard again.
     h.type_text("x");
@@ -5255,7 +5255,7 @@ fn recent_files_go_back_to_the_previous_one() {
     h.shortcut(Key::E);
     h.settle();
     assert!(h.has_button("sub/b.go") && h.has_button("main.go"));
-    let rows = h.app.palette.selected;
+    let rows = h.app.win.palette.selected;
     assert_eq!(rows, 0);
     h.type_text("main");
     h.settle();
@@ -5305,7 +5305,7 @@ fn recent_files_says_when_there_are_none() {
     h.settle();
     assert!(h.has_button("No other files opened in this project yet"));
     h.key_with(Key::Enter, Modifiers::NONE);
-    assert!(h.app.palette.open, "nothing to pick");
+    assert!(h.app.win.palette.open, "nothing to pick");
 }
 
 #[test]
@@ -5667,7 +5667,7 @@ fn a_setting_picked_in_the_palette_opens_settings_on_its_row() {
     );
     h.key_with(Key::Enter, Modifiers::NONE);
     h.frame(vec![]);
-    assert!(!h.app.palette.open, "the palette closes");
+    assert!(!h.app.win.palette.open, "the palette closes");
     assert!(h.app.settings_ui.open, "Settings opens");
     assert_eq!(
         h.app.settings_ui.pane(),
@@ -6515,7 +6515,7 @@ mod plugin_tests {
         let ctx = h.ctx.clone();
         h.app.handle(&ctx, Action::CloseProject);
         h.settle();
-        assert!(matches!(h.app.screen, Screen::Welcome(_)));
+        assert!(matches!(h.app.win.screen, Screen::Welcome(_)));
         h.app.handle(&ctx, Action::PluginEditor);
         h.settle();
         h.settle();
