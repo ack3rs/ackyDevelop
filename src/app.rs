@@ -2185,6 +2185,17 @@ impl AckyDevelop {
     /// Runs in the root pass, where `self.win` is the root's.
     fn arrange_windows(&mut self, ctx: &egui::Context) {
         self.others.retain(|w| !w.closed);
+        if self.win.closed
+            && self.others.is_empty()
+            && self.opening.is_empty()
+            && !menu::runs_without_windows()
+        {
+            // The last window, and no menu bar to bring one back: quit.
+            self.win.closed = false;
+            self.allow_close = true;
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Close);
+            return;
+        }
         if self.win.closed {
             // The root window can't go without ending the app: hide it.
             self.win = WindowState::welcome(egui::ViewportId::ROOT, self.sockets);
@@ -2200,6 +2211,9 @@ impl AckyDevelop {
             win.viewport = egui::ViewportId::ROOT;
             self.win = win;
             self.root_open = true;
+            // Not the title of the window that was here before.
+            let title = ViewportCommand::Title(self.win.title());
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, title);
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Visible(true));
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
             menu::root_shown();
@@ -3071,6 +3085,12 @@ impl AckyDevelop {
         // the project's plugin file and Settings in step.
         if let Screen::Workspace(ws) = &mut self.win.screen {
             ws.plugin_tick(&ctx, &mut self.settings);
+        }
+        // A floated bottom tab with focus counts as its window's focus.
+        if let Screen::Workspace(ws) = &self.win.screen
+            && ws.layout.focused().is_some()
+        {
+            self.focused = self.win.viewport;
         }
         if self.focused == self.win.viewport {
             self.menu_state = Some((self.command_state(&ctx), self.menu_checks()));

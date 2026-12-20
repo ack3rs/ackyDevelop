@@ -109,7 +109,8 @@ front. File › New Window (⇧⌘N) opens a Welcome window. The Window menu lis
 every window, and ⌘\` moves to the next one. File › Close Window (⇧⌘W) or the
 red button closes one window, asking first about its unsaved changes;
 closing the last one leaves the app running with its menu bar, so New
-Window, Open… and Open Recent bring a window back. Quit (⌘Q) closes every
+Window, Open… and Open Recent bring a window back (on macOS; with no menu
+bar elsewhere, closing the last window quits). Quit (⌘Q) closes every
 window: each with unsaved changes asks in turn, and Cancel in any of them
 stops the quit. Close Project (File menu) turns a window back into the
 Welcome screen.

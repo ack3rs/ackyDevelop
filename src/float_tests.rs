@@ -955,3 +955,32 @@ fn with_no_windows_settings_opens_and_no_empty_window_shows() {
     assert!(!h.app.root_open);
     assert!(h.app.settings_ui.open);
 }
+
+#[test]
+fn a_command_in_a_floated_tab_acts_on_that_tabs_window() {
+    let mut h = Harness::windowed("mw-float-focus", &[]);
+    let other = second_project("mw-float-focus-b");
+    h.open_project(&other);
+    h.other_ws(0).layout.show_bottom(BottomTool::Find);
+    h.other_ws(0).float(Tab::Tool(BottomTool::Find));
+    for _ in 0..4 {
+        h.frame(vec![]);
+    }
+    h.focus(Some("Find in Files"));
+    h.menu(Cmd::CloseTab);
+    h.frame(vec![]);
+    assert_eq!(h.docs(), 1, "the main window's tab stays open");
+}
+
+#[test]
+fn a_window_that_reuses_the_root_slot_takes_its_own_title() {
+    let mut h = no_windows("mw-root-title");
+    h.menu(Cmd::NewWindow);
+    let welcome = ViewportCommand::Title("ackyDevelop".to_owned());
+    assert!(h.commands.contains(&welcome), "{:?}", h.commands);
+}
+
+#[test]
+fn only_a_platform_with_a_menu_bar_runs_on_with_no_windows() {
+    assert_eq!(crate::menu::runs_without_windows(), cfg!(target_os = "macos"));
+}

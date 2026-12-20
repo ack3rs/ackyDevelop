@@ -42,6 +42,12 @@ pub fn wakes(root_open: bool, others: usize) -> bool {
     !root_open && others == 0
 }
 
+/// The app can run on with no window open only where a menu bar can bring
+/// one back (macOS). Elsewhere closing the last window quits.
+pub fn runs_without_windows() -> bool {
+    cfg!(target_os = "macos")
+}
+
 /// Menu layout: commands per menu, `None` is a separator.
 pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
     use Cmd as C;
