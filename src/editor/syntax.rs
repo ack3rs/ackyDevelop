@@ -33,6 +33,20 @@ pub(super) struct Syntax {
     folds: Option<(u64, Lang, Vec<super::folding::Region>)>,
 }
 
+/// Node kinds of named functions and methods (not func literals).
+fn function_kinds(lang: Lang) -> &'static [&'static str] {
+    match lang {
+        Lang::Go => &["function_declaration", "method_declaration"],
+        Lang::JavaScript => &[
+            "function_declaration",
+            "generator_function_declaration",
+            "method_definition",
+        ],
+        Lang::Python | Lang::Shell => &["function_definition"],
+        _ => &[],
+    }
+}
+
 impl Syntax {
     /// Resolve the receiver in real Go import declarations. Calls arrive
     /// after editing, so refresh the tree before inspecting the selector.
@@ -119,19 +133,35 @@ impl Syntax {
         self.folds.as_ref().map_or(&[], |(_, _, r)| r.as_slice())
     }
 
+    /// The line each named function's or method's body starts on (where
+    /// its fold starts). Call after `fold_regions`, which parses.
+    pub fn function_body_lines(&self, lang: Lang) -> Vec<usize> {
+        let kinds = function_kinds(lang);
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        let mut lines = Vec::new();
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if kinds.contains(&node.kind())
+                && let Some(body) = node.child_by_field_name("body")
+            {
+                lines.push(body.start_position().row);
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.children(&mut cursor));
+        }
+        lines.sort_unstable();
+        lines
+    }
+
     /// The named function or method around char `at`, in chars: the
     /// outermost one, so a func literal inside a method gives the method.
     pub fn function_at(&mut self, buf: &Buffer, lang: Lang, at: usize) -> Option<Range<usize>> {
-        let kinds: &[&str] = match lang {
-            Lang::Go => &["function_declaration", "method_declaration"],
-            Lang::JavaScript => &[
-                "function_declaration",
-                "generator_function_declaration",
-                "method_definition",
-            ],
-            Lang::Python | Lang::Shell => &["function_definition"],
-            _ => return None,
-        };
+        let kinds = function_kinds(lang);
+        if kinds.is_empty() {
+            return None;
+        }
         let rope = buf.rope();
         let byte = rope.char_to_byte(at.min(rope.len_chars()));
         self.update(buf, lang, byte..byte + 1);

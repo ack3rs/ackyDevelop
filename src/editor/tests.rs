@@ -930,3 +930,22 @@ fn the_function_around_a_place_is_found_in_go_js_python_and_shell() {
     assert_eq!(&sh[r], "hi() {\n  echo hi\n}");
     assert_eq!(core.function_at(Lang::Plain, 0), None);
 }
+
+#[test]
+fn only_functions_fold_and_unfold_together() {
+    use crate::highlight::Lang;
+    let go = "package main\n\nimport (\n\t\"fmt\"\n)\n\ntype S struct {\n\tA int\n}\n\nfunc main() {\n\tf := func() {\n\t\tfmt.Println()\n\t}\n\tf()\n}\n\nfunc (s S) Run(\n\ta int,\n) {\n\tfmt.Println(a)\n}\n";
+    let mut core = EditorCore::new(go, Config::default());
+    // The user folded the struct themselves.
+    core.toggle_fold(6, Lang::Go);
+    core.fold_functions(Lang::Go);
+    // main's body (line 10) and Run's (its `{` on line 19); not the import,
+    // and not the func literal inside main.
+    assert_eq!(core.folds.headers(), [6, 10, 19]);
+    core.unfold_functions(Lang::Go);
+    assert_eq!(core.folds.headers(), [6], "the struct fold stays");
+    // Nothing to fold in a language without function folds.
+    let mut plain = EditorCore::new("hello\n", Config::default());
+    plain.fold_functions(Lang::Plain);
+    assert!(plain.folds.headers().is_empty());
+}

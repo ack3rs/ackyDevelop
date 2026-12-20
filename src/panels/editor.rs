@@ -291,6 +291,16 @@ impl Doc {
         self.core.folds.headers()
     }
 
+    /// Fold every function's body, and nothing else.
+    pub fn fold_functions(&mut self) {
+        self.core.fold_functions(self.lang);
+    }
+
+    /// Unfold every function's body; other folds stay.
+    pub fn unfold_functions(&mut self) {
+        self.core.unfold_functions(self.lang);
+    }
+
     /// Fold these regions again (restoring a saved state).
     pub fn restore_folds(&mut self, lines: &[usize]) {
         self.core.fold_lines(lines, self.lang);

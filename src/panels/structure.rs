@@ -22,8 +22,18 @@ pub struct Structure {
     view: (f32, f32),
 }
 
-/// Returns the line (0-based) of an entry that was clicked.
-pub fn show(ui: &mut Ui, s: &mut Structure, doc: Option<&Doc>) -> Option<usize> {
+/// What was clicked in the panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picked {
+    /// An entry: its line (0-based).
+    Line(usize),
+    /// Fold every function's body, and nothing else.
+    CollapseFunctions,
+    /// Unfold every function's body.
+    ExpandFunctions,
+}
+
+pub fn show(ui: &mut Ui, s: &mut Structure, doc: Option<&Doc>) -> Option<Picked> {
     header(ui, |ui| {
         ui.label(crate::theme::title("Structure"));
     });
@@ -48,6 +58,35 @@ pub fn show(ui: &mut Ui, s: &mut Structure, doc: Option<&Doc>) -> Option<usize> 
         empty(ui, "Nothing to list in this file yet");
         return None;
     }
+    let mut picked = None;
+    // Fold or unfold just the functions, where the editor folds them.
+    let folds = matches!(doc.lang, Lang::Go | Lang::JavaScript);
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(folds, |ui| {
+            let why = "Functions fold in Go and JavaScript files";
+            let collapse = widgets::icon_button(
+                ui,
+                egui_phosphor::regular::ARROWS_IN_LINE_VERTICAL,
+                false,
+                "Collapse functions",
+            )
+            .on_disabled_hover_text(why);
+            if collapse.clicked() {
+                picked = Some(Picked::CollapseFunctions);
+            }
+            let expand = widgets::icon_button(
+                ui,
+                egui_phosphor::regular::ARROWS_OUT_LINE_VERTICAL,
+                false,
+                "Expand functions",
+            )
+            .on_disabled_hover_text(why);
+            if expand.clicked() {
+                picked = Some(Picked::ExpandFunctions);
+            }
+        });
+    });
+    ui.add_space(2.0);
     let current = outline::at(&s.entries, doc.cursor.0 - 1);
     let mut area = egui::ScrollArea::vertical()
         .id_salt("structure")
@@ -75,7 +114,7 @@ pub fn show(ui: &mut Ui, s: &mut Structure, doc: Option<&Doc>) -> Option<usize> 
         }
     });
     s.view = (shown.state.clamped_offset().y, shown.inner_rect.height());
-    clicked
+    picked.or(clicked.map(Picked::Line))
 }
 
 fn row(ui: &mut Ui, entry: &Entry, current: bool) -> egui::Response {

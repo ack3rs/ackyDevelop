@@ -3247,13 +3247,20 @@ fn show_workspace(
                 }
                 if tool == SideTool::Structure {
                     let doc = ws.editor.active_doc();
-                    let line = crate::panels::structure::show(ui, &mut ws.structure, doc);
+                    use crate::panels::structure::Picked;
+                    let picked = crate::panels::structure::show(ui, &mut ws.structure, doc);
                     let active = ws.editor.active;
-                    if let Some(line) = line
+                    if let Some(picked) = picked
                         && let Some(doc) = ws.editor.docs.get_mut(active)
                     {
-                        doc.go_to_line(line);
-                        ws.editor.focus_active();
+                        match picked {
+                            Picked::Line(line) => {
+                                doc.go_to_line(line);
+                                ws.editor.focus_active();
+                            }
+                            Picked::CollapseFunctions => doc.fold_functions(),
+                            Picked::ExpandFunctions => doc.unfold_functions(),
+                        }
                     }
                     ui.take_available_space();
                     return;

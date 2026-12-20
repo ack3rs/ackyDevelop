@@ -187,3 +187,20 @@ fn code_menu() {
     std::thread::sleep(std::time::Duration::from_millis(500));
     editor.picture(&to.join("code-menu.png")).unwrap();
 }
+
+#[test]
+#[ignore = "makes pictures: run `make gallery`"]
+fn structure_folded() {
+    let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/gallery");
+    std::fs::create_dir_all(&to).unwrap();
+    let mut editor = Editor::start_with("folds", FILES, true, "", |_| {});
+    let mut client = editor.bridge();
+    client
+        .tool("open_file", json!({"path": "main.go"}))
+        .unwrap();
+    editor.wait_for("main.go", |s| s.says("Shop sells things."));
+    editor.run("view.structure");
+    editor.click("Collapse functions");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    editor.picture(&to.join("structure-folded.png")).unwrap();
+}

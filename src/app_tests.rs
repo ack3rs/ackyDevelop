@@ -4992,6 +4992,22 @@ fn structure_follows_the_caret_down_a_long_file() {
 }
 
 #[test]
+fn structure_collapses_and_expands_just_the_functions() {
+    let go = "package p\n\ntype S struct {\n\tA int\n}\n\nfunc a() {\n\tprintln()\n}\n\nfunc b() {\n\tprintln()\n}\n";
+    let mut h = Harness::with_files("structure-fold", &[("f.go", go)]);
+    let path = h.dir.join("f.go");
+    h.ws().layout.side = Some(SideTool::Structure);
+    h.ws().editor.open(&path);
+    h.settle();
+    h.click("Collapse functions");
+    h.frame(vec![]);
+    assert_eq!(h.folded(), [6, 10], "a and b, not the struct");
+    h.click("Expand functions");
+    h.frame(vec![]);
+    assert!(h.folded().is_empty());
+}
+
+#[test]
 fn the_bell_lists_this_sessions_messages() {
     let mut h = Harness::new("bell");
     h.settle();

@@ -59,6 +59,9 @@ Markdown headings, YAML and TOML keys, CSS rules, Makefile targets, and the
 templates and classes in a page. Click an entry to go to it. The one the caret is
 in is highlighted, and the list follows you as you type and move. JavaScript,
 Env and plain text files have no outline.
+The two icons under the title collapse and expand just the functions (Go
+and JavaScript): every function and method body folds or unfolds, and
+imports, types, blocks and closures stay as they are, as do your own folds.
 
 ### Floating tabs
 

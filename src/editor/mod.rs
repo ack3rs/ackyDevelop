@@ -254,6 +254,26 @@ impl EditorCore {
         self.leave_hidden_text();
     }
 
+    /// Fold every named function's body, and nothing else (Structure).
+    pub fn fold_functions(&mut self, lang: crate::highlight::Lang) {
+        let regions = self.fold_regions(lang);
+        let bodies = self.syntax.function_body_lines(lang);
+        for region in regions {
+            if bodies.binary_search(&region.line).is_ok() {
+                self.folds.fold(region);
+            }
+        }
+        self.leave_hidden_text();
+    }
+
+    /// Unfold every named function's body; other folds stay.
+    pub fn unfold_functions(&mut self, lang: crate::highlight::Lang) {
+        self.fold_regions(lang);
+        for line in self.syntax.function_body_lines(lang) {
+            self.folds.unfold(line);
+        }
+    }
+
     pub fn unfold_all(&mut self) {
         self.folds.clear();
     }
