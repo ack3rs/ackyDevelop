@@ -418,6 +418,28 @@ pub fn scan_text(path: &Path, text: &str) -> Vec<Symbol> {
     out
 }
 
+/// What the project index records in one file: `scan_text`, plus, for a
+/// template file, the template Go names after it (`ParseFiles`,
+/// `ParseGlob` and `ParseFS` name each file's template by its base name).
+pub fn scan_file(path: &Path, text: &str) -> Vec<Symbol> {
+    let mut out = Vec::new();
+    if matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("html" | "htm" | "gohtml" | "tmpl" | "tpl")
+    ) && let Some(name) = path.file_name().and_then(|n| n.to_str())
+    {
+        out.push(Symbol {
+            kind: Kind::Template,
+            name: name.to_owned(),
+            detail: None,
+            path: path.to_path_buf(),
+            line: 0,
+        });
+    }
+    out.extend(scan_text(path, text));
+    out
+}
+
 /// Every symbol in the project: from disk (the scanner) and from open
 /// tabs, which win for their files.
 #[derive(Default)]
@@ -463,7 +485,7 @@ impl Index {
             return;
         }
         self.changed();
-        let symbols = scan_text(path, &text());
+        let symbols = scan_file(path, &text());
         self.buffers.insert(path.to_path_buf(), (version, symbols));
     }
 
@@ -686,7 +708,7 @@ pub fn rescan(root: &Path, stamps: &mut HashMap<PathBuf, Stamp>) -> Update {
         }
         if stamps.get(&path) != Some(&stamp) {
             let symbols = project_files::read_text(&path)
-                .map(|t| scan_text(&path, &t))
+                .map(|t| scan_file(&path, &t))
                 .unwrap_or_default();
             update.files.push((path.clone(), symbols));
         }
@@ -702,7 +724,7 @@ pub fn rescan(root: &Path, stamps: &mut HashMap<PathBuf, Stamp>) -> Update {
 }
 
 /// Bump when parsing rules change, so old caches are ignored.
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 const CACHE_FILE: &str = "index.toml";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -870,6 +892,34 @@ a.link > .icon::before { content: \".not-a-class\"; }
         assert_eq!(s[0].line, 2);
         assert_eq!(names(&s, Kind::Template), ["card", "footer"]);
         assert_eq!(s[1].line, 4);
+    }
+
+    #[test]
+    fn every_template_file_is_a_template_named_after_the_file() {
+        for file in [
+            "views/orders.gohtml",
+            "views/orders.html",
+            "views/orders.htm",
+            "views/orders.tmpl",
+            "views/orders.html.tmpl",
+        ] {
+            let s = scan_file(Path::new(file), "<h1>Orders</h1>\n");
+            let name = Path::new(file).file_name().unwrap().to_str().unwrap();
+            assert_eq!(names(&s, Kind::Template), [name], "{file}");
+            assert_eq!(s[0].line, 0);
+        }
+        let s = scan_file(
+            Path::new("layout.gohtml"),
+            "{{define \"card\"}}{{end}}\n",
+        );
+        assert_eq!(names(&s, Kind::Template), ["layout.gohtml", "card"]);
+        for file in ["main.go", "site.css"] {
+            let s = scan_file(Path::new(file), "{{define \"card\"}}{{end}}");
+            assert!(
+                !names(&s, Kind::Template).contains(&file.to_string()),
+                "{file} is not a template file"
+            );
+        }
     }
 
     #[test]

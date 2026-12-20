@@ -2222,7 +2222,7 @@ fn html_completions_come_from_css_routes_and_templates() {
     // {{template "ca|" .}}
     h.caret_after("{{template \"ca");
     h.key_with(Key::Space, Modifiers::CTRL);
-    assert_eq!(h.popup_items(), ["card"]);
+    assert_eq!(h.popup_items(), ["card", "card.gohtml"]);
     h.key_with(Key::Enter, Modifiers::NONE);
     assert!(h.doc_text().contains("{{template \"card\" .}}"));
     // Typing opens the list by itself.
