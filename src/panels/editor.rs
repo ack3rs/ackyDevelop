@@ -635,7 +635,7 @@ impl EditorState {
         }
     }
 
-    /// Go to the definition of what's under the caret (F12).
+    /// Go to the definition of what's under the caret (⌘I).
     pub fn go_to_definition(&mut self) {
         if let Some(at) = self.active_doc().map(|d| d.core.primary().head) {
             self.go_to_definition_at(at);

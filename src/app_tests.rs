@@ -2259,6 +2259,30 @@ fn command_click_jumps_to_classes_routes_and_templates() {
 }
 
 #[test]
+fn command_i_goes_to_the_definition() {
+    let mut h = Harness::with_files(
+        "idx-cmd-i",
+        &[
+            ("site.css", SITE_CSS),
+            ("index.gohtml", "<b class=\"btn-primary\">x</b>\n"),
+        ],
+    );
+    h.wait_for_index(|i| {
+        i.find(crate::index::Kind::CssClass, "btn-primary")
+            .is_some()
+    });
+    let file = h.dir.join("index.gohtml");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.caret_after("btn-pri");
+    h.ws().editor.focus_active();
+    h.frame(vec![]);
+    h.press(Key::I, Modifiers::COMMAND);
+    h.frame(vec![]);
+    assert_eq!(h.active_file(), ("site.css".to_owned(), 2));
+}
+
+#[test]
 fn right_click_definition_jumps_like_command_click() {
     let mut h = Harness::with_files(
         "idx-menu-define",
@@ -2458,7 +2482,7 @@ fn gopls_completes_jumps_and_reports_problems_in_the_app() {
             .as_ref()
             .is_some_and(|g| g.status() == Ok(true))
     });
-    // F12 on `orders` in HandleFunc goes to its func.
+    // ⌘I on `orders` in HandleFunc goes to its func.
     h.caret_after("\"/orders\", ord");
     h.menu(Cmd::GoToDefinition);
     wait(&mut h, "definition", &|h| h.active_file().1 == 9);

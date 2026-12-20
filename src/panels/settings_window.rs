@@ -694,7 +694,7 @@ fn groups<'a>(s: &'a mut Settings, models: &'a mut ModelPicker) -> Vec<Group<'a>
             rows: vec![
                 check(
                     "Use gopls",
-                    "Go completions, go to definition (F12, ⌘-click) and Errors",
+                    "Go completions, go to definition (⌘I, ⌘-click) and Errors",
                     &mut languages.use_gopls,
                 ),
                 row(

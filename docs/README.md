@@ -270,7 +270,7 @@ it isn't on your PATH or in `~/go/bin`). It gives:
 
 - Completions as above.
 - **Go to Definition**: right-click a name and choose **Definition**,
-  **⌘-click** it, or press **F12** (Go menu, palette). It opens the file at
+  **⌘-click** it, or press **⌘I** (Go menu, palette). It opens the file at
   the definition.
 - **Usages** (Go): right-click a name and open **Usages** to see every
   place in the project that uses it, as `file:line` and the code there.
@@ -333,7 +333,7 @@ inside a `define`, isn't checked.
 the background, saved to `.acky/cache/index.toml`, kept up to date as files
 change, including unsaved tabs):
 
-| Where | Suggestions | ⌘-click / F12 goes to |
+| Where | Suggestions | ⌘-click / ⌘I goes to |
 | --- | --- | --- |
 | `class="wide bt…"` | CSS classes from `.css`/`.scss`/`.less` files and `<style>` blocks, each with the file it comes from on the right (`site.css +1` when more files define it) | the rule |
 | `hx-get="/…"` (and post, put, patch, delete) | routes registered in Go: `http.HandleFunc`, `ServeMux` (including Go 1.22 `"GET /orders/{id}"`), chi, echo, gin | the registration (`/orders/12` finds `/orders/{id}`) |

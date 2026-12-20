@@ -230,7 +230,7 @@ pub const COMMANDS: &[Command] = &[
         C::GoToDefinition,
         "go.definition",
         "Go to Definition",
-        Some("F12"),
+        Some("Cmd+I"),
     ),
     c(C::NextTab, "go.next_tab", "Next Tab", Some("Cmd+Shift+]")),
     c(
