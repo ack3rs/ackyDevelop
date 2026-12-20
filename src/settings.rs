@@ -262,8 +262,19 @@ pub struct Palette {
     pub background: Color32,
     #[serde(with = "hex")]
     pub deleted: Color32,
+    /// Green: Run, added files and success. Named for what it first
+    /// coloured; code comments have `code_comments` now.
     #[serde(with = "hex")]
     pub comments: Color32,
+    /// Comments in code.
+    #[serde(with = "hex")]
+    pub code_comments: Color32,
+    /// Function and method names in code.
+    #[serde(with = "hex")]
+    pub functions: Color32,
+    /// Attributes: struct fields and keys, HTML attributes.
+    #[serde(with = "hex")]
+    pub attributes: Color32,
     #[serde(with = "hex")]
     pub variables: Color32,
     #[serde(with = "hex")]
@@ -285,6 +296,9 @@ impl Default for Palette {
             background: Color32::from_rgb(0x2D, 0x2A, 0x2E),
             deleted: Color32::from_rgb(0xFF, 0x61, 0x88),
             comments: Color32::from_rgb(0xA9, 0xDC, 0x76),
+            code_comments: Color32::from_rgb(0x85, 0x83, 0x85),
+            functions: Color32::from_rgb(0xBF, 0xDF, 0x90),
+            attributes: Color32::from_rgb(0xB8, 0xB0, 0xF2),
             variables: Color32::from_rgb(0xAB, 0x9D, 0xF2),
             strings: Color32::from_rgb(0xFF, 0x66, 0xF0),
             parameters: Color32::from_rgb(0xFC, 0x98, 0x67),

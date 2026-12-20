@@ -127,6 +127,9 @@ pub(crate) const NAMES: &[&str] = &[
     "type",
     // No plain "variable": identifiers stay in the default text colour.
     "variable.builtin",
+    // A field read (`s.listenAddr`): plain text, in place of the grammar's
+    // `property` (see highlight/go.scm).
+    "variable.member",
     "variable.parameter",
 ];
 
@@ -145,15 +148,17 @@ fn colour(name: &str, c: &Colours) -> Color32 {
     match name {
         "markup.heading" => c.cyan,
         "markup.list" | "markup.bold" => c.red,
-        "markup.quote" | "comment" => c.green,
+        "markup.quote" => c.green,
+        "comment" => c.comment,
         "markup.link" => c.purple,
         "markup.italic" => c.orange,
         "markup.code" => c.pink,
         "string" | "string.special" | "escape" => c.pink,
         "keyword" | "operator" | "tag" => c.red,
-        "function" | "function.builtin" | "type" | "constructor" | "attribute" | "property" => {
-            c.cyan
-        }
+        "function" | "function.builtin" => c.function,
+        "attribute" => c.attribute,
+        "variable.member" => c.text,
+        "type" | "constructor" | "property" => c.cyan,
         "variable.parameter" => c.orange,
         "boolean" | "number" | "constant" | "constant.builtin" | "variable.builtin" => c.purple,
         "punctuation" => c.text_dim,
@@ -259,7 +264,11 @@ fn configs() -> &'static Configs {
         go: config(
             tree_sitter_go::LANGUAGE,
             "go",
-            tree_sitter_go::HIGHLIGHTS_QUERY,
+            &format!(
+                "{}\n{}",
+                tree_sitter_go::HIGHLIGHTS_QUERY,
+                include_str!("highlight/go.scm")
+            ),
             "",
         ),
         html: config(
@@ -368,6 +377,38 @@ pub fn spans(lang: Lang, text: &str) -> Vec<(Range<usize>, Option<usize>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn go_fields_keys_and_method_calls_are_coloured_like_goland() {
+        let text = "package main\n\nfunc f() {\n\tsvr := &http.Server{\n\t\tAddr: s.listenAddr,\n\t}\n\ts.serverMu.Lock()\n\tl.SetDefault(svr)\n}\n\ntype T struct {\n\tName string\n}\n\nfunc (t T) Run() {}\n";
+        let named = |word: &str| {
+            let at = text.find(word).unwrap();
+            spans(Lang::Go, text)
+                .into_iter()
+                .find(|(r, _)| r.contains(&at))
+                .and_then(|(_, h)| h.map(|h| NAMES[h]))
+        };
+        assert_eq!(named("Addr"), Some("attribute"), "a key in a literal");
+        assert_eq!(named("Name"), Some("attribute"), "a field in a struct");
+        assert_eq!(named("Lock"), Some("function"), "a method call");
+        assert_eq!(named("SetDefault"), Some("function"), "a call on a package");
+        assert_eq!(named("Run"), Some("function"), "a method's name");
+        assert_eq!(named("listenAddr"), Some("variable.member"), "a field read");
+        let c = crate::theme::Colours::from_palette(&crate::settings::Palette::default());
+        assert_eq!(colour("variable.member", &c), c.text);
+        assert_eq!(colour("attribute", &c), Color32::from_rgb(0xB8, 0xB0, 0xF2));
+    }
+
+    #[test]
+    fn comments_and_functions_have_their_own_colours() {
+        let c = crate::theme::Colours::from_palette(&crate::settings::Palette::default());
+        assert_eq!(colour("comment", &c), Color32::from_rgb(0x85, 0x83, 0x85));
+        assert_eq!(colour("function", &c), Color32::from_rgb(0xBF, 0xDF, 0x90));
+        assert_eq!(colour("function.builtin", &c), colour("function", &c));
+        // Types stay cyan, and green (Run, added files) stays green.
+        assert_eq!(colour("type", &c), c.cyan);
+        assert_eq!(c.green, Color32::from_rgb(0xA9, 0xDC, 0x76));
+    }
 
     fn name_at(lang: Lang, text: &str, needle: &str) -> Option<&'static str> {
         let at = text.find(needle).unwrap();

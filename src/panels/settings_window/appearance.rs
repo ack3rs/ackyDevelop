@@ -55,9 +55,21 @@ pub(super) fn groups(t: &mut Theme) -> Vec<Group<'_>> {
             vec![
                 colour(
                     "Comments",
-                    "Also Run and success",
-                    &mut p.comments,
-                    default.comments,
+                    "Comments in code",
+                    &mut p.code_comments,
+                    default.code_comments,
+                ),
+                colour(
+                    "Functions",
+                    "Function and method names",
+                    &mut p.functions,
+                    default.functions,
+                ),
+                colour(
+                    "Attributes",
+                    "Struct fields and keys, HTML attributes",
+                    &mut p.attributes,
+                    default.attributes,
                 ),
                 colour("Strings", "Text in quotes", &mut p.strings, default.strings),
                 colour(
@@ -73,6 +85,12 @@ pub(super) fn groups(t: &mut Theme) -> Vec<Group<'_>> {
                     default.parameters,
                 ),
                 colour("Deleted", "Also errors", &mut p.deleted, default.deleted),
+                colour(
+                    "Success",
+                    "Run, added files and passed tests (green)",
+                    &mut p.comments,
+                    default.comments,
+                ),
             ],
         ),
         group(
@@ -437,12 +455,12 @@ fn preview(ui: &mut Ui, p: &Palette) {
                 false,
             );
             ui.separator();
-            line(ui, &[("// Greet says hello", p.comments)], false);
+            line(ui, &[("// Greet says hello", p.code_comments)], false);
             line(
                 ui,
                 &[
                     ("func ", p.deleted),
-                    ("Greet", p.cyan),
+                    ("Greet", p.functions),
                     ("(name", p.parameters),
                     (" string) {", p.text),
                 ],

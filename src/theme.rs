@@ -39,6 +39,12 @@ pub struct Colours {
     /// Tinted fill behind selected items.
     pub accent_fill: Color32,
     pub cyan: Color32,
+    /// Comments in code.
+    pub comment: Color32,
+    /// Function and method names in code.
+    pub function: Color32,
+    /// Struct fields and keys, HTML attributes.
+    pub attribute: Color32,
     pub green: Color32,
     pub red: Color32,
     pub orange: Color32,
@@ -77,6 +83,9 @@ impl Colours {
             accent_fill: mix(bg, p.cyan, 0.15),
             cyan: p.cyan,
             green: p.comments,
+            comment: p.code_comments,
+            function: p.functions,
+            attribute: p.attributes,
             red: p.deleted,
             orange: p.parameters,
             purple: p.variables,

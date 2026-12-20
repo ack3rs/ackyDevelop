@@ -172,6 +172,11 @@ pub struct ViewState {
     hunk_popup: Option<(usize, egui::Pos2)>,
     /// Where the text is scrolled to, as of the last frame (#50).
     pub scroll: egui::Vec2,
+    /// When the scroll offset last changed (egui time), to show the bars.
+    scrolled_at: f64,
+    /// The project's function and method names, for the index version
+    /// they came from: a field read naming one is coloured as a function.
+    functions: (u64, std::rc::Rc<std::collections::HashSet<String>>),
     /// Scroll here on the next frame (a reopened tab, #50).
     pub restore_scroll: Option<egui::Vec2>,
     /// The line the debugger is paused on, in this file (#30).
@@ -357,6 +362,39 @@ fn ai_comments_blocked(view: &ViewState, menu: &Menu) -> Option<&'static str> {
         Some("Right-click inside a function")
     } else {
         None
+    }
+}
+
+/// A highlight's colour for `name`: a field read (`authController.Login`)
+/// that names one of the project's functions or methods is a function.
+fn span_colour(
+    highlight: Option<usize>,
+    name: &str,
+    functions: &std::collections::HashSet<String>,
+    c: &theme::Colours,
+) -> egui::Color32 {
+    let member = highlight.is_some_and(|h| highlight::NAMES[h] == "variable.member");
+    if member && functions.contains(name) {
+        c.function
+    } else {
+        highlight::colour_of(highlight, c)
+    }
+}
+
+/// Seconds the scroll bars stay after scrolling stops.
+const SCROLL_BAR_LINGER: f64 = 1.0;
+
+/// The code's scroll bars: hidden while the pointer is only over the code,
+/// shown while scrolling (`recent`) or when pointed at.
+fn scroll_bars(recent: bool) -> egui::style::ScrollStyle {
+    let floating = egui::style::ScrollStyle::floating();
+    if recent {
+        return floating;
+    }
+    egui::style::ScrollStyle {
+        active_background_opacity: 0.0,
+        active_handle_opacity: 0.0,
+        ..floating
     }
 }
 
@@ -586,6 +624,29 @@ pub fn show(
         Some(offset) => scroll.scroll_offset(offset),
         None => scroll,
     };
+    // The project's functions, when the index has changed.
+    if let Some(index) = &view.index
+        && let Ok(index) = index.read()
+        && index.version != view.functions.0
+    {
+        use crate::index::Kind;
+        let names = [Kind::Function, Kind::Method]
+            .into_iter()
+            .flat_map(|k| index.names(k))
+            .map(|s| s.name.clone())
+            .collect();
+        view.functions = (index.version, std::rc::Rc::new(names));
+    }
+    let functions = view.functions.1.clone();
+    // Bars only while scrolling (and a moment after) or pointed at.
+    let recent = now - view.scrolled_at < SCROLL_BAR_LINGER;
+    if recent {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(
+                SCROLL_BAR_LINGER - (now - view.scrolled_at),
+            ));
+    }
+    let style = std::mem::replace(&mut ui.spacing_mut().scroll, scroll_bars(recent));
     let scrolled = scroll
         .id_salt(("code_scroll", doc_id))
         .auto_shrink(false)
@@ -1127,7 +1188,7 @@ pub fn show(
                 if !links.0.contains(&row.line) {
                     links = (row.line..row.line + 1, link_on(core, row.line));
                 }
-                layout_row(core, &row, links.1.as_ref(), &font, &c, |cell, job| {
+                layout_row(core, &row, links.1.as_ref(), &font, &c, &functions, |cell, job| {
                     let galley = ui.fonts_mut(|f| f.layout_job(job));
                     let at = pos2(text_left + cell as f32 * cw, y + pad);
                     match split {
@@ -1538,7 +1599,12 @@ pub fn show(
             );
         });
 
-    view.scroll = scrolled.state.clamped_offset();
+    ui.spacing_mut().scroll = style;
+    let offset = scrolled.state.clamped_offset();
+    if offset != view.scroll {
+        view.scrolled_at = now;
+    }
+    view.scroll = offset;
 
     // Where find matches are, as ticks beside the scroll bar.
     if let Some(marks) = &view.find_marks {
@@ -1614,6 +1680,7 @@ fn layout_row(
     link: Option<&std::ops::Range<usize>>,
     font: &FontId,
     c: &theme::Colours,
+    functions: &std::collections::HashSet<String>,
     mut paint: impl FnMut(usize, LayoutJob),
 ) {
     let tab = core.config.tab_width;
@@ -1625,6 +1692,7 @@ fn layout_row(
     let mut span = spans.partition_point(|(r, _)| r.end <= line_byte);
     let mut run = String::new();
     let mut run_colour = c.text;
+    let mut span_memo: Option<(usize, egui::Color32)> = None;
     // A link's destination: in the accent colour, underlined.
     let mut run_link = false;
     let format = |colour, link: bool| TextFormat {
@@ -1642,10 +1710,18 @@ fn layout_row(
         while span < spans.len() && spans[span].0.end <= byte {
             span += 1;
         }
-        let colour = spans
-            .get(span)
-            .filter(|(r, _)| r.start <= byte)
-            .map_or(c.text, |(_, h)| highlight::colour_of(*h, c));
+        let colour = match spans.get(span).filter(|(r, _)| r.start <= byte) {
+            None => c.text,
+            Some((r, h)) => match &span_memo {
+                Some((at, colour)) if *at == span => *colour,
+                _ => {
+                    let name = rope.byte_slice(r.clone()).to_string();
+                    let colour = span_colour(*h, &name, functions, c);
+                    span_memo = Some((span, colour));
+                    colour
+                }
+            },
+        };
         let in_link = link.is_some_and(|l| l.contains(&(row.chars.start + i)));
         let colour = if in_link { c.accent } else { colour };
         if (colour, in_link) != (run_colour, run_link) && !run.is_empty() {
@@ -2131,5 +2207,44 @@ mod look_and_feel {
             "#9F9E9E",
             "other line numbers, match outline"
         );
+    }
+}
+
+#[cfg(test)]
+mod scroll_bar_tests {
+    use super::*;
+
+    #[test]
+    fn a_field_read_naming_a_project_function_is_coloured_as_one() {
+        let c = theme::Colours::from_palette(&crate::settings::Palette::default());
+        let member = highlight::NAMES
+            .iter()
+            .position(|n| *n == "variable.member");
+        let functions: std::collections::HashSet<String> = ["Login".to_owned()].into();
+        // `authController.Login`: Login is a method in the project.
+        assert_eq!(span_colour(member, "Login", &functions, &c), c.function);
+        // `s.listenAddr`: a field.
+        assert_eq!(span_colour(member, "listenAddr", &functions, &c), c.text);
+        // Other highlights don't look at the name.
+        let string = highlight::NAMES.iter().position(|n| *n == "string");
+        assert_eq!(span_colour(string, "Login", &functions, &c), c.pink);
+    }
+
+    #[test]
+    fn scroll_bars_hide_until_scrolling_or_pointed_at() {
+        let quiet = scroll_bars(false);
+        assert_eq!(quiet.dormant_handle_opacity, 0.0);
+        assert_eq!(
+            quiet.active_handle_opacity, 0.0,
+            "hovering the code shows nothing"
+        );
+        assert_eq!(quiet.active_background_opacity, 0.0);
+        assert!(
+            quiet.interact_handle_opacity > 0.0,
+            "pointing at the bar shows it"
+        );
+        let scrolling = scroll_bars(true);
+        assert!(scrolling.active_handle_opacity > 0.0, "scrolling shows it");
+        assert!(scrolling.floating);
     }
 }

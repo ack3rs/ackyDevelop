@@ -48,6 +48,9 @@ text = "#FCFCFA"
 background = "#1E2A38"
 deleted = "#FF6188"
 comments = "#A9DC76"
+code_comments = "#858385"
+functions = "#BFDF90"
+attributes = "#B8B0F2"
 variables = "#AB9DF2"
 strings = "#FF66F0"
 parameters = "#FC9867"
@@ -62,10 +65,16 @@ project_text = "#9F9E9E"
 | `terminal_font`, `terminal_font_size` | The terminal. A monospaced font keeps columns lined up. |
 | `item_spacing` | Gap between controls, `[across, down]` in points. |
 | `button_padding` | Space inside buttons, `[across, down]` in points. |
-| `palette` | Nine `#RRGGBB` colours. Every other shade (sidebars, hover, selection, dim text) is worked out from them. |
+| `palette` | Twelve `#RRGGBB` colours. Every other shade (sidebars, hover, selection, dim text) is worked out from them. |
 
 The palette colours also have second jobs: **cyan** is the accent
-(selection, active items), **comments** is also Run and success,
+(selection, active items), **comments** is green: Run, added files and
+success (Settings calls it **Success**; it once coloured comments too).
+**code_comments** colours comments in code, **functions** function and
+method names (in Go, also a field read naming one of the project's
+functions or methods, like `authController.Login`), and **attributes**
+struct fields, literal keys and HTML attributes. In Go, reading a field
+(`s.listenAddr`) stays in the text colour.
 **variables** the project badge, **parameters** warnings, and **deleted**
 errors. **project_text** is only for file and folder names in the Project
 panel; its default matches the dim text of the editor's start-up hints.
