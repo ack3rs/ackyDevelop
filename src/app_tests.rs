@@ -2371,6 +2371,30 @@ fn ai_comments_adds_comments_to_the_function_as_one_undo_step() {
 }
 
 #[test]
+fn a_green_spinner_shows_while_ai_comments_are_written() {
+    let answer = "// Add adds.\nfunc Add(a, b int) int {\n\treturn a + b\n}";
+    let (endpoint, _wire, server) =
+        crate::suggestions::tests::mock_reply_after(std::time::Duration::from_millis(600), answer);
+    let mut h = Harness::with_files("menu-ai-spinner", &[("add.go", COMMENT_ME)]);
+    ai_settings(&mut h, &endpoint);
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    assert!(!h.has_label_text("Writing AI comments"));
+    h.right_click("\treturn", 3);
+    h.click("AI Comments");
+    h.frame(vec![]);
+    assert!(
+        h.has_label_text("Writing AI comments"),
+        "the spinner while it works"
+    );
+    h.until("the comments", |h| h.doc_text().contains("// Add adds."));
+    h.frame(vec![]);
+    assert!(!h.has_label_text("Writing AI comments"), "gone when done");
+    server.join().unwrap();
+}
+
+#[test]
 fn ai_comments_that_change_the_code_are_refused() {
     let answer = "// Add adds.\nfunc Add(a, b int) int {\n\treturn b + a\n}";
     let (endpoint, _wire, server) = crate::suggestions::tests::mock_reply(answer);
@@ -2747,6 +2771,25 @@ impl Harness {
             .find(|d| d.path.as_deref() == Some(dir.join(name).as_path()))
             .unwrap()
     }
+}
+
+#[test]
+fn the_branch_lines_up_with_the_right_edge_of_the_editor() {
+    let mut h = branch_project("status-align");
+    h.frame(vec![]);
+    let branch = h
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label().is_some_and(|l| l.ends_with(" main")))
+        .and_then(|(_, n)| n.bounds())
+        .expect("the branch in the status bar");
+    // The harness window is 1200 wide; the right-hand icons take 40.
+    let edge = 1200.0 - f64::from(crate::theme::TOOL_STRIP_WIDTH);
+    assert!(
+        (branch.x1 - edge).abs() < 1.0,
+        "ends at {} not {edge}",
+        branch.x1
+    );
 }
 
 #[test]

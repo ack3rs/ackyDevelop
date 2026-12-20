@@ -3048,6 +3048,9 @@ fn show_workspace(
             let mut items = status_bar::items(&ws.editor, settings, branch.as_deref(), &tasks);
             items.insert(0, status_bar::index_item(&ws.index));
             items.insert(1, mcp);
+            if ws.editor.docs.iter().any(editor::Doc::ai_running) {
+                items.push(status_bar::ai_item());
+            }
             match status_bar::show(ui, &items) {
                 Some((status_bar::Click::GoToLine, _)) => {
                     actions.push(Action::Command(Cmd::GoToLine));

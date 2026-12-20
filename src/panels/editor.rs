@@ -241,6 +241,11 @@ impl Doc {
         }
     }
 
+    /// AI Comments are being written for this tab.
+    pub fn ai_running(&self) -> bool {
+        self.view.ai_running()
+    }
+
     /// What AI Comments did since last asked.
     pub fn take_ai_notes(&mut self) -> Vec<crate::editor::view::AiNote> {
         std::mem::take(&mut self.view.ai_notes)

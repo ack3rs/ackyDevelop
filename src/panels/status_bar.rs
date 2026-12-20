@@ -127,6 +127,15 @@ pub fn items(
     out
 }
 
+/// A green spinner while AI Comments are being written.
+pub fn ai_item() -> Item {
+    Item {
+        busy: true,
+        colour: Some(theme::c().green),
+        ..Item::plain("", "Writing AI comments")
+    }
+}
+
 /// Whether MCP clients can connect (#34).
 pub fn mcp_item(mcp: &crate::mcp::host::Host) -> Item {
     let c = theme::c();
@@ -183,10 +192,23 @@ pub fn show(ui: &mut Ui, items: &[Item]) -> Option<(Click, Rect)> {
     let c = theme::c();
     let mut clicked = None;
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        ui.add_space(10.0);
+        // The last item ends in line with the editor's right edge, where
+        // the icons down the right begin.
+        ui.add_space(theme::TOOL_STRIP_WIDTH);
         ui.spacing_mut().item_spacing.x = 2.0;
         for item in items.iter().rev() {
             let colour = item.colour.unwrap_or(c.text_dim);
+            // Just a spinner (AI Comments at work): named by its tip.
+            if item.text.is_empty() {
+                let tip = item.tip.clone();
+                ui.add(egui::Spinner::new().size(10.0).color(colour))
+                    .on_hover_text(&item.tip)
+                    .widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, &tip)
+                    });
+                ui.add_space(6.0);
+                continue;
+            }
             let text = RichText::new(&item.text).small().color(colour);
             let response = if item.click == Some(Click::Index) {
                 let button = egui::Button::new(text).frame_when_inactive(false).small();
@@ -199,7 +221,7 @@ pub fn show(ui: &mut Ui, items: &[Item]) -> Option<(Click, Rect)> {
                 ui.add(egui::Label::new(text).sense(Sense::hover()))
             };
             if item.busy {
-                ui.add(egui::Spinner::new().size(10.0).color(c.text_dim));
+                ui.add(egui::Spinner::new().size(10.0).color(colour));
             }
             let response = response.on_hover_text(&item.tip);
             if let Some(click) = item.click

@@ -436,6 +436,13 @@ pub mod tests {
     ) -> (String, Receiver<Value>, std::thread::JoinHandle<()>) {
         answering(delay, "suggested()")
     }
+    /// Like `mock_reply`, answering after `delay`.
+    pub fn mock_reply_after(
+        delay: std::time::Duration,
+        content: &str,
+    ) -> (String, Receiver<Value>, std::thread::JoinHandle<()>) {
+        answering(delay, content)
+    }
     /// Like `mock`, answering with `content`.
     pub fn mock_reply(content: &str) -> (String, Receiver<Value>, std::thread::JoinHandle<()>) {
         answering(std::time::Duration::ZERO, content)

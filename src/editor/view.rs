@@ -407,6 +407,11 @@ fn roomy(ui: &mut Ui) {
 }
 
 impl ViewState {
+    /// AI Comments are being written for this tab.
+    pub fn ai_running(&self) -> bool {
+        self.ai.is_some()
+    }
+
     /// Ask the model to comment the function at `function`.
     fn ask_ai_comments(
         &mut self,
