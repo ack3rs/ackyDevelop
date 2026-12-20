@@ -896,3 +896,62 @@ fn a_closed_windows_file_dialog_never_lands_elsewhere() {
     let dir = h.dir.clone();
     assert_eq!(h.ws().project.path, dir);
 }
+
+// ---- no windows open (#28) --------------------------------------------------
+
+/// Close the only window: the app runs on with nothing on screen.
+fn no_windows(name: &str) -> Harness {
+    let mut h = Harness::windowed(name, &[]);
+    h.run(vec![], true);
+    h.frame(vec![]);
+    assert!(!h.app.root_open);
+    h
+}
+
+#[test]
+fn wakes_only_when_no_window_is_visible() {
+    assert!(crate::menu::wakes(false, 0));
+    assert!(!crate::menu::wakes(true, 0));
+    assert!(!crate::menu::wakes(false, 1));
+}
+
+#[test]
+fn with_no_windows_new_window_from_the_menu_brings_one_back() {
+    let mut h = no_windows("mw-none-new");
+    h.menu(Cmd::NewWindow);
+    assert!(h.commands.contains(&ViewportCommand::Visible(true)), "{:?}", h.commands);
+    h.frame(vec![]);
+    assert!(h.app.root_open);
+    assert!(h.app.others.is_empty(), "one window, not two");
+    assert!(matches!(h.app.win.screen, Screen::Welcome(_)));
+}
+
+#[test]
+fn with_no_windows_open_recent_opens_the_project_in_a_window() {
+    let mut h = no_windows("mw-none-recent");
+    let other = second_project("mw-none-recent-b");
+    h.open_project(&other);
+    assert!(h.app.root_open);
+    assert!(h.app.others.is_empty());
+    assert_eq!(h.ws().project.path, other);
+}
+
+#[test]
+fn with_no_windows_open_shows_a_window_for_the_folder_dialog() {
+    let mut h = no_windows("mw-none-open");
+    h.menu(Cmd::Open);
+    h.frame(vec![]);
+    assert!(h.app.root_open, "the dialog has a window to belong to");
+    assert!(h.app.others.is_empty());
+}
+
+#[test]
+fn with_no_windows_settings_opens_and_no_empty_window_shows() {
+    let mut h = no_windows("mw-none-settings");
+    h.menu(Cmd::Settings);
+    assert!(!h.commands.contains(&ViewportCommand::Visible(true)), "{:?}", h.commands);
+    assert!(h.commands.contains(&ViewportCommand::Visible(false)), "{:?}", h.commands);
+    h.frame(vec![]);
+    assert!(!h.app.root_open);
+    assert!(h.app.settings_ui.open);
+}

@@ -1553,6 +1553,8 @@ pub struct AckyDevelop {
     pub root_open: bool,
     /// ⌘Q: asking each window with unsaved changes in turn.
     quitting: bool,
+    /// Menu picks made with no window on screen (#28).
+    hidden_picks: Vec<Cmd>,
     pub recent: RecentProjects,
     /// The Welcome screen's badges (#5).
     pub project_stats: crate::project_stats::ProjectStats,
@@ -1611,6 +1613,7 @@ impl AckyDevelop {
             opening: Vec::new(),
             root_open: true,
             quitting: false,
+            hidden_picks: Vec::new(),
             recent: RecentProjects::load(),
             project_stats: crate::project_stats::ProjectStats::load(),
             icon: crate::icon::texture(ctx),
@@ -1658,6 +1661,7 @@ impl AckyDevelop {
             opening: Vec::new(),
             root_open: true,
             quitting: false,
+            hidden_picks: Vec::new(),
             recent: RecentProjects::default(),
             project_stats: Default::default(),
             icon: crate::icon::texture(ctx),
@@ -1859,6 +1863,13 @@ impl AckyDevelop {
 
     fn handle(&mut self, ctx: &egui::Context, action: Action) {
         match action {
+            // With no window open, a Welcome window comes for the dialog.
+            Action::OpenFolder if self.in_hidden_root() => {
+                self.open_window(ctx, None);
+                if let Some(win) = self.opening.last_mut() {
+                    win.queued.push(Cmd::Open);
+                }
+            }
             Action::OpenFolder => self.start_dialog(ctx, DialogFor::OpenFolder, || {
                 rfd::FileDialog::new()
                     .set_title("Open Folder")
@@ -2082,7 +2093,21 @@ impl AckyDevelop {
     /// Used by the command palette (#9) and tests.
     /// Run `cmd` in the focused window, as a menu pick does.
     pub fn queue(&mut self, cmd: Cmd) {
-        self.focused_window().queued.push(cmd);
+        if self.nothing_shown() {
+            self.hidden_picks.push(cmd);
+        } else {
+            self.focused_window().queued.push(cmd);
+        }
+    }
+
+    /// No window on screen or on its way (#28).
+    fn nothing_shown(&self) -> bool {
+        menu::wakes(self.root_open, self.others.len()) && self.opening.is_empty()
+    }
+
+    /// `self.win` is the hidden root's empty slot, not a window.
+    fn in_hidden_root(&self) -> bool {
+        !self.root_open && self.win.viewport == egui::ViewportId::ROOT
     }
 
     /// Open `path` in this window, in place of its project (tests that
@@ -2133,8 +2158,10 @@ impl AckyDevelop {
             return;
         }
         match self.win.screen {
-            Screen::Welcome(_) => self.leave(ctx, Leave::OpenProject(path)),
-            Screen::Workspace(_) => self.open_window(ctx, Some(path)),
+            Screen::Welcome(_) if !self.in_hidden_root() => {
+                self.leave(ctx, Leave::OpenProject(path));
+            }
+            _ => self.open_window(ctx, Some(path)),
         }
     }
 
@@ -2175,6 +2202,7 @@ impl AckyDevelop {
             self.root_open = true;
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Visible(true));
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
+            menu::root_shown();
         }
         let open = |id| {
             (self.root_open && id == egui::ViewportId::ROOT)
@@ -2806,11 +2834,24 @@ impl AckyDevelop {
         #[cfg(target_os = "macos")]
         if let Some(menu) = &self.menu {
             for pick in menu.poll() {
-                let win = self.focused_window();
                 match pick {
-                    MenuAction::Cmd(cmd) => win.queued.push(cmd),
-                    MenuAction::OpenRecent(path) => win.actions.push(Action::OpenProject(path)),
+                    MenuAction::Cmd(cmd) => self.queue(cmd),
+                    MenuAction::OpenRecent(path) if self.nothing_shown() => {
+                        self.handle(&ctx, Action::OpenProject(path));
+                    }
+                    MenuAction::OpenRecent(path) => {
+                        let win = self.focused_window();
+                        win.actions.push(Action::OpenProject(path));
+                    }
                 }
+            }
+        }
+        // Picks with no window to go to run here, in the hidden root.
+        for cmd in std::mem::take(&mut self.hidden_picks) {
+            let mut actions = Vec::new();
+            self.run(&ctx, cmd, &mut actions);
+            for action in actions {
+                self.handle(&ctx, action);
             }
         }
         if self.root_open {
@@ -2820,6 +2861,14 @@ impl AckyDevelop {
         self.arrange_windows(&ctx);
         if self.quitting {
             self.quit_step(&ctx);
+        }
+        // Woken by a pick that made no window: out of sight again.
+        let nothing = self.nothing_shown();
+        if nothing {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Visible(false));
+        }
+        if let Some(menu) = &self.menu {
+            menu.set_nothing_shown(nothing);
         }
         self.app_frame(&ctx);
     }

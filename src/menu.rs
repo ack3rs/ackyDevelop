@@ -36,6 +36,12 @@ pub struct Checks {
     pub wrap: bool,
 }
 
+/// No window is on screen (#28): a menu pick has to bring the hidden root
+/// window back for the app to run a frame and see it.
+pub fn wakes(root_open: bool, others: usize) -> bool {
+    !root_open && others == 0
+}
+
 /// Menu layout: commands per menu, `None` is a separator.
 pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
     use Cmd as C;
@@ -212,6 +218,43 @@ mod mac {
         recent_items: Vec<MenuItem>,
         recent_paths: Vec<PathBuf>,
         last: Option<(State, Checks)>,
+        /// No window is on screen: a pick wakes the hidden root window.
+        nothing_shown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    thread_local! {
+        /// The root window, the one eframe can't close (main thread).
+        static ROOT: std::cell::RefCell<Option<objc2::rc::Retained<objc2_app_kit::NSWindow>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    fn with_root(f: impl FnOnce(&objc2_app_kit::NSWindow)) {
+        if objc2::MainThreadMarker::new().is_none() {
+            return;
+        }
+        ROOT.with_borrow(|root| {
+            if let Some(window) = root {
+                f(window);
+            }
+        });
+    }
+
+    /// Bring the hidden root window on screen, invisible, so the app runs a
+    /// frame for the pick; out of the Window menu until it holds a window.
+    fn wake_root() {
+        with_root(|w| {
+            w.setAlphaValue(0.0);
+            w.setExcludedFromWindowsMenu(true);
+            w.makeKeyAndOrderFront(None);
+        });
+    }
+
+    /// The root window holds a window again: seen, and in the Window menu.
+    pub fn root_shown() {
+        with_root(|w| {
+            w.setAlphaValue(1.0);
+            w.setExcludedFromWindowsMenu(false);
+        });
     }
 
     fn accel(cmd: Cmd) -> Option<Accelerator> {
@@ -239,8 +282,19 @@ mod mac {
             // Picks arrive between frames; wake the app for each.
             let (tx, events) = std::sync::mpsc::channel();
             let wake = ctx.clone();
+            // Only the root window exists yet.
+            if let Some(mtm) = objc2::MainThreadMarker::new() {
+                let windows = objc2_app_kit::NSApplication::sharedApplication(mtm).windows();
+                ROOT.set(windows.firstObject());
+            }
+            let nothing_shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let hidden = nothing_shown.clone();
             MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event| {
                 let _ = tx.send(event);
+                // Muda calls this on the main thread, from the menu.
+                if hidden.load(std::sync::atomic::Ordering::Relaxed) {
+                    wake_root();
+                }
                 wake.request_repaint();
             })));
             let menu = Menu::new();
@@ -339,7 +393,14 @@ mod mac {
                 recent_items: Vec::new(),
                 recent_paths: vec![PathBuf::from("\0")], // force first rebuild
                 last: None,
+                nothing_shown,
             }
+        }
+
+        /// Whether any window is on screen, for the next pick.
+        pub fn set_nothing_shown(&self, nothing: bool) {
+            self.nothing_shown
+                .store(nothing, std::sync::atomic::Ordering::Relaxed);
         }
 
         /// Menu picks since last frame.
@@ -411,7 +472,10 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::MenuBar;
+pub use mac::{MenuBar, root_shown};
+
+#[cfg(not(target_os = "macos"))]
+pub fn root_shown() {}
 
 /// No native menu bar off macOS yet.
 #[cfg(not(target_os = "macos"))]
@@ -423,6 +487,7 @@ impl MenuBar {
         Self
     }
     pub fn sync(&mut self, _state: &State, _checks: &Checks, _recent: &[&Path]) {}
+    pub fn set_nothing_shown(&self, _nothing: bool) {}
 }
 
 #[cfg(test)]
