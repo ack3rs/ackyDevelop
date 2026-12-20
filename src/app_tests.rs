@@ -2139,6 +2139,28 @@ impl Harness {
         self.frame(vec![]);
     }
 
+    /// Right-click the character `col` chars into the text run starting
+    /// with `prefix`.
+    fn right_click(&mut self, prefix: &str, col: usize) {
+        let (run, cw) = self.text_run(prefix).expect("row on screen");
+        let pos = egui::pos2(
+            (run.x0 + (col as f64 + 0.3) * cw) as f32,
+            ((run.y0 + run.y1) / 2.0) as f32,
+        );
+        for pressed in [true, false] {
+            self.frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        self.frame(vec![]);
+    }
+
     fn active_file(&mut self) -> (String, usize) {
         let dir = self.dir.clone();
         let doc = self.ws().editor.active_doc().unwrap();
@@ -2226,6 +2248,45 @@ fn command_click_jumps_to_classes_routes_and_templates() {
     h.frame(vec![]);
     h.command_click("{{template", 12);
     assert_eq!(h.active_file(), ("card.gohtml".to_owned(), 1));
+}
+
+#[test]
+fn right_click_definition_jumps_like_command_click() {
+    let mut h = Harness::with_files(
+        "idx-menu-define",
+        &[
+            ("site.css", SITE_CSS),
+            ("index.gohtml", "<b class=\"btn-primary\">x</b>\n"),
+        ],
+    );
+    h.wait_for_index(|i| {
+        i.find(crate::index::Kind::CssClass, "btn-primary")
+            .is_some()
+    });
+    let file = h.dir.join("index.gohtml");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("<b class", 12);
+    h.click("Definition");
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(h.active_file(), ("site.css".to_owned(), 2));
+}
+
+#[test]
+fn right_click_on_a_blank_line_offers_no_definition() {
+    let mut h = Harness::with_files(
+        "menu-blank",
+        &[("notes.go", "package main\n\n\nfunc a() {}\n")],
+    );
+    let file = h.dir.join("notes.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("func a", 5);
+    assert!(h.has_button("Definition"), "on a word");
+    h.press(Key::Escape, Modifiers::NONE);
+    h.right_click("package", 20);
+    assert!(!h.has_button("Definition"), "past the end of a line");
 }
 
 #[test]

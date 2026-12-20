@@ -178,11 +178,19 @@ pub struct ViewState {
     pub exec_line: Option<usize>,
     /// Something is being debugged, so variables can be watched.
     pub debugging: bool,
-    /// What the right-click menu offers to watch.
-    watch_menu: Option<String>,
+    /// What the right-click menu offers.
+    menu: Option<Menu>,
     /// The mouse went down on something in the gutter or on a popup: until
     /// the next press it doesn't select text or open links.
     gutter_press: bool,
+}
+
+/// The text's right-click menu: the word clicked on, for Definition, and
+/// what to watch while debugging.
+#[derive(Clone, Debug, Default)]
+struct Menu {
+    definition: Option<usize>,
+    watch: Option<String>,
 }
 
 impl ViewState {
@@ -511,9 +519,9 @@ pub fn show(
                 view.gutter_press = true;
             }
             if response.secondary_clicked() {
-                view.watch_menu = response
+                view.menu = response
                     .interact_pointer_pos()
-                    .filter(|p| view.debugging && lang == Lang::Go && p.x >= text_left)
+                    .filter(|p| p.x >= text_left)
                     .and_then(|p| {
                         let index = (((p.y - origin.y) / rh).floor().max(0.0) as usize).min(rows - 1);
                         let row = core.layout.row(&core.buffer, index);
@@ -522,21 +530,43 @@ pub fn show(
                             return None;
                         }
                         let at = row.hit(&core.buffer, cell, tab).head;
-                        // The selection if it's on it: `len(items)`.
-                        let chosen = core.selections.iter().map(|s| s.range());
-                        let chosen = chosen.filter(|r| r.contains(&at)).find_map(|r| {
-                            let text: String =
-                                r.filter_map(|i| core.buffer.char_at(i)).take(81).collect();
-                            let text = text.trim().to_owned();
-                            (!text.is_empty() && text.chars().count() <= 80 && !text.contains('\n'))
-                                .then_some(text)
-                        });
-                        chosen.or_else(|| selection::variable_at(&core.buffer, at))
+                        let definition = core
+                            .buffer
+                            .char_at(at)
+                            .filter(|c| super::buffer::is_word_char(*c))
+                            .map(|_| at);
+                        let watch = (view.debugging && lang == Lang::Go)
+                            .then(|| {
+                                // The selection if it's on it: `len(items)`.
+                                let chosen = core.selections.iter().map(|s| s.range());
+                                let chosen = chosen.filter(|r| r.contains(&at)).find_map(|r| {
+                                    let text: String =
+                                        r.filter_map(|i| core.buffer.char_at(i)).take(81).collect();
+                                    let text = text.trim().to_owned();
+                                    (!text.is_empty()
+                                        && text.chars().count() <= 80
+                                        && !text.contains('\n'))
+                                    .then_some(text)
+                                });
+                                chosen.or_else(|| selection::variable_at(&core.buffer, at))
+                            })
+                            .flatten();
+                        (definition.is_some() || watch.is_some())
+                            .then_some(Menu { definition, watch })
                     });
             }
-            if let Some(expr) = &view.watch_menu {
+            if let Some(menu) = view.menu.clone() {
                 response.context_menu(|ui| {
-                    if ui.button(format!("Add “{expr}” to Watches")).clicked() {
+                    if let Some(at) = menu.definition
+                        && ui.button("Definition").clicked()
+                    {
+                        core.set_cursor(Selection::cursor(at), false);
+                        definition = Some(at);
+                        ui.close();
+                    }
+                    if let Some(expr) = &menu.watch
+                        && ui.button(format!("Add “{expr}” to Watches")).clicked()
+                    {
                         watch = Some(expr.clone());
                         ui.close();
                     }

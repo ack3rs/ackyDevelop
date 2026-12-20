@@ -269,8 +269,9 @@ The token is kept only in your own `settings.toml`, never in `.acky/`.
 it isn't on your PATH or in `~/go/bin`). It gives:
 
 - Completions as above.
-- **Go to Definition**: **⌘-click** a name, or press **F12** (Go menu,
-  palette). It opens the file at the definition.
+- **Go to Definition**: right-click a name and choose **Definition**,
+  **⌘-click** it, or press **F12** (Go menu, palette). It opens the file at
+  the definition.
 - **Errors**: errors and warnings for the whole project in the Errors
   tab (grouped by file, errors first; click one to go there), wavy
   underlines in the editor (red errors, orange warnings; hover for the
