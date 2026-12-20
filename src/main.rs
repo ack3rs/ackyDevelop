@@ -34,6 +34,7 @@ mod project_files;
 mod project_stats;
 mod projects;
 mod recent_files;
+mod screens;
 mod search;
 mod session;
 mod settings;

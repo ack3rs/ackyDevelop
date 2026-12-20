@@ -351,6 +351,8 @@ pub struct Workspace {
     /// Files shown lately, for ⌘E (#64).
     recent_files: crate::recent_files::RecentFiles,
     session_checked: f64,
+    /// Where the window is, saved with the session.
+    window: Option<crate::session::Window>,
     /// Plugin Runner state (#40): the project's plugins and any run.
     pub plugins: PluginState,
     /// The Plugin Editor's page (#12), kept while its tab is open.
@@ -401,6 +403,7 @@ impl Workspace {
             bottom: self.layout.bottom.map(|t| format!("{t:?}")),
             bottom_tabs: self.layout.tools.iter().map(|t| format!("{t:?}")).collect(),
             plugin_editor: self.editor.docs.iter().any(|d| d.is_plugin_editor()),
+            window: self.window,
         }
     }
 
@@ -410,6 +413,7 @@ impl Workspace {
         if saved == crate::session::Session::default() {
             return;
         }
+        self.window = saved.window;
         self.editor.restore_tabs(&saved.tabs, saved.active);
         if saved.plugin_editor {
             let active = self.editor.active;
@@ -2512,13 +2516,40 @@ impl AckyDevelop {
             session_saved: Default::default(),
             recent_files: crate::recent_files::RecentFiles::load(path),
             session_checked: 0.0,
+            window: None,
             plugins: PluginState::load(path),
             plugin_page: Default::default(),
         }));
         // Back where you left it (#50).
         if let Screen::Workspace(ws) = &mut self.screen {
             ws.restore_session();
+            if let Some(window) = ws.window {
+                place_window(ctx, window);
+            }
         }
+    }
+}
+
+/// Put the window back where a project had it.
+fn place_window(ctx: &egui::Context, window: crate::session::Window) {
+    let (now_maximised, now_fullscreen) = ctx.input(|i| {
+        let v = i.viewport();
+        (v.maximized == Some(true), v.fullscreen == Some(true))
+    });
+    if now_fullscreen && !window.fullscreen {
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+    }
+    if now_maximised && !window.maximised {
+        ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+    }
+    let (pos, size) = window.placed(&crate::screens::list());
+    ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+    if window.maximised && !now_maximised {
+        ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
+    }
+    if window.fullscreen && !now_fullscreen {
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
     }
 }
 
@@ -2735,6 +2766,9 @@ impl AckyDevelop {
                 let mcp = crate::panels::status_bar::mcp_item(&self.mcp);
                 show_workspace(ui, ws, &self.settings, mcp, &mut actions);
                 ws.editor.save_folds();
+                ws.window = ctx
+                    .input(|i| crate::session::Window::seen(i.viewport(), ws.window))
+                    .or(ws.window);
                 ws.save_session(ctx.input(|i| i.time), false);
                 if let Some(path) = ws.editor.active_path() {
                     ws.recent_files.showing(path);

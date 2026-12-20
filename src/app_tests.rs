@@ -6780,3 +6780,53 @@ fn about_shows_the_logo_and_thanks_every_project() {
     let opened = h.app.opened_urls.clone();
     assert_eq!(opened, ["https://github.com/ghostty-org/ghostty"]);
 }
+
+#[test]
+fn a_project_reopens_its_window_where_it_was() {
+    let mut h = Harness::new("window-place");
+    let ctx = h.ctx.clone();
+    h.app.handle(&ctx, Action::CloseProject);
+    h.frame(vec![]);
+    let saved = crate::session::Session {
+        window: Some(crate::session::Window {
+            x: 120.0,
+            y: 80.0,
+            width: 1400.0,
+            height: 900.0,
+            maximised: true,
+            fullscreen: false,
+        }),
+        ..Default::default()
+    };
+    crate::session::save(&h.dir, &saved);
+    let dir = h.dir.clone();
+    h.app.handle(&ctx, Action::OpenProject(dir));
+    h.frame(vec![]);
+    assert!(
+        h.commands
+            .contains(&ViewportCommand::OuterPosition(pos2(120.0, 80.0)))
+    );
+    assert!(
+        h.commands
+            .contains(&ViewportCommand::InnerSize(vec2(1400.0, 900.0)))
+    );
+    assert!(h.commands.contains(&ViewportCommand::Maximized(true)));
+    // Kept, not lost on the next save.
+    h.ws().save_session(99.0, true);
+    assert_eq!(crate::session::load(&h.dir).window, saved.window);
+}
+
+#[test]
+fn a_project_with_no_saved_window_leaves_the_window_alone() {
+    let mut h = Harness::new("window-none");
+    let ctx = h.ctx.clone();
+    h.app.handle(&ctx, Action::CloseProject);
+    h.frame(vec![]);
+    let dir = h.dir.clone();
+    h.app.handle(&ctx, Action::OpenProject(dir));
+    h.frame(vec![]);
+    assert!(!h.commands.iter().any(|c| matches!(
+        c,
+        ViewportCommand::OuterPosition(_) | ViewportCommand::InnerSize(_)
+    )));
+}
