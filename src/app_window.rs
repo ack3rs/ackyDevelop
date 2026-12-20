@@ -26,6 +26,8 @@ pub struct WindowState {
     pub actions: Vec<Action>,
     /// Where a new window first appears: outer position and inner size.
     pub place: Option<(egui::Pos2, egui::Vec2)>,
+    /// Closed this frame: it goes once every window has been drawn.
+    pub closed: bool,
 }
 
 impl WindowState {
@@ -45,7 +47,13 @@ impl WindowState {
             viewport,
             actions: Vec::new(),
             place: None,
+            closed: false,
         }
+    }
+
+    /// Edits not yet saved.
+    pub fn unsaved(&self) -> bool {
+        matches!(&self.screen, Screen::Workspace(ws) if ws.editor.any_dirty())
     }
 
     /// The window's title: the project's name, or the app's on Welcome.

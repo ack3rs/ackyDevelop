@@ -33,6 +33,8 @@ pub enum Action {
     OpenFolder,
     /// File › New Window (#28): a Welcome window.
     NewWindow,
+    /// File › Close Window, or the window's red button.
+    CloseWindow,
     /// Choose where the Welcome screen's dialog puts a project (#69).
     ChooseProjectFolder,
     OpenProject(PathBuf),
@@ -98,6 +100,8 @@ pub(crate) enum DialogFor {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Leave {
     Quit,
+    /// File › Close Window or the red button (#28).
+    CloseWindow,
     CloseProject,
     OpenProject(PathBuf),
 }
@@ -1542,6 +1546,13 @@ pub struct AckyDevelop {
     sockets: bool,
     /// The focused window's state, for the menu bar.
     menu_state: Option<(commands::State, menu::Checks)>,
+    /// New windows, made between windows' frames (#28).
+    opening: Vec<WindowState>,
+    /// A window is in the root viewport. With none, the root window is
+    /// hidden: the app keeps running with no windows.
+    pub root_open: bool,
+    /// ⌘Q: asking each window with unsaved changes in turn.
+    quitting: bool,
     pub recent: RecentProjects,
     /// The Welcome screen's badges (#5).
     pub project_stats: crate::project_stats::ProjectStats,
@@ -1597,6 +1608,9 @@ impl AckyDevelop {
             next_window: 0,
             sockets: true,
             menu_state: None,
+            opening: Vec::new(),
+            root_open: true,
+            quitting: false,
             recent: RecentProjects::load(),
             project_stats: crate::project_stats::ProjectStats::load(),
             icon: crate::icon::texture(ctx),
@@ -1641,6 +1655,9 @@ impl AckyDevelop {
             next_window: 0,
             sockets: false,
             menu_state: None,
+            opening: Vec::new(),
+            root_open: true,
+            quitting: false,
             recent: RecentProjects::default(),
             project_stats: Default::default(),
             icon: crate::icon::texture(ctx),
@@ -1741,7 +1758,7 @@ impl AckyDevelop {
     }
 
     fn has_unsaved(&self) -> bool {
-        matches!(&self.win.screen, Screen::Workspace(ws) if ws.editor.any_dirty())
+        self.win.unsaved()
     }
 
     /// Leave now, or ask first when there are unsaved changes.
@@ -1755,9 +1772,11 @@ impl AckyDevelop {
             ws.save_session(ctx.input(|i| i.time), true);
         }
         match leave {
-            Leave::Quit => {
-                self.allow_close = true;
-                ctx.send_viewport_cmd(ViewportCommand::Close);
+            // `quit_step` goes on to the next window, or quits.
+            Leave::Quit => {}
+            Leave::CloseWindow => {
+                self.win.closed = true;
+                ctx.request_repaint();
             }
             Leave::CloseProject => {
                 self.recent.reload();
@@ -1788,6 +1807,7 @@ impl AckyDevelop {
             .collect();
         let verb = match leave {
             Leave::Quit => "quitting",
+            Leave::CloseWindow => "closing the window",
             _ => "closing the project",
         };
         let mut choice = 0;
@@ -1821,7 +1841,13 @@ impl AckyDevelop {
                         Some("Untitled files need a name: save them with ⌘S first".to_owned());
                 }
             }
-            2 => self.win.leaving = None,
+            2 => {
+                self.win.leaving = None;
+                // Cancel in any window stops the whole quit.
+                if leave == Leave::Quit {
+                    self.quitting = false;
+                }
+            }
             3 => {
                 ws.editor.docs.clear();
                 self.win.leaving = None;
@@ -1850,7 +1876,11 @@ impl AckyDevelop {
                 self.settings_ui.show_pane(settings_window::Pane::Mcp);
             }
             Action::CloseProject => self.leave(ctx, Leave::CloseProject),
-            Action::Quit => self.leave(ctx, Leave::Quit),
+            Action::Quit => {
+                self.quitting = true;
+                self.quit_step(ctx);
+            }
+            Action::CloseWindow => self.leave(ctx, Leave::CloseWindow),
             Action::SaveAs { id, close } => {
                 let (dir, name) = match &self.win.screen {
                     Screen::Workspace(ws) => (
@@ -2088,6 +2118,8 @@ impl AckyDevelop {
         let same = |p: &Path| p == project || p.canonicalize().is_ok_and(|p| p == project);
         std::iter::once(&self.win)
             .chain(&self.others)
+            .chain(&self.opening)
+            .filter(|w| !w.closed)
             .find(|w| w.project().is_some_and(same))
             .map(|w| w.viewport)
     }
@@ -2118,8 +2150,71 @@ impl AckyDevelop {
             Some((v.outer_rect?.min + egui::vec2(30.0, 30.0), v.inner_rect?.size()))
         });
         win.actions.extend(project.map(Action::OpenProject));
-        self.others.push(win);
+        self.opening.push(win);
         ctx.request_repaint();
+    }
+
+    /// After every window's frame: drop closed windows, show new ones.
+    /// Runs in the root pass, where `self.win` is the root's.
+    fn arrange_windows(&mut self, ctx: &egui::Context) {
+        self.others.retain(|w| !w.closed);
+        if self.win.closed {
+            // The root window can't go without ending the app: hide it.
+            self.win = WindowState::welcome(egui::ViewportId::ROOT, self.sockets);
+            self.root_open = false;
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Visible(false));
+        }
+        for mut win in std::mem::take(&mut self.opening) {
+            if self.root_open {
+                self.others.push(win);
+                continue;
+            }
+            // The hidden root window takes it.
+            win.viewport = egui::ViewportId::ROOT;
+            self.win = win;
+            self.root_open = true;
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
+        }
+        let open = |id| {
+            (self.root_open && id == egui::ViewportId::ROOT)
+                || self.others.iter().any(|w| w.viewport == id)
+        };
+        if !open(self.focused) {
+            self.focused = match self.others.last() {
+                Some(w) if !self.root_open => w.viewport,
+                _ => egui::ViewportId::ROOT,
+            };
+        }
+    }
+
+    /// ⌘Q (#28): each window with unsaved changes asks in turn, brought to
+    /// the front; Cancel in any stops it. Then the app ends.
+    fn quit_step(&mut self, ctx: &egui::Context) {
+        // Any window may be the one swapped into `self.win` just now.
+        let hidden_root = !self.root_open;
+        let mut windows: Vec<&mut WindowState> = std::iter::once(&mut self.win)
+            .chain(&mut self.others)
+            .filter(|w| !(hidden_root && w.viewport == egui::ViewportId::ROOT))
+            .collect();
+        if windows.iter().any(|w| w.leaving.is_some()) {
+            return;
+        }
+        if let Some(win) = windows.iter_mut().find(|w| w.unsaved()) {
+            win.leaving = Some(Leave::Quit);
+            ctx.send_viewport_cmd_to(win.viewport, ViewportCommand::Focus);
+            ctx.request_repaint();
+            return;
+        }
+        let time = ctx.input(|i| i.time);
+        for win in windows {
+            if let Screen::Workspace(ws) = &mut win.screen {
+                ws.save_session(time, true);
+            }
+        }
+        self.quitting = false;
+        self.allow_close = true;
+        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Close);
     }
 
     /// Draw every window but the root one, each in its own viewport, with
@@ -2330,6 +2425,7 @@ impl AckyDevelop {
             (Cmd::Quit, _) => actions.push(Action::Quit),
             (Cmd::Open, _) => actions.push(Action::OpenFolder),
             (Cmd::NewWindow, _) => actions.push(Action::NewWindow),
+            (Cmd::CloseWindow, _) => actions.push(Action::CloseWindow),
             (Cmd::OpenMakefile, _) => actions.push(Action::OpenMakefile),
             (Cmd::PluginEditor, _) => actions.push(Action::PluginEditor),
             (Cmd::ClearRecent, _) => {
@@ -2717,8 +2813,14 @@ impl AckyDevelop {
                 }
             }
         }
-        self.window_frame(ui);
+        if self.root_open {
+            self.window_frame(ui);
+        }
         self.draw_others(&ctx);
+        self.arrange_windows(&ctx);
+        if self.quitting {
+            self.quit_step(&ctx);
+        }
         self.app_frame(&ctx);
     }
 
@@ -2745,11 +2847,11 @@ impl AckyDevelop {
             }
         }
 
-        // Quitting (red button or ⌘Q) with unsaved changes asks first.
-        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.has_unsaved()
-        {
+        // The red button closes this window (#28), asking first about
+        // unsaved changes; only ⌘Q ends the app.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            actions.push(Action::Quit);
+            actions.push(Action::CloseWindow);
         }
 
         // Commands: menu picks, then shortcuts no native menu took first

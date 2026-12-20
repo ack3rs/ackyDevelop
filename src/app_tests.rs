@@ -282,8 +282,7 @@ fn closing_with_save_writes_then_closes() {
 fn quitting_with_unsaved_changes_asks_and_save_all_quits() {
     let mut h = Harness::new("quit-save");
     h.type_text("x");
-    h.run(vec![], true);
-    assert!(h.commands.contains(&ViewportCommand::CancelClose));
+    h.menu(Cmd::Quit);
     h.frame(vec![]);
     assert!(h.has_button("Save All"));
     h.click("Save All");
@@ -296,7 +295,7 @@ fn quitting_with_unsaved_changes_asks_and_save_all_quits() {
 fn quitting_without_saving_quits_and_leaves_the_file() {
     let mut h = Harness::new("quit-discard");
     h.type_text("x");
-    h.run(vec![], true);
+    h.menu(Cmd::Quit);
     h.frame(vec![]);
     h.click("Don’t Save");
     assert!(h.app.allow_close);
@@ -306,8 +305,23 @@ fn quitting_without_saving_quits_and_leaves_the_file() {
 #[test]
 fn quitting_with_nothing_unsaved_just_quits() {
     let mut h = Harness::new("quit-clean");
+    h.menu(Cmd::Quit);
+    assert!(h.app.allow_close);
+    assert!(h.commands.contains(&ViewportCommand::Close));
+}
+
+#[test]
+fn the_red_button_with_unsaved_changes_asks_before_closing_the_window() {
+    let mut h = Harness::new("close-window-ask");
+    h.type_text("x");
     h.run(vec![], true);
-    assert!(!h.commands.contains(&ViewportCommand::CancelClose));
+    assert!(h.commands.contains(&ViewportCommand::CancelClose));
+    h.frame(vec![]);
+    assert!(h.has_label_text("Save changes before closing the window?"));
+    h.click("Cancel");
+    h.frame(vec![]);
+    assert!(h.app.root_open, "still open");
+    assert!(!h.app.allow_close);
 }
 
 #[test]

@@ -759,3 +759,140 @@ fn a_worktree_opens_in_a_window_of_this_app() {
     assert_eq!(h.other_ws(0).project.path, tree);
     assert!(titles().contains(&title_of(&tree)), "{:?}", titles());
 }
+
+#[test]
+fn closing_a_second_window_leaves_the_first() {
+    let mut h = Harness::windowed("mw-close", &[]);
+    let other = second_project("mw-close-b");
+    h.open_project(&other);
+    with_window(&title_of(&other), |w| w.close = true);
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    assert!(!titles().contains(&title_of(&other)), "{:?}", titles());
+    assert!(h.app.others.is_empty());
+    let dir = h.dir.clone();
+    assert_eq!(h.ws().project.path, dir);
+    assert!(!h.app.allow_close);
+}
+
+#[test]
+fn close_window_from_the_menu_asks_about_that_windows_unsaved_changes() {
+    let mut h = Harness::windowed("mw-close-menu", &[]);
+    let other = second_project("mw-close-menu-b");
+    h.open_project(&other);
+    h.other_ws(0).editor.open(&other.join("main.go"));
+    edit_active(h.other_ws(0));
+    let title = title_of(&other);
+    h.focus(Some(&title));
+    h.menu(Cmd::CloseWindow);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(titles().contains(&title), "it asks first");
+    h.window_click(&title, "Don’t Save");
+    h.frame(vec![]);
+    assert!(h.app.others.is_empty());
+    assert!(h.app.root_open);
+    assert_eq!(fs::read_to_string(other.join("main.go")).unwrap(), "package main\n");
+}
+
+#[test]
+fn closing_the_root_window_hides_it_and_the_app_keeps_running() {
+    let mut h = Harness::windowed("mw-root", &[]);
+    let other = second_project("mw-root-b");
+    h.open_project(&other);
+    h.focus(None);
+    h.run(vec![], true);
+    assert!(h.commands.contains(&ViewportCommand::CancelClose));
+    h.frame(vec![]);
+    assert!(!h.app.root_open);
+    assert!(!h.commands.contains(&ViewportCommand::Close));
+    assert!(titles().contains(&title_of(&other)), "the other window stays");
+    // A new window fills the root's place rather than making another.
+    h.focus(Some(&title_of(&other)));
+    h.menu(Cmd::NewWindow);
+    assert!(h.commands.contains(&ViewportCommand::Visible(true)), "{:?}", h.commands);
+    h.frame(vec![]);
+    assert!(h.app.root_open);
+    assert_eq!(h.app.others.len(), 1);
+    assert!(matches!(h.app.win.screen, Screen::Welcome(_)));
+}
+
+#[test]
+fn closing_the_last_window_leaves_the_app_running_with_no_windows() {
+    let mut h = Harness::windowed("mw-last", &[]);
+    h.run(vec![], true);
+    assert!(h.commands.contains(&ViewportCommand::CancelClose));
+    assert!(h.commands.contains(&ViewportCommand::Visible(false)), "{:?}", h.commands);
+    h.frame(vec![]);
+    assert!(!h.app.root_open);
+    assert!(!h.app.allow_close);
+    assert!(!h.commands.contains(&ViewportCommand::Close));
+    // Its project is closed, not kept running out of sight.
+    assert!(matches!(h.app.win.screen, Screen::Welcome(_)));
+}
+
+#[test]
+fn quit_asks_each_window_and_cancel_stops_it() {
+    let mut h = Harness::windowed("mw-quit", &[]);
+    let other = second_project("mw-quit-b");
+    h.open_project(&other);
+    h.other_ws(0).editor.open(&other.join("main.go"));
+    edit_active(h.ws());
+    edit_active(h.other_ws(0));
+    h.menu(Cmd::Quit);
+    h.frame(vec![]);
+    h.settle();
+    h.click("Don’t Save");
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    let title = title_of(&other);
+    assert!(is_focused(&title), "the next window asking comes forward");
+    h.window_click(&title, "Cancel");
+    for _ in 0..3 {
+        h.frame(vec![]);
+        assert!(!h.commands.contains(&ViewportCommand::Close));
+    }
+    assert!(!h.app.allow_close);
+    assert_eq!(h.app.others.len(), 1);
+    assert!(h.app.root_open);
+}
+
+#[test]
+fn quit_with_two_windows_closes_the_app_once_both_are_answered() {
+    let mut h = Harness::windowed("mw-quit-all", &[]);
+    let other = second_project("mw-quit-all-b");
+    h.open_project(&other);
+    h.other_ws(0).editor.open(&other.join("main.go"));
+    edit_active(h.other_ws(0));
+    h.menu(Cmd::Quit);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h.window_click(&title_of(&other), "Save All");
+    h.frame(vec![]);
+    assert!(h.app.allow_close);
+    assert_eq!(fs::read_to_string(other.join("main.go")).unwrap(), "// edited\npackage main\n");
+}
+
+#[test]
+fn a_closed_windows_file_dialog_never_lands_elsewhere() {
+    let mut h = Harness::windowed("mw-dialog", &[]);
+    let other = second_project("mw-dialog-b");
+    let elsewhere = second_project("mw-dialog-c");
+    h.open_project(&other);
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.app.others[0].dialog = Some((rx, DialogFor::OpenFolder));
+    with_window(&title_of(&other), |w| w.close = true);
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    let _ = tx.send(Some(elsewhere.clone()));
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    assert!(h.app.others.is_empty());
+    assert!(!titles().contains(&title_of(&elsewhere)));
+    let dir = h.dir.clone();
+    assert_eq!(h.ws().project.path, dir);
+}

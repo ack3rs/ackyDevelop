@@ -50,6 +50,7 @@ pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
                 Some(C::Open),
                 None,
                 Some(C::CloseTab),
+                Some(C::CloseWindow),
                 Some(C::CloseProject),
                 None,
                 Some(C::Save),
@@ -57,6 +58,8 @@ pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
                 Some(C::SaveAll),
                 None,
                 Some(C::RevealInFinder),
+                None,
+                Some(C::Quit),
             ],
         ),
         (
