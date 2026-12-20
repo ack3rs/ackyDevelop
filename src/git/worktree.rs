@@ -91,16 +91,6 @@ pub fn remove(top: &Path, worktree: &Worktree, force: bool) -> Result<String, St
     git(top, &args).map(text)
 }
 
-/// Open a folder in a new ackyDevelop window (a second process).
-pub fn open_window(path: &Path) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    std::process::Command::new(exe)
-        .arg(path)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Couldn't open a new window: {e}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

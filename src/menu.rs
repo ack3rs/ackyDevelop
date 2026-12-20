@@ -43,6 +43,8 @@ pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
         (
             "File",
             &[
+                Some(C::NewWindow),
+                None,
                 Some(C::NewFile),
                 Some(C::NewTerminal),
                 Some(C::Open),

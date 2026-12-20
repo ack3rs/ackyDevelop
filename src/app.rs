@@ -31,6 +31,8 @@ use crate::widgets;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     OpenFolder,
+    /// File › New Window (#28): a Welcome window.
+    NewWindow,
     /// Choose where the Welcome screen's dialog puts a project (#69).
     ChooseProjectFolder,
     OpenProject(PathBuf),
@@ -357,6 +359,8 @@ pub struct Workspace {
     pub plugins: PluginState,
     /// The Plugin Editor's page (#12), kept while its tab is open.
     pub plugin_page: crate::panels::plugin_editor::PluginEditor,
+    /// A folder to open in a window of its own (a worktree, #28).
+    pub open_elsewhere: Option<PathBuf>,
 }
 
 /// A debug session, wherever its window is shown.
@@ -1525,8 +1529,19 @@ impl Workspace {
 }
 
 pub struct AckyDevelop {
-    /// The window being drawn (#28); see [`WindowState`].
+    /// The window being drawn (#28); see [`WindowState`]. Between frames,
+    /// the one in the root viewport.
     pub win: WindowState,
+    /// Every other window, each in a viewport of its own.
+    pub others: Vec<WindowState>,
+    /// The window the menu bar and its shortcuts act on.
+    focused: egui::ViewportId,
+    /// Numbers new windows' viewports.
+    next_window: u64,
+    /// New windows' MCP hosts may listen (not in tests).
+    sockets: bool,
+    /// The focused window's state, for the menu bar.
+    menu_state: Option<(commands::State, menu::Checks)>,
     pub recent: RecentProjects,
     /// The Welcome screen's badges (#5).
     pub project_stats: crate::project_stats::ProjectStats,
@@ -1577,6 +1592,11 @@ impl AckyDevelop {
             #[cfg(test)]
             opened_urls: Vec::new(),
             win: WindowState::welcome(egui::ViewportId::ROOT, true),
+            others: Vec::new(),
+            focused: egui::ViewportId::ROOT,
+            next_window: 0,
+            sockets: true,
+            menu_state: None,
             recent: RecentProjects::load(),
             project_stats: crate::project_stats::ProjectStats::load(),
             icon: crate::icon::texture(ctx),
@@ -1616,6 +1636,11 @@ impl AckyDevelop {
             #[cfg(test)]
             opened_urls: Vec::new(),
             win: WindowState::welcome(egui::ViewportId::ROOT, false),
+            others: Vec::new(),
+            focused: egui::ViewportId::ROOT,
+            next_window: 0,
+            sockets: false,
+            menu_state: None,
             recent: RecentProjects::default(),
             project_stats: Default::default(),
             icon: crate::icon::texture(ctx),
@@ -1818,7 +1843,8 @@ impl AckyDevelop {
                     .set_title("Choose Folder")
                     .pick_folder()
             }),
-            Action::OpenProject(path) => self.leave(ctx, Leave::OpenProject(path)),
+            Action::OpenProject(path) => self.open_project(ctx, path),
+            Action::NewWindow => self.open_window(ctx, None),
             Action::McpSettings => {
                 self.settings_ui.open = true;
                 self.settings_ui.show_pane(settings_window::Pane::Mcp);
@@ -1975,7 +2001,7 @@ impl AckyDevelop {
         match &mut self.win.screen {
             Screen::Workspace(ws) => {
                 ws.editor.open(&file);
-                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
+                ctx.send_viewport_cmd_to(self.win.viewport, ViewportCommand::Focus);
             }
             Screen::Welcome(_) => reveal(&file),
         }
@@ -2024,8 +2050,94 @@ impl AckyDevelop {
 
     /// Run `cmd` at the start of the next frame, as if picked from the menu.
     /// Used by the command palette (#9) and tests.
+    /// Run `cmd` in the focused window, as a menu pick does.
     pub fn queue(&mut self, cmd: Cmd) {
-        self.win.queued.push(cmd);
+        self.focused_window().queued.push(cmd);
+    }
+
+    /// Open `path` in this window, in place of its project (tests that
+    /// switch or reload a project).
+    #[cfg(test)]
+    pub fn reopen(&mut self, ctx: &egui::Context, path: PathBuf) {
+        self.leave(ctx, Leave::OpenProject(path));
+    }
+
+    /// Run `f` with window `id` swapped into `self.win` (or the root's).
+    fn in_window(&mut self, id: egui::ViewportId, f: impl FnOnce(&mut Self)) {
+        match self.others.iter().position(|w| w.viewport == id) {
+            Some(i) => {
+                std::mem::swap(&mut self.win, &mut self.others[i]);
+                f(self);
+                std::mem::swap(&mut self.win, &mut self.others[i]);
+            }
+            None => f(self),
+        }
+    }
+
+    /// The window the menu bar acts on.
+    fn focused_window(&mut self) -> &mut WindowState {
+        let id = self.focused;
+        match self.others.iter_mut().position(|w| w.viewport == id) {
+            Some(i) => &mut self.others[i],
+            None => &mut self.win,
+        }
+    }
+
+    /// The window with `project` open (or opening), if there is one.
+    fn window_with(&self, project: &Path) -> Option<egui::ViewportId> {
+        let same = |p: &Path| p == project || p.canonicalize().is_ok_and(|p| p == project);
+        std::iter::once(&self.win)
+            .chain(&self.others)
+            .find(|w| w.project().is_some_and(same))
+            .map(|w| w.viewport)
+    }
+
+    /// Open a project (#28): bring its window forward if it's open already;
+    /// else in this window from Welcome, or in a new one.
+    fn open_project(&mut self, ctx: &egui::Context, path: PathBuf) {
+        let path = path.canonicalize().unwrap_or(path);
+        if let Some(id) = self.window_with(&path) {
+            ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
+            return;
+        }
+        match self.win.screen {
+            Screen::Welcome(_) => self.leave(ctx, Leave::OpenProject(path)),
+            Screen::Workspace(_) => self.open_window(ctx, Some(path)),
+        }
+    }
+
+    /// A new window: Welcome, or opening `project` (in its own first frame,
+    /// so its title and place go to it, not to this window).
+    fn open_window(&mut self, ctx: &egui::Context, project: Option<PathBuf>) {
+        let id = egui::ViewportId::from_hash_of(("window", self.next_window));
+        self.next_window += 1;
+        let mut win = WindowState::welcome(id, self.sockets);
+        // A little down and right of this one, the same size.
+        win.place = ctx.input(|i| {
+            let v = i.viewport();
+            Some((v.outer_rect?.min + egui::vec2(30.0, 30.0), v.inner_rect?.size()))
+        });
+        win.actions.extend(project.map(Action::OpenProject));
+        self.others.push(win);
+        ctx.request_repaint();
+    }
+
+    /// Draw every window but the root one, each in its own viewport, with
+    /// its state swapped into `self.win` while it's drawn.
+    fn draw_others(&mut self, ctx: &egui::Context) {
+        let mut i = 0;
+        while i < self.others.len() {
+            std::mem::swap(&mut self.win, &mut self.others[i]);
+            let mut builder = window_builder().with_title(self.win.title());
+            if let Some((pos, size)) = self.win.place {
+                builder = builder.with_position(pos).with_inner_size(size);
+            }
+            ctx.show_viewport_immediate(self.win.viewport, builder, |ui, _class| {
+                self.window_frame(ui);
+            });
+            std::mem::swap(&mut self.win, &mut self.others[i]);
+            i += 1;
+        }
     }
 
     /// Draw the palette (before the panels, so its keys don't reach them)
@@ -2217,6 +2329,7 @@ impl AckyDevelop {
             (Cmd::Settings, _) => actions.push(Action::Settings),
             (Cmd::Quit, _) => actions.push(Action::Quit),
             (Cmd::Open, _) => actions.push(Action::OpenFolder),
+            (Cmd::NewWindow, _) => actions.push(Action::NewWindow),
             (Cmd::OpenMakefile, _) => actions.push(Action::OpenMakefile),
             (Cmd::PluginEditor, _) => actions.push(Action::PluginEditor),
             (Cmd::ClearRecent, _) => {
@@ -2496,6 +2609,7 @@ impl AckyDevelop {
             window: None,
             plugins: PluginState::load(path),
             plugin_page: Default::default(),
+            open_elsewhere: None,
         }));
         // Back where you left it (#50).
         if let Screen::Workspace(ws) = &mut self.win.screen {
@@ -2560,14 +2674,19 @@ impl eframe::App for AckyDevelop {
     /// Also called while the window is hidden, when `ui` isn't: an MCP
     /// client's reading and commands carry on.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.win.mcp.is_waiting()
-            && let Screen::Workspace(ws) = &mut self.win.screen
-        {
-            let shown = ws.layout.bottom == Some(BottomTool::Terminal);
-            ws.terminal
-                .pump(ctx, shown, self.settings.terminal.notifications);
+        let ids: Vec<egui::ViewportId> = self.others.iter().map(|w| w.viewport).collect();
+        for id in std::iter::once(self.win.viewport).chain(ids) {
+            self.in_window(id, |app| {
+                if app.win.mcp.is_waiting()
+                    && let Screen::Workspace(ws) = &mut app.win.screen
+                {
+                    let shown = ws.layout.bottom == Some(BottomTool::Terminal);
+                    ws.terminal
+                        .pump(ctx, shown, app.settings.terminal.notifications);
+                }
+                app.poll_mcp(ctx);
+            });
         }
-        self.poll_mcp(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -2587,13 +2706,35 @@ impl AckyDevelop {
     /// can drive it with a plain `egui::Context`.
     pub fn frame(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        // Menu picks go to the window in front (#28).
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &self.menu {
+            for pick in menu.poll() {
+                let win = self.focused_window();
+                match pick {
+                    MenuAction::Cmd(cmd) => win.queued.push(cmd),
+                    MenuAction::OpenRecent(path) => win.actions.push(Action::OpenProject(path)),
+                }
+            }
+        }
+        self.window_frame(ui);
+        self.draw_others(&ctx);
+        self.app_frame(&ctx);
+    }
+
+    /// One frame of the window in `self.win`, inside its own viewport.
+    fn window_frame(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
         // Chrome colour under everything: the rounded corners of the pane
         // block show this, seamlessly, instead of the clear colour.
         ui.painter()
             .rect_filled(ui.max_rect(), 0.0, theme::c().window_bg);
+        if ctx.input(|i| i.viewport().focused) == Some(true) {
+            self.focused = self.win.viewport;
+        }
         self.poll_dialog(&ctx);
         self.poll_mcp(&ctx);
-        let mut actions: Vec<Action> = Vec::new();
+        let mut actions: Vec<Action> = std::mem::take(&mut self.win.actions);
 
         // The window is closing: remember the tabs for next time (#50).
         if ctx.input(|i| i.viewport().close_requested()) {
@@ -2615,15 +2756,6 @@ impl AckyDevelop {
         // (tests, other platforms, disabled menu items). Run before the
         // panels so forwarded edit events reach the focused widget.
         let mut cmds: Vec<Cmd> = std::mem::take(&mut self.win.queued);
-        #[cfg(target_os = "macos")]
-        if let Some(menu) = &self.menu {
-            for pick in menu.poll() {
-                match pick {
-                    MenuAction::Cmd(cmd) => cmds.push(cmd),
-                    MenuAction::OpenRecent(path) => actions.push(Action::OpenProject(path)),
-                }
-            }
-        }
         let state = self.command_state(&ctx);
         // While a shortcut recorder listens (the Plugin Editor, #12), the
         // keys are the shortcut being recorded, not commands to run.
@@ -2753,6 +2885,9 @@ impl AckyDevelop {
                 if let Some(cmd) = ws.branches(&ctx) {
                     actions.push(Action::Command(cmd));
                 }
+                if let Some(folder) = ws.open_elsewhere.take() {
+                    actions.push(Action::OpenProject(folder));
+                }
                 ws.git_overlays(&ctx);
                 let typed = ws.floating_windows(&ctx, &self.settings, &state);
                 actions.extend(typed.into_iter().map(Action::Command));
@@ -2786,11 +2921,22 @@ impl AckyDevelop {
         if let Screen::Workspace(ws) = &mut self.win.screen {
             ws.plugin_tick(&ctx, &mut self.settings);
         }
-        self.settings_ui.mcp = self.win.mcp.http();
+        if self.focused == self.win.viewport {
+            self.menu_state = Some((self.command_state(&ctx), self.menu_checks()));
+        }
+    }
+
+    /// Once a frame, after every window: what the whole app shares.
+    fn app_frame(&mut self, ctx: &egui::Context) {
+        let ctx = ctx.clone();
+        self.settings_ui.mcp = self.focused_window().mcp.http();
         settings_window::show(&ctx, &mut self.settings_ui, &mut self.settings);
         for request in std::mem::take(&mut self.settings_ui.requests) {
             match request {
-                settings_window::Request::EditFile => self.edit_settings_file(&ctx),
+                settings_window::Request::EditFile => {
+                    let id = self.focused;
+                    self.in_window(id, |app| app.edit_settings_file(&ctx));
+                }
                 settings_window::Request::Reload => self.reload_settings(&ctx),
                 settings_window::Request::OpenUrl(url) => {
                     #[cfg(test)]
@@ -2800,14 +2946,17 @@ impl AckyDevelop {
                 }
                 settings_window::Request::OpenPluginEditor => {
                     self.settings_ui.open = false;
-                    self.handle(&ctx, Action::PluginEditor);
+                    self.focused_window().actions.push(Action::PluginEditor);
+                    ctx.request_repaint();
                 }
             }
         }
         self.watch_settings_file(&ctx);
         if self.menu.is_some() {
-            let state = self.command_state(&ctx);
-            let checks = self.menu_checks();
+            let (state, checks) = match self.menu_state.take() {
+                Some(seen) => seen,
+                None => (self.command_state(&ctx), self.menu_checks()),
+            };
             let recent: Vec<&Path> = self
                 .recent
                 .projects
@@ -3312,7 +3461,7 @@ fn show_workspace(
 
 #[path = "app_window.rs"]
 mod app_window;
-pub use app_window::WindowState;
+pub use app_window::{WindowState, builder as window_builder};
 
 #[path = "bottom.rs"]
 mod bottom;

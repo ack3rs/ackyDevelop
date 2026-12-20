@@ -76,7 +76,7 @@ impl Harness {
         };
         let dir = h.dir.clone();
         h.app
-            .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+            .reopen(&h.ctx.clone(), dir.clone());
         h.ws().editor.open(&dir.join("main.go"));
         h.frame(vec![]);
         h.frame(vec![]);
@@ -723,7 +723,7 @@ fn switching_projects_starts_with_fresh_entries() {
     fs::create_dir_all(&other).unwrap();
     h.ws().editor.docs.clear();
     h.app
-        .handle(&h.ctx.clone(), Action::OpenProject(other.clone()));
+        .reopen(&h.ctx.clone(), other.clone());
     h.frame(vec![]);
     assert!(h.ws().bookmarks.index.entries(Kind::Bookmark).is_empty());
     let _ = fs::remove_dir_all(&other);
@@ -2609,7 +2609,7 @@ fn repo_project(name: &str) -> Harness {
     crate::git::tests::git_isolated(&dir, &["commit", "-q", "-m", "first"]);
     // Reopen so the repository is found.
     h.app
-        .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+        .reopen(&h.ctx.clone(), dir.clone());
     h.ws().editor.open(&dir.join("main.go"));
     h.ws().editor.focus_active();
     h.frame(vec![]);
@@ -2731,7 +2731,7 @@ fn branch_project(name: &str) -> Harness {
     g(&dir, &["commit", "-qam", "feat"]);
     g(&dir, &["switch", "-q", "main"]);
     h.app
-        .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+        .reopen(&h.ctx.clone(), dir.clone());
     h.ws().editor.open(&dir.join("a.go"));
     h.ws().editor.open(&dir.join("b.go"));
     h.frame(vec![]);
@@ -3201,7 +3201,7 @@ fn commit_project(
     );
     let clone = other.path().join("clone");
     h.app
-        .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+        .reopen(&h.ctx.clone(), dir.clone());
     h.frame(vec![]);
     h.until("the repository", |h| h.ws().git.branch().is_some());
     (h, remote, clone, other)
@@ -3417,7 +3417,7 @@ fn go_project(name: &str) -> Harness {
     );
     let dir = h.dir.clone();
     h.app
-        .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+        .reopen(&h.ctx.clone(), dir.clone());
     h.ws().editor.open(&dir.join("main.go"));
     h.frame(vec![]);
     h
@@ -4291,7 +4291,7 @@ fn watches_show_their_values_at_each_stop_and_are_kept() {
     h.click("Remove total + i*100");
     assert_eq!(crate::dap::load_watches(&dir), ["i"]);
     assert!(!shows(&h, "total + i*100"));
-    h.app.handle(&h.ctx.clone(), Action::OpenProject(dir));
+    h.app.reopen(&h.ctx.clone(), dir);
     h.frame(vec![]);
     assert_eq!(h.ws().watches.list, ["i"]);
 }
@@ -4708,7 +4708,7 @@ fn conflict_project(name: &str) -> Harness {
     fs::write(dir.join("main.go"), body("main")).unwrap();
     g(&dir, &["commit", "-qam", "Main edit"]);
     h.app
-        .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+        .reopen(&h.ctx.clone(), dir.clone());
     h.frame(vec![]);
     h.until("the repository", |h| h.ws().git.branch().is_some());
     h
@@ -5269,7 +5269,7 @@ fn recent_files_go_back_to_the_previous_one() {
     let dir = h.dir.clone();
     h.app.handle(&h.ctx.clone(), Action::CloseProject);
     h.frame(vec![]);
-    h.app.handle(&h.ctx.clone(), Action::OpenProject(dir));
+    h.app.reopen(&h.ctx.clone(), dir);
     h.settle();
     h.menu(Cmd::RecentFiles);
     h.settle();
@@ -5287,7 +5287,7 @@ fn recent_files_start_with_the_tabs_a_project_had() {
     fs::remove_file(dir.join(".acky/cache/recent.toml")).unwrap();
     h.app.handle(&h.ctx.clone(), Action::CloseProject);
     h.frame(vec![]);
-    h.app.handle(&h.ctx.clone(), Action::OpenProject(dir));
+    h.app.reopen(&h.ctx.clone(), dir);
     h.settle();
     assert_eq!(h.shown_file(), "a.go");
     h.menu(Cmd::RecentFiles);
@@ -5522,7 +5522,7 @@ fn a_reopened_project_has_its_tabs_positions_and_panels_back() {
     h.app.handle(&ctx, Action::CloseProject);
     h.frame(vec![]);
     assert!(dir.join(".acky/cache/session.toml").is_file());
-    h.app.handle(&ctx, Action::OpenProject(dir.clone()));
+    h.app.reopen(&ctx, dir.clone());
     // Each tab scrolls back when it's next shown.
     for path in ["main.go", "long.go", "b.go"] {
         h.ws().editor.open(&dir.join(path));
@@ -5546,7 +5546,7 @@ fn a_reopened_project_has_its_tabs_positions_and_panels_back() {
          [[tabs]]\npath = \"b.go\"\n",
     )
     .unwrap();
-    h.app.handle(&ctx, Action::OpenProject(dir.clone()));
+    h.app.reopen(&ctx, dir.clone());
     h.frame(vec![]);
     let (tabs, _) = h.ws().editor.session_tabs();
     let long_go = tabs.iter().find(|t| t.path == "long.go").unwrap();
@@ -5858,7 +5858,7 @@ fn diff_project(name: &str) -> Harness {
         .replace("// line 150\n", "// line 150 changed\n");
     std::fs::write(dir.join("main.go"), changed).unwrap();
     h.app
-        .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+        .reopen(&h.ctx.clone(), dir.clone());
     h.ws().editor.open(&dir.join("main.go"));
     h.frame(vec![]);
     h
@@ -6406,7 +6406,7 @@ mod plugin_tests {
         let dir = h.dir.clone();
         crate::plugins::save_project(&dir, &[plugin("tidy", Mode::File, "echo one")]).unwrap();
         h.app
-            .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+            .reopen(&h.ctx.clone(), dir.clone());
         h.frame(vec![]);
         h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
         h.settle();
@@ -6482,7 +6482,7 @@ mod plugin_tests {
         let dir = h.dir.clone();
         crate::plugins::save_project(&dir, &[plugin("tidy", Mode::File, "echo one")]).unwrap();
         h.app
-            .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+            .reopen(&h.ctx.clone(), dir.clone());
         h.frame(vec![]);
         h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
@@ -6550,7 +6550,7 @@ mod plugin_tests {
         let ctx = h.ctx.clone();
         h.app.handle(&ctx, Action::CloseProject);
         h.frame(vec![]);
-        h.app.handle(&ctx, Action::OpenProject(dir.clone()));
+        h.app.reopen(&ctx, dir.clone());
         h.frame(vec![]);
         assert_eq!(tabs_named(&mut h, "Plugin Editor"), 1);
     }
@@ -6766,7 +6766,7 @@ mod plugin_tests {
         };
         crate::plugins::save_project(&dir, std::slice::from_ref(&tidy)).unwrap();
         let ctx = h.ctx.clone();
-        h.app.handle(&ctx, Action::OpenProject(dir.clone()));
+        h.app.reopen(&ctx, dir.clone());
         h.frame(vec![]);
         h.ws().editor.open(&dir.join("main.go"));
         h.frame(vec![]);
@@ -6845,7 +6845,7 @@ mod plugin_tests {
         let dir = h.dir.clone();
         crate::plugins::save_project(&dir, &[plugin("fmt", Mode::File, "true")]).unwrap();
         let ctx = h.ctx.clone();
-        h.app.handle(&ctx, Action::OpenProject(dir.clone()));
+        h.app.reopen(&ctx, dir.clone());
         h.frame(vec![]);
         h.app.settings.plugins = vec![plugin("fmt", Mode::File, "true")];
         let settings = h.app.settings.clone();
@@ -6993,7 +6993,7 @@ mod plugin_tests {
         let dir = h.dir.clone();
         crate::plugins::save_project(&dir, &[pinned("tidy", "wrench")]).unwrap();
         h.app
-            .handle(&h.ctx.clone(), Action::OpenProject(dir.clone()));
+            .reopen(&h.ctx.clone(), dir.clone());
         h.frame(vec![]);
         h.ws().editor.open(&dir.join("main.go"));
         h.settle();
@@ -7099,7 +7099,7 @@ fn a_project_reopens_its_window_where_it_was() {
     };
     crate::session::save(&h.dir, &saved);
     let dir = h.dir.clone();
-    h.app.handle(&ctx, Action::OpenProject(dir));
+    h.app.reopen(&ctx, dir);
     h.frame(vec![]);
     assert!(
         h.commands
@@ -7122,7 +7122,7 @@ fn a_project_with_no_saved_window_leaves_the_window_alone() {
     h.app.handle(&ctx, Action::CloseProject);
     h.frame(vec![]);
     let dir = h.dir.clone();
-    h.app.handle(&ctx, Action::OpenProject(dir));
+    h.app.reopen(&ctx, dir);
     h.frame(vec![]);
     assert!(!h.commands.iter().any(|c| matches!(
         c,

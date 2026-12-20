@@ -35,8 +35,9 @@ pub enum Outcome {
     Terminal(u64),
 }
 
-fn viewport_id(tab: Tab) -> ViewportId {
-    ViewportId::from_hash_of(("floating", format!("{tab:?}")))
+/// A floating tab's viewport: one per tab per window (#28).
+fn viewport_id(window: ViewportId, tab: Tab) -> ViewportId {
+    ViewportId::from_hash_of(("floating", window, format!("{tab:?}")))
 }
 
 impl Layout {
@@ -247,7 +248,7 @@ impl Workspace {
             if raise {
                 f.raise = false;
                 self.layout.raise_main = false;
-                ctx.send_viewport_cmd_to(viewport_id(tab), ViewportCommand::Focus);
+                ctx.send_viewport_cmd_to(viewport_id(ctx.viewport_id(), tab), ViewportCommand::Focus);
             }
             let Some(f) = self.layout.window(tab) else {
                 continue;
@@ -263,7 +264,7 @@ impl Workspace {
                 .with_title_shown(false)
                 .with_icon(crate::icon::window_icon());
             let (focused, back, outcome) =
-                ctx.show_viewport_immediate(viewport_id(tab), builder, |ui, _class| {
+                ctx.show_viewport_immediate(viewport_id(ctx.viewport_id(), tab), builder, |ui, _class| {
                     let (focused, closing) = ui.ctx().input_mut(|i| {
                         i.events.extend(inject.iter().cloned());
                         let window = i.viewport();
@@ -319,7 +320,7 @@ impl Workspace {
         if std::mem::take(&mut self.layout.raise_main)
             && !self.layout.floating.iter().any(|f| f.raise)
         {
-            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
+            ctx.send_viewport_cmd_to(ctx.viewport_id(), ViewportCommand::Focus);
         }
         typed
     }
@@ -374,11 +375,7 @@ impl Workspace {
                     Some(GitToolAction::Run(action)) => {
                         self.git.run(action);
                     }
-                    Some(GitToolAction::OpenWindow(path)) => {
-                        if let Err(e) = crate::git::worktree::open_window(&path) {
-                            self.toasts.error("Couldn't open the worktree", e);
-                        }
-                    }
+                    Some(GitToolAction::OpenWindow(path)) => self.open_elsewhere = Some(path),
                     None => {}
                 }
             }

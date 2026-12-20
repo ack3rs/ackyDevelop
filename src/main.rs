@@ -65,16 +65,7 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "macos")]
     repeat_held_keys();
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("ackyDevelop")
-            .with_inner_size([1280.0, 840.0])
-            .with_min_inner_size([720.0, 480.0])
-            // macOS: draw our own title bar under the traffic lights.
-            .with_fullsize_content_view(true)
-            .with_titlebar_shown(false)
-            .with_title_shown(false)
-            .with_drag_and_drop(true)
-            .with_icon(icon::window_icon()),
+        viewport: app::window_builder(),
         ..Default::default()
     };
     eframe::run_native(

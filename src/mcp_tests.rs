@@ -230,7 +230,7 @@ fn always_covers_one_kind_until_the_project_closes() {
     let dir = h.dir.clone();
     let ctx = h.ctx.clone();
     h.app.handle(&ctx, Action::CloseProject);
-    h.app.handle(&ctx, Action::OpenProject(dir));
+    h.app.reopen(&ctx, dir);
     h.frame(vec![]);
     let _pending = h.send("edit_file", edit("three", "four"));
     assert!(h.has_button("Allow"));

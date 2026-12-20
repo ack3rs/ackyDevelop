@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
-use super::{DialogFor, Leave, Screen};
+use super::{Action, DialogFor, Leave, Screen};
 use crate::commands::Cmd;
 
 pub struct WindowState {
@@ -21,8 +21,11 @@ pub struct WindowState {
     /// What MCP clients ask for (#34).
     pub mcp: crate::mcp::host::Host,
     /// The egui viewport this window is drawn in.
-    #[expect(dead_code, reason = "read once there are several windows")]
     pub viewport: egui::ViewportId,
+    /// For its next frame: what the menu or another window asked of it.
+    pub actions: Vec<Action>,
+    /// Where a new window first appears: outer position and inner size.
+    pub place: Option<(egui::Pos2, egui::Vec2)>,
 }
 
 impl WindowState {
@@ -40,6 +43,41 @@ impl WindowState {
             queued: Vec::new(),
             mcp,
             viewport,
+            actions: Vec::new(),
+            place: None,
         }
     }
+
+    /// The window's title: the project's name, or the app's on Welcome.
+    pub fn title(&self) -> String {
+        match &self.screen {
+            Screen::Workspace(ws) => format!("{} — ackyDevelop", ws.project.name),
+            Screen::Welcome(_) => "ackyDevelop".to_owned(),
+        }
+    }
+
+    /// The project open in this window, or about to open in it.
+    pub fn project(&self) -> Option<&std::path::Path> {
+        if let Screen::Workspace(ws) = &self.screen {
+            return Some(&ws.project.path);
+        }
+        self.actions.iter().find_map(|a| match a {
+            Action::OpenProject(path) => Some(path.as_path()),
+            _ => None,
+        })
+    }
+}
+
+/// Every ackyDevelop window: our own title bar under the traffic lights.
+pub fn builder() -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
+        .with_title("ackyDevelop")
+        .with_inner_size([1280.0, 840.0])
+        .with_min_inner_size([720.0, 480.0])
+        // macOS: draw our own title bar under the traffic lights.
+        .with_fullsize_content_view(true)
+        .with_titlebar_shown(false)
+        .with_title_shown(false)
+        .with_drag_and_drop(true)
+        .with_icon(crate::icon::window_icon())
 }

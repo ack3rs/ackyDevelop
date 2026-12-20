@@ -11,6 +11,7 @@ pub enum Cmd {
     Settings,
     Quit,
     // File
+    NewWindow,
     NewFile,
     NewTerminal,
     Open,
@@ -116,6 +117,12 @@ use Cmd as C;
 pub const COMMANDS: &[Command] = &[
     c(C::Settings, "app.settings", "Settings…", Some("Cmd+,")),
     c(C::Quit, "app.quit", "Quit ackyDevelop", Some("Cmd+Q")),
+    c(
+        C::NewWindow,
+        "file.new_window",
+        "New Window",
+        Some("Cmd+Shift+N"),
+    ),
     c(C::NewFile, "file.new", "New File", Some("Cmd+N")),
     c(
         C::NewTerminal,
@@ -489,7 +496,7 @@ pub fn available(cmd: Cmd, s: &State) -> Result<(), &'static str> {
     const NO_FILE: &str = "No file open";
     let need = |ok: bool, why: &'static str| if ok { Ok(()) } else { Err(why) };
     match cmd {
-        C::Settings | C::Quit | C::Open | C::Help | C::ReportIssue => Ok(()),
+        C::Settings | C::Quit | C::Open | C::NewWindow | C::Help | C::ReportIssue => Ok(()),
         // Text commands go to whatever has focus (editor, terminal, fields).
         C::Cut | C::Copy | C::Paste | C::SelectAll => Ok(()),
         C::ClearRecent => need(s.recent_projects, "No recent projects"),

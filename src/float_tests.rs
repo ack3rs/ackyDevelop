@@ -433,7 +433,7 @@ fn a_reopened_project_has_its_floating_tabs_docked() {
     h.frame(vec![]);
     assert!(matches!(h.app.win.screen, Screen::Welcome(_)));
     assert!(titles().is_empty(), "windows go with their project");
-    h.app.handle(&ctx, Action::OpenProject(dir));
+    h.app.reopen(&ctx, dir);
     h.frame(vec![]);
     h.frame(vec![]);
     assert!(titles().is_empty());
@@ -636,4 +636,126 @@ fn appearance_theme_rename_reset_and_undo() {
     h.app.settings.appearance.theme = "Default".into();
     h.app.settings.theme_mut().palette = Default::default();
     h.frame(vec![]);
+}
+
+// ---- several windows (#28) ------------------------------------------------
+
+/// Another project, in a folder of its own.
+fn second_project(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("acky-app-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("main.go"), "package main\n").unwrap();
+    dir.canonicalize().unwrap()
+}
+
+fn edit_active(ws: &mut Workspace) {
+    let id = ws.editor.active_doc().unwrap().id;
+    ws.editor.doc_mut(id).unwrap().text.insert_str(0, "// edited\n");
+}
+
+fn title_of(dir: &Path) -> String {
+    format!("{} — ackyDevelop", dir.file_name().unwrap().to_string_lossy())
+}
+
+impl Harness {
+    /// Open a project as the menu or Welcome screen would, from the window
+    /// being drawn (the main one, between frames).
+    fn open_project(&mut self, dir: &Path) {
+        let ctx = self.ctx.clone();
+        self.app.handle(&ctx, Action::OpenProject(dir.to_path_buf()));
+        for _ in 0..3 {
+            self.frame(vec![]);
+        }
+    }
+
+    /// The workspace in another window.
+    fn other_ws(&mut self, i: usize) -> &mut Workspace {
+        match &mut self.app.others[i].screen {
+            Screen::Workspace(ws) => ws,
+            Screen::Welcome(_) => panic!("expected a workspace in window {i}"),
+        }
+    }
+}
+
+#[test]
+fn open_recent_from_a_project_opens_a_new_window() {
+    let mut h = Harness::windowed("mw-open", &[]);
+    let other = second_project("mw-open-b");
+    h.open_project(&other);
+    assert!(titles().contains(&title_of(&other)), "{:?}", titles());
+    let dir = h.dir.clone();
+    assert_eq!(h.ws().project.path, dir, "the first window keeps its project");
+    assert_eq!(h.other_ws(0).project.path, other);
+}
+
+#[test]
+fn a_project_already_open_is_focused_not_opened_twice() {
+    let mut h = Harness::windowed("mw-twice", &[]);
+    let other = second_project("mw-twice-b");
+    h.open_project(&other);
+    h.focus(None);
+    h.open_project(&other);
+    let title = title_of(&other);
+    assert_eq!(titles().iter().filter(|t| **t == title).count(), 1);
+    assert_eq!(h.app.others.len(), 1);
+    assert!(is_focused(&title), "its window comes to the front");
+    // The main window's own project, asked for again, opens nothing either.
+    let dir = h.dir.clone();
+    h.open_project(&dir);
+    assert_eq!(h.app.others.len(), 1);
+}
+
+#[test]
+fn new_window_opens_a_welcome_window() {
+    let mut h = Harness::windowed("mw-new", &[]);
+    h.menu(Cmd::NewWindow);
+    h.frame(vec![]);
+    assert!(titles().contains(&"ackyDevelop".to_owned()), "{:?}", titles());
+    assert!(matches!(h.app.others[0].screen, Screen::Welcome(_)));
+    let dir = h.dir.clone();
+    assert_eq!(h.ws().project.path, dir, "the first window is unchanged");
+}
+
+#[test]
+fn from_welcome_a_project_opens_in_the_same_window() {
+    let mut h = Harness::windowed("mw-welcome", &[]);
+    h.menu(Cmd::NewWindow);
+    h.frame(vec![]);
+    let other = second_project("mw-welcome-b");
+    h.app.others[0].actions.push(Action::OpenProject(other.clone()));
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.app.others.len(), 1, "no third window");
+    assert_eq!(h.other_ws(0).project.path, other);
+    assert!(titles().contains(&title_of(&other)), "{:?}", titles());
+}
+
+#[test]
+fn commands_act_on_the_focused_window_only() {
+    let mut h = Harness::windowed("mw-focus", &[]);
+    let other = second_project("mw-focus-b");
+    h.open_project(&other);
+    let (a, b) = (h.dir.join("main.go"), other.join("main.go"));
+    h.other_ws(0).editor.open(&b);
+    edit_active(h.ws());
+    edit_active(h.other_ws(0));
+    h.focus(Some(&title_of(&other)));
+    h.menu(Cmd::Save);
+    h.frame(vec![]);
+    assert_eq!(fs::read_to_string(&b).unwrap(), "// edited\npackage main\n");
+    assert_eq!(fs::read_to_string(&a).unwrap(), "package main\n", "not the other window's");
+}
+
+#[test]
+fn a_worktree_opens_in_a_window_of_this_app() {
+    let mut h = Harness::windowed("mw-worktree", &[]);
+    let tree = second_project("mw-worktree-b");
+    h.ws().open_elsewhere = Some(tree.clone());
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.other_ws(0).project.path, tree);
+    assert!(titles().contains(&title_of(&tree)), "{:?}", titles());
 }
