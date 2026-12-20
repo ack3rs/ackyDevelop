@@ -187,10 +187,108 @@ pub struct ViewState {
 
 /// The text's right-click menu: the word clicked on, for Definition, and
 /// what to watch while debugging.
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 struct Menu {
     definition: Option<usize>,
     watch: Option<String>,
+    /// In Go: what gopls was asked about the word.
+    lookup: Option<Lookup>,
+}
+
+/// The word's definition and usages, from gopls.
+struct Lookup {
+    gopls: crate::lsp::Gopls,
+    definition: Option<u64>,
+    usages: Option<u64>,
+    /// The clicked word, in chars.
+    word: std::ops::Range<usize>,
+    /// gopls says the word is where it's defined.
+    is_definition: bool,
+    /// None while gopls looks: each place, labelled and with its code.
+    found: Option<Vec<Usage>>,
+}
+
+struct Usage {
+    at: crate::lsp::Location,
+    /// `main.go:6`.
+    place: String,
+    code: String,
+}
+
+impl Lookup {
+    fn ask(
+        gopls: &crate::lsp::Gopls,
+        path: &std::path::Path,
+        core: &EditorCore,
+        at: usize,
+    ) -> Self {
+        let (version, rope) = (core.buffer.version(), core.buffer.rope());
+        Self {
+            gopls: gopls.clone(),
+            definition: Some(gopls.definition(path, version, rope, at)),
+            usages: Some(gopls.references(path, version, rope, at)),
+            word: selection::word_at(&core.buffer, at),
+            is_definition: false,
+            found: None,
+        }
+    }
+
+    /// Take in what gopls has answered.
+    fn poll(
+        &mut self,
+        core: &EditorCore,
+        path: Option<&std::path::Path>,
+        root: Option<&std::path::Path>,
+    ) {
+        use crate::lsp::Answer;
+        if let Some(ticket) = self.definition
+            && let Answer::Ready(found) = self.gopls.definition_answer(ticket)
+        {
+            self.definition = None;
+            self.is_definition = found.is_some_and(|loc| {
+                path == Some(loc.path.as_path())
+                    && self.word.contains(&crate::lsp::offset(
+                        core.buffer.rope(),
+                        loc.line,
+                        loc.column,
+                    ))
+            });
+        }
+        if let Some(ticket) = self.usages
+            && let Answer::Ready(found) = self.gopls.references_answer(ticket)
+        {
+            self.usages = None;
+            let mut files: std::collections::HashMap<std::path::PathBuf, Vec<String>> =
+                Default::default();
+            let usages = found.into_iter().map(|at| {
+                let code = if path == Some(at.path.as_path()) {
+                    core.buffer.line_text(at.line)
+                } else {
+                    files
+                        .entry(at.path.clone())
+                        .or_insert_with(|| {
+                            std::fs::read_to_string(&at.path)
+                                .map(|t| t.lines().map(str::to_owned).collect())
+                                .unwrap_or_default()
+                        })
+                        .get(at.line)
+                        .cloned()
+                        .unwrap_or_default()
+                };
+                let name = root
+                    .and_then(|r| at.path.strip_prefix(r).ok())
+                    .unwrap_or(&at.path)
+                    .to_string_lossy()
+                    .into_owned();
+                Usage {
+                    place: format!("{name}:{}", at.line + 1),
+                    code: code.trim().chars().take(60).collect(),
+                    at,
+                }
+            });
+            self.found = Some(usages.collect());
+        }
+    }
 }
 
 impl ViewState {
@@ -224,6 +322,8 @@ pub struct Output {
     pub breakpoint: Option<usize>,
     /// The right-click menu asked to watch this.
     pub watch: Option<String>,
+    /// A usage chosen in the right-click menu, to open.
+    pub open: Option<crate::lsp::Location>,
     /// A click on a `LINK:` comment's destination (#58): its line and text.
     pub link: Option<(usize, String)>,
 }
@@ -298,6 +398,7 @@ pub fn show(
     let mut definition = None;
     let mut breakpoint = None;
     let mut watch = None;
+    let mut open = None;
     let mut link = None;
     let now = ui.input(|i| i.time);
     let scroll = if wrap {
@@ -551,18 +652,55 @@ pub fn show(
                                 chosen.or_else(|| selection::variable_at(&core.buffer, at))
                             })
                             .flatten();
-                        (definition.is_some() || watch.is_some())
-                            .then_some(Menu { definition, watch })
+                        let lookup = match (&view.gopls, &view.path, definition) {
+                            (Some(gopls), Some(path), Some(at)) => {
+                                Some(Lookup::ask(gopls, path, core, at))
+                            }
+                            _ => None,
+                        };
+                        (definition.is_some() || watch.is_some()).then_some(Menu {
+                            definition,
+                            watch,
+                            lookup,
+                        })
                     });
             }
-            if let Some(menu) = view.menu.clone() {
+            if let Some(mut menu) = view.menu.take() {
+                if let Some(lookup) = &mut menu.lookup {
+                    lookup.poll(core, view.path.as_deref(), view.root.as_deref());
+                }
                 response.context_menu(|ui| {
-                    if let Some(at) = menu.definition
-                        && ui.button("Definition").clicked()
-                    {
-                        core.set_cursor(Selection::cursor(at), false);
-                        definition = Some(at);
-                        ui.close();
+                    if let Some(at) = menu.definition {
+                        let here = menu.lookup.as_ref().is_some_and(|l| l.is_definition);
+                        if ui
+                            .add_enabled(!here, egui::Button::new("Definition"))
+                            .on_disabled_hover_text("This is the definition")
+                            .clicked()
+                        {
+                            core.set_cursor(Selection::cursor(at), false);
+                            definition = Some(at);
+                            ui.close();
+                        }
+                    }
+                    if let Some(lookup) = &menu.lookup {
+                        ui.menu_button("Usages", |ui| match &lookup.found {
+                            None => {
+                                ui.add_enabled(false, egui::Button::new("Looking…"));
+                            }
+                            Some(found) if found.is_empty() => {
+                                ui.add_enabled(false, egui::Button::new("No usages"));
+                            }
+                            Some(found) => {
+                                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                                    for usage in found {
+                                        if usage_row(ui, usage).clicked() {
+                                            open = Some(usage.at.clone());
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
+                        });
                     }
                     if let Some(expr) = &menu.watch
                         && ui.button(format!("Add “{expr}” to Watches")).clicked()
@@ -571,6 +709,7 @@ pub fn show(
                         ui.close();
                     }
                 });
+                view.menu = Some(menu);
             }
             if let Some(line) = fold_click {
                 core.toggle_fold(line, lang);
@@ -1246,8 +1385,26 @@ pub fn show(
         definition,
         breakpoint,
         watch,
+        open,
         link,
     }
+}
+
+/// One usage in the right-click menu: where, then its code, dimmed.
+fn usage_row(ui: &mut Ui, usage: &Usage) -> egui::Response {
+    let c = theme::c();
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let mut job = LayoutJob::default();
+    job.append(
+        &usage.place,
+        0.0,
+        TextFormat::simple(font.clone(), ui.visuals().text_color()),
+    );
+    job.append(&usage.code, 12.0, TextFormat::simple(font, c.text_dim));
+    let response = ui.add(egui::Button::new(job).wrap_mode(egui::TextWrapMode::Truncate));
+    let place = usage.place.clone();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &place));
+    response
 }
 
 /// Where the destination of the `LINK:` comment on `line` is, in chars (#58).

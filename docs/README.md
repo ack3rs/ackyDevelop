@@ -272,6 +272,10 @@ it isn't on your PATH or in `~/go/bin`). It gives:
 - **Go to Definition**: right-click a name and choose **Definition**,
   **⌘-click** it, or press **F12** (Go menu, palette). It opens the file at
   the definition.
+- **Usages** (Go): right-click a name and open **Usages** to see every
+  place in the project that uses it, as `file:line` and the code there.
+  Choose one to go to it. On the definition itself, **Definition** is greyed
+  out.
 - **Errors**: errors and warnings for the whole project in the Errors
   tab (grouped by file, errors first; click one to go there), wavy
   underlines in the editor (red errors, orange warnings; hover for the

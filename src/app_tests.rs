@@ -2394,6 +2394,70 @@ fn gopls_completes_jumps_and_reports_problems_in_the_app() {
     assert!(h.ws().gopls.is_none());
 }
 
+#[test]
+fn right_click_on_a_func_greys_definition_and_lists_its_usages() {
+    if crate::lsp::find_gopls("").is_none() {
+        return;
+    }
+    let mut h = Harness::with_files(
+        "gopls-usages",
+        &[
+            ("go.mod", "module example.com/t\n\ngo 1.21\n"),
+            ("main.go", MAIN_GO),
+            (
+                "other.go",
+                "package main\n\nfunc other() {\n\torders(nil, nil)\n}\n",
+            ),
+        ],
+    );
+    h.app.settings.languages.use_gopls = true;
+    let path = h.dir.join("main.go");
+    h.ws().editor.open(&path);
+    let wait = |h: &mut Harness, what: &str, f: &dyn Fn(&mut Harness) -> bool| {
+        let start = std::time::Instant::now();
+        while !f(h) {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(30),
+                "gopls: no {what}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            h.frame(vec![]);
+        }
+    };
+    wait(&mut h, "start", &|h| {
+        h.ws()
+            .gopls
+            .as_ref()
+            .is_some_and(|g| g.status() == Ok(true))
+    });
+    let enabled = |h: &Harness, label: &str| {
+        let id = h.button(label).expect(label);
+        let node = &h.nodes.iter().find(|(i, _)| *i == id).unwrap().1;
+        !node.is_disabled()
+    };
+    // On the func itself: Definition is greyed out.
+    h.right_click("func orders", 6);
+    wait(&mut h, "definition check", &|h| {
+        h.has_button("Definition") && !enabled(h, "Definition")
+    });
+    // Usages lists the calls, in both files.
+    h.click("Usages");
+    wait(&mut h, "usages", &|h| {
+        h.has_button("main.go:6") && h.has_button("other.go:4")
+    });
+    h.click("other.go:4");
+    h.frame(vec![]);
+    assert_eq!(h.active_file(), ("other.go".to_owned(), 4));
+    // On a call: Definition goes to the func.
+    h.right_click("\torders(nil", 2);
+    wait(&mut h, "menu on a call", &|h| h.has_button("Definition"));
+    assert!(enabled(&h, "Definition"));
+    h.click("Definition");
+    wait(&mut h, "definition", &|h| {
+        h.active_file() == ("main.go".to_owned(), 9)
+    });
+}
+
 // ---- Git change markers (#16, #25) ------------------------------------------
 
 const COMMITTED: &str = "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"one\")\n\tfmt.Println(\"two\")\n\tfmt.Println(\"three\")\n}\n";

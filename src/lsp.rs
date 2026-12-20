@@ -82,6 +82,7 @@ enum Pending {
     Initialize,
     Completion(CompletionKey, Rope),
     Definition(u64),
+    References(u64),
 }
 
 #[derive(Default)]
@@ -96,6 +97,7 @@ struct State {
     pending: HashMap<i64, Pending>,
     completion: Option<(CompletionKey, Option<Vec<Completion>>)>,
     definitions: HashMap<u64, Option<Location>>,
+    references: HashMap<u64, Vec<Location>>,
     next_ticket: u64,
     diagnostics: HashMap<PathBuf, Vec<Diagnostic>>,
     /// Bumped whenever diagnostics change.
@@ -358,6 +360,18 @@ fn location(result: &Value) -> Option<Location> {
         line: start.get("line")?.as_u64()? as usize,
         column: start.get("character")?.as_u64()? as usize,
     })
+}
+
+/// Every location in a references answer, by file and line.
+fn locations(result: &Value) -> Vec<Location> {
+    let mut found: Vec<Location> = result
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(location)
+        .collect();
+    found.sort_by(|a, b| (&a.path, a.line, a.column).cmp(&(&b.path, b.line, b.column)));
+    found
 }
 
 fn diagnostics(params: &Value) -> Option<(PathBuf, Vec<Diagnostic>)> {
@@ -648,6 +662,43 @@ impl Gopls {
         ticket
     }
 
+    /// Ask where the thing at `offset` is used, not counting where it's
+    /// declared. Collect the answer with [`Gopls::references_answer`].
+    pub fn references(&self, path: &Path, version: u64, text: &Rope, offset: usize) -> u64 {
+        self.sync(path, version, || text.to_string());
+        let ticket = match self.conn.state.lock() {
+            Ok(mut state) => {
+                state.next_ticket += 1;
+                state.next_ticket
+            }
+            Err(_) => return 0,
+        };
+        let (line, character) = position(text, offset);
+        self.request_raw(
+            "textDocument/references",
+            json!({
+                "textDocument": {"uri": uri(path)},
+                "position": {"line": line, "character": character},
+                "context": {"includeDeclaration": false}
+            }),
+            Pending::References(ticket),
+            false,
+        );
+        ticket
+    }
+
+    /// The answer to a references request: `Waiting`, or every place.
+    pub fn references_answer(&self, ticket: u64) -> Answer<Vec<Location>> {
+        match self.conn.state.lock() {
+            Ok(mut state) => match state.references.remove(&ticket) {
+                Some(found) => Answer::Ready(found),
+                None if state.failed.is_some() => Answer::Ready(Vec::new()),
+                None => Answer::Waiting,
+            },
+            Err(_) => Answer::Ready(Vec::new()),
+        }
+    }
+
     /// The answer to a definition request: `Waiting`, or where (None when
     /// gopls found nothing).
     pub fn definition_answer(&self, ticket: u64) -> Answer<Option<Location>> {
@@ -749,6 +800,9 @@ fn handle(conn: &Conn, msg: Value) {
                 Some(Pending::Definition(ticket)) => {
                     state.definitions.insert(ticket, location(&result));
                 }
+                Some(Pending::References(ticket)) => {
+                    state.references.insert(ticket, locations(&result));
+                }
                 None => {}
             }
         }
@@ -759,6 +813,28 @@ fn handle(conn: &Conn, msg: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn references_parse_sorted_by_file_and_line() {
+        let at = |file: &str, line: u64| {
+            json!({"uri": format!("file:///p/{file}"),
+                   "range": {"start": {"line": line, "character": 2}, "end": {"line": line, "character": 8}}})
+        };
+        let result = json!([at("b.go", 3), at("a.go", 9), at("a.go", 1)]);
+        let found: Vec<_> = locations(&result)
+            .into_iter()
+            .map(|l| (l.path.to_string_lossy().into_owned(), l.line, l.column))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("/p/a.go".into(), 1, 2),
+                ("/p/a.go".into(), 9, 2),
+                ("/p/b.go".into(), 3, 2)
+            ]
+        );
+        assert!(locations(&Value::Null).is_empty(), "none found");
+    }
 
     #[test]
     fn utf16_positions_round_trip() {

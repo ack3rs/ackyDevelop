@@ -672,19 +672,24 @@ impl EditorState {
             crate::lsp::Answer::Ready(found) => {
                 self.pending_definition = None;
                 if let Some(loc) = found {
-                    self.open_at(&loc.path, Some(loc.line));
-                    let active = self.active;
-                    if let Some(doc) = self.docs.get_mut(active)
-                        && doc.path.as_deref() == Some(loc.path.as_path())
-                    {
-                        let rope = doc.core.buffer.rope();
-                        let at = crate::lsp::offset(rope, loc.line, loc.column);
-                        doc.core
-                            .set_cursor(crate::editor::selection::Selection::cursor(at), false);
-                        doc.view.reveal();
-                    }
+                    self.open_location(&loc);
                 }
             }
+        }
+    }
+
+    /// Open a file gopls named, with the caret on the place.
+    fn open_location(&mut self, loc: &crate::lsp::Location) {
+        self.open_at(&loc.path, Some(loc.line));
+        let active = self.active;
+        if let Some(doc) = self.docs.get_mut(active)
+            && doc.path.as_deref() == Some(loc.path.as_path())
+        {
+            let rope = doc.core.buffer.rope();
+            let at = crate::lsp::offset(rope, loc.line, loc.column);
+            doc.core
+                .set_cursor(crate::editor::selection::Selection::cursor(at), false);
+            doc.view.reveal();
         }
     }
 
@@ -1317,6 +1322,9 @@ pub fn show(ui: &mut Ui, state: &mut EditorState, settings: &Settings) -> Option
     }
     if let Some(at) = definition {
         state.go_to_definition_at(at);
+    }
+    if let Some(loc) = output.open {
+        state.open_location(&loc);
     }
 
     if let Some(id) = state.confirm_close
