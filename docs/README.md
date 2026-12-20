@@ -95,11 +95,24 @@ each open folder's arrow to the last thing in it. Files and tabs show
 coloured file-type icons. The macOS menu bar (File, Edit, View, Go, Run,
 Window, Help) lists every command with its shortcut; items that can't run
 yet are greyed out. ⌘S save, ⇧⌘S save as, ⌥⌘S save all, ⌘W close tab,
-⇧⌘W close project, ⌘N new buffer, ⌘1 the Project panel, ⌘2 Bookmarks,
+⇧⌘W close window, ⌘N new buffer, ⌘1 the Project panel, ⌘2 Bookmarks,
 ⌃` Terminal, ⌘= / ⌘- zoom the editor text, ⇧⌘] / ⇧⌘[ next and previous
 tab, ⇧⌘P the command palette, ⇧⌘O go to file. File › Open Recent lists recent projects. The editor colours Go, Go templates,
 HTML, CSS, JavaScript, Markdown, YAML, TOML, Env files and Makefiles. `cargo run -- path/to/file.go` opens the
 file's folder with the file in a tab.
+
+**Several windows.** Each project has a window of its own, all in one app
+with one Dock icon. Open Recent or Open… from a project's window opens the
+project in a new window; from the Welcome screen it opens in that window. A
+project that's already open isn't opened twice: its window comes to the
+front. File › New Window (⇧⌘N) opens a Welcome window. The Window menu lists
+every window, and ⌘\` moves to the next one. File › Close Window (⇧⌘W) or the
+red button closes one window, asking first about its unsaved changes;
+closing the last one leaves the app running with its menu bar, so New
+Window, Open… and Open Recent bring a window back. Quit (⌘Q) closes every
+window: each with unsaved changes asks in turn, and Cancel in any of them
+stops the quit. Close Project (File menu) turns a window back into the
+Welcome screen.
 
 A project reopens where you left it: the same tabs in the same order,
 each at its caret and scroll position, the same active tab, and the same

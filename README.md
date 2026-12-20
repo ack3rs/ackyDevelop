@@ -54,6 +54,8 @@ brew install --cask ack3rs/tap/ackydevelop
 
 ![The Plugin Editor: a list of plugins and a Python script that formats JSON](docs/screenshots/plugin-editor.png)
 
+**Several windows**: a project in each, all in one app with one Dock icon; switch between them from the Window menu.
+
 | Welcome | Git log |
 |---|---|
 | ![Welcome screen of recent projects with badges for problems, uncommitted files, ahead and behind, pull requests and issues](docs/screenshots/welcome.png) | ![Git log in the bottom panel with branch labels on each commit](docs/screenshots/git.png) |
