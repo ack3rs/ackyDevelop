@@ -189,10 +189,68 @@ async fn complete(
     r: &Request,
 ) -> Result<String, String> {
     refuse(r)?;
+    let user = json!({"language":r.language,"path":r.path,"file_header":r.header,"before_caret":r.before,"after_caret":r.after});
+    let content = post(client, config, SYSTEM_PROMPT, &user, 64 * 1024).await?;
+    Ok(clean(&content))
+}
+
+/// Ask once, off the UI thread, with `system` and `user` (sent as JSON), for
+/// a longer answer than a suggestion (AI Comments). `path` is the file, which
+/// is checked like a suggestion's; `code` must not set a secret.
+pub fn ask(
+    config: Suggestions,
+    system: &'static str,
+    path: String,
+    user: Value,
+    code: &str,
+    ctx: egui::Context,
+) -> Receiver<Result<String, String>> {
+    let (out, answer) = mpsc::channel();
+    let checked = refuse(&Request {
+        key: Key {
+            version: 0,
+            caret: 0,
+        },
+        language: String::new(),
+        path,
+        header: String::new(),
+        before: code.to_owned(),
+        after: String::new(),
+    });
+    std::thread::spawn(move || {
+        let result = checked.and_then(|()| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "Could not start the request".to_owned())?;
+            runtime.block_on(async {
+                let client = reqwest::Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .connect_timeout(std::time::Duration::from_secs(5))
+                    .timeout(std::time::Duration::from_secs(90))
+                    .build()
+                    .map_err(|_| "Could not start the request".to_owned())?;
+                post(&client, &config, system, &user, 512 * 1024).await
+            })
+        });
+        let _ = out.send(result);
+        ctx.request_repaint();
+    });
+    answer
+}
+
+/// POST one chat request and return the answer's text.
+async fn post(
+    client: &reqwest::Client,
+    config: &Suggestions,
+    system: &str,
+    user: &Value,
+    limit: usize,
+) -> Result<String, String> {
     let url = endpoint(&config.endpoint)?;
     let body = json!({"model":config.model.trim(),"stream":false,"messages":[
-        {"role":"system","content":SYSTEM_PROMPT},
-        {"role":"user","content":serde_json::to_string(&json!({"language":r.language,"path":r.path,"file_header":r.header,"before_caret":r.before,"after_caret":r.after})).unwrap()}
+        {"role":"system","content":system},
+        {"role":"user","content":serde_json::to_string(user).unwrap()}
     ]});
     let mut response = client
         .post(url)
@@ -220,8 +278,8 @@ async fn complete(
         .await
         .map_err(|_| "Could not read the suggestion response")?
     {
-        if bytes.len() + chunk.len() > 64 * 1024 {
-            return Err("Suggestion response exceeds 64 KB".into());
+        if bytes.len() + chunk.len() > limit {
+            return Err(format!("The response exceeds {} KB", limit / 1024));
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -232,7 +290,7 @@ async fn complete(
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
         .ok_or("Suggestion endpoint returned no text")?;
-    Ok(clean(content))
+    Ok(content.to_owned())
 }
 fn clean(text: &str) -> String {
     let text = if text.trim_start().starts_with("```") {
@@ -343,6 +401,31 @@ pub mod tests {
         io::{BufRead, Read, Write},
         net::TcpListener,
     };
+
+    #[test]
+    fn a_one_off_ask_never_sends_code_that_sets_a_secret_or_a_secret_file() {
+        let config = Suggestions {
+            enabled: true,
+            endpoint: "http://127.0.0.1:9/v1".into(),
+            model: "m".into(),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let code = "deploy() {\n  export API_TOKEN=hunter2\n}";
+        let answer = ask(
+            config.clone(),
+            "s",
+            "main.go".into(),
+            json!({}),
+            code,
+            ctx.clone(),
+        );
+        let error = answer.recv().unwrap().unwrap_err();
+        assert!(error.contains("sets a key or password"), "{error}");
+        let answer = ask(config, "s", ".env".into(), json!({}), "A=1", ctx);
+        let error = answer.recv().unwrap().unwrap_err();
+        assert!(error.contains("secrets"), "{error}");
+    }
 
     /// A real HTTP endpoint that records the wire request without printing it.
     pub fn mock() -> (String, Receiver<Value>, std::thread::JoinHandle<()>) {

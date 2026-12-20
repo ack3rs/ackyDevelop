@@ -30,6 +30,8 @@ struct Harness {
     nodes: Vec<(accesskit::NodeId, accesskit::Node)>,
     /// Window commands the app sent in the last frame.
     commands: Vec<ViewportCommand>,
+    /// Text copied to the clipboard, ever.
+    copied: Vec<String>,
 }
 
 impl Drop for Harness {
@@ -70,6 +72,7 @@ impl Harness {
             time: 0.0,
             nodes: Vec::new(),
             commands: Vec::new(),
+            copied: Vec::new(),
         };
         let dir = h.dir.clone();
         h.app
@@ -118,6 +121,11 @@ impl Harness {
             .as_ref()
             .map(|u| u.nodes.clone())
             .unwrap_or_default();
+        for command in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = command {
+                self.copied.push(text.clone());
+            }
+        }
         self.commands = out
             .viewport_output
             .get(&ViewportId::ROOT)
@@ -2271,6 +2279,89 @@ fn right_click_definition_jumps_like_command_click() {
     h.frame(vec![]);
     h.frame(vec![]);
     assert_eq!(h.active_file(), ("site.css".to_owned(), 2));
+}
+
+const COMMENT_ME: &str = "package main\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n";
+
+fn ai_settings(h: &mut Harness, endpoint: &str) {
+    let s = &mut h.app.settings.suggestions;
+    s.enabled = true;
+    s.automatic = false;
+    s.endpoint = endpoint.to_owned();
+    s.api_key = "fixture-key".into();
+    s.model = "fixture-model".into();
+}
+
+#[test]
+fn select_function_selects_and_copies_the_function() {
+    let mut h = Harness::with_files("menu-select-func", &[("add.go", COMMENT_ME)]);
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("\treturn", 3);
+    h.click("Select Function");
+    h.frame(vec![]);
+    let func = "func Add(a, b int) int {\n\treturn a + b\n}";
+    assert_eq!(h.ws().editor.active_doc().unwrap().selected_text(), func);
+    assert_eq!(h.copied.last().map(String::as_str), Some(func));
+    // Outside a function it's greyed out.
+    h.press(Key::Escape, Modifiers::NONE);
+    h.right_click("package", 3);
+    let id = h.button("Select Function").expect("in the menu");
+    assert!(h.nodes.iter().any(|(i, n)| *i == id && n.is_disabled()));
+}
+
+#[test]
+fn ai_comments_is_greyed_out_without_code_suggestions() {
+    let mut h = Harness::with_files("menu-ai-off", &[("add.go", COMMENT_ME)]);
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("\treturn", 3);
+    let id = h.button("AI Comments").expect("in the menu");
+    assert!(h.nodes.iter().any(|(i, n)| *i == id && n.is_disabled()));
+}
+
+#[test]
+fn ai_comments_adds_comments_to_the_function_as_one_undo_step() {
+    let answer = "// Add returns the sum of a and b.\nfunc Add(a, b int) int {\n\t// Plain addition.\n\treturn a + b\n}";
+    let (endpoint, wire, server) = crate::suggestions::tests::mock_reply(answer);
+    let mut h = Harness::with_files("menu-ai-on", &[("add.go", COMMENT_ME)]);
+    ai_settings(&mut h, &endpoint);
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("\treturn", 3);
+    h.click("AI Comments");
+    h.until("the comments", |h| {
+        h.doc_text().contains("// Plain addition.")
+    });
+    assert_eq!(h.doc_text(), format!("package main\n\n{answer}\n"));
+    let sent = wire.recv().unwrap();
+    let user = sent["messages"][1]["content"].as_str().unwrap();
+    assert!(user.contains("func Add(a, b int) int"), "{user}");
+    assert!(!user.contains("package main"), "only the function: {user}");
+    server.join().unwrap();
+    h.menu(Cmd::Undo);
+    assert_eq!(h.doc_text(), COMMENT_ME);
+}
+
+#[test]
+fn ai_comments_that_change_the_code_are_refused() {
+    let answer = "// Add adds.\nfunc Add(a, b int) int {\n\treturn b + a\n}";
+    let (endpoint, _wire, server) = crate::suggestions::tests::mock_reply(answer);
+    let mut h = Harness::with_files("menu-ai-bad", &[("add.go", COMMENT_ME)]);
+    ai_settings(&mut h, &endpoint);
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("\treturn", 3);
+    h.click("AI Comments");
+    h.until("the refusal", |h| {
+        h.ws().toasts.list.iter().any(|t| t.title == "AI Comments")
+    });
+    server.join().unwrap();
+    assert_eq!(h.doc_text(), COMMENT_ME);
 }
 
 #[test]

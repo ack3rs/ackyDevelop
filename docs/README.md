@@ -276,6 +276,16 @@ it isn't on your PATH or in `~/go/bin`). It gives:
   place in the project that uses it, as `file:line` and the code there.
   Choose one to go to it. On the definition itself, **Definition** is greyed
   out.
+- **Select Function**: right-click inside a function (Go, JavaScript,
+  Python, shell) to select the whole function and copy it to the clipboard.
+- **AI Comments**: right-click inside a function to have the Code
+  Suggestions model add a comment above its signature and short comments
+  in its body. It's greyed out until Code Suggestions is on, with an
+  endpoint and model, in Settings. Only the function (and any comment above
+  it) is sent, with the same checks as suggestions: never for `.env` or key
+  files, never for code that sets a key or password. The answer is used
+  only if it adds whole comment lines and leaves every line of code exactly
+  as it was; one undo (⌘Z) takes the comments out again.
 - **Errors**: errors and warnings for the whole project in the Errors
   tab (grouped by file, errors first; click one to go there), wavy
   underlines in the editor (red errors, orange warnings; hover for the

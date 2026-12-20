@@ -3,6 +3,7 @@
 //! [`EditorCore`] owns the text, selections, row layout and undo history.
 //! Only [`view`] depends on egui.
 
+pub mod ai_comments;
 pub mod breakpoints;
 pub mod buffer;
 pub mod changes;
@@ -198,6 +199,15 @@ impl EditorCore {
     fn reveal(&mut self, offset: usize) {
         let line = self.buffer.line_of(offset.min(self.buffer.len_chars()));
         while self.folds.reveal(line) {}
+    }
+
+    /// The function or method around char `at`, in chars (Select Function).
+    pub fn function_at(
+        &mut self,
+        lang: crate::highlight::Lang,
+        at: usize,
+    ) -> Option<std::ops::Range<usize>> {
+        self.syntax.function_at(&self.buffer, lang, at)
     }
 
     /// Foldable regions in the current text.

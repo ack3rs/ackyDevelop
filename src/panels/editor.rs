@@ -241,6 +241,11 @@ impl Doc {
         }
     }
 
+    /// What AI Comments did since last asked.
+    pub fn take_ai_notes(&mut self) -> Vec<crate::editor::view::AiNote> {
+        std::mem::take(&mut self.view.ai_notes)
+    }
+
     pub fn take_suggestion_error(&mut self) -> Option<String> {
         self.view.inline.take_error()
     }
@@ -365,6 +370,12 @@ impl Doc {
 
     /// Select `range` and scroll it into view, leaving keyboard focus
     /// where it is (the find field keeps it).
+    /// The main selection's text.
+    #[cfg(test)]
+    pub fn selected_text(&self) -> String {
+        self.core.buffer.slice(self.core.primary().range())
+    }
+
     pub fn select_and_show(&mut self, range: std::ops::Range<usize>) {
         self.core.select(range);
         self.view.scroll_to_cursor();

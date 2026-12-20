@@ -180,6 +180,10 @@ pub struct ViewState {
     pub debugging: bool,
     /// What the right-click menu offers.
     menu: Option<Menu>,
+    /// AI Comments being written.
+    ai: Option<AiJob>,
+    /// What AI Comments did, for the app to show.
+    pub ai_notes: Vec<AiNote>,
     /// The mouse went down on something in the gutter or on a popup: until
     /// the next press it doesn't select text or open links.
     gutter_press: bool,
@@ -190,6 +194,8 @@ pub struct ViewState {
 #[derive(Default)]
 struct Menu {
     definition: Option<usize>,
+    /// The function clicked in, in chars.
+    function: Option<std::ops::Range<usize>>,
     watch: Option<String>,
     /// In Go: what gopls was asked about the word.
     lookup: Option<Lookup>,
@@ -291,7 +297,176 @@ impl Lookup {
     }
 }
 
+/// AI Comments asked for: where, and what was there.
+struct AiJob {
+    answer: std::sync::mpsc::Receiver<Result<String, String>>,
+    range: std::ops::Range<usize>,
+    original: String,
+    prefix: &'static str,
+    name: String,
+}
+
+/// What AI Comments says, as a toast.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AiNote {
+    Started(String),
+    Done(String),
+    Failed(String),
+}
+
+/// The right-click menu for char `at`.
+fn menu_at(core: &mut EditorCore, view: &ViewState, lang: Lang, at: usize) -> Menu {
+    let definition = core
+        .buffer
+        .char_at(at)
+        .filter(|c| super::buffer::is_word_char(*c))
+        .map(|_| at);
+    let watch = (view.debugging && lang == Lang::Go)
+        .then(|| {
+            // The selection if it's on it: `len(items)`.
+            let chosen = core.selections.iter().map(|s| s.range());
+            let chosen = chosen.filter(|r| r.contains(&at)).find_map(|r| {
+                let text: String = r.filter_map(|i| core.buffer.char_at(i)).take(81).collect();
+                let text = text.trim().to_owned();
+                (!text.is_empty() && text.chars().count() <= 80 && !text.contains('\n'))
+                    .then_some(text)
+            });
+            chosen.or_else(|| selection::variable_at(&core.buffer, at))
+        })
+        .flatten();
+    let lookup = match (&view.gopls, &view.path, definition) {
+        (Some(gopls), Some(path), Some(at)) => Some(Lookup::ask(gopls, path, core, at)),
+        _ => None,
+    };
+    Menu {
+        definition,
+        function: core.function_at(lang, at),
+        watch,
+        lookup,
+    }
+}
+
+/// Why AI Comments can't run from this menu, or None when it can.
+fn ai_comments_blocked(view: &ViewState, menu: &Menu) -> Option<&'static str> {
+    let config = view.inline.config();
+    if !config.enabled || config.endpoint.trim().is_empty() || config.model.trim().is_empty() {
+        Some("Turn on Code Suggestions in Settings to use AI")
+    } else if view.ai.is_some() {
+        Some("Already writing comments")
+    } else if menu.function.is_none() {
+        Some("Right-click inside a function")
+    } else {
+        None
+    }
+}
+
+/// More room around the right-click menu's items.
+fn roomy(ui: &mut Ui) {
+    ui.set_min_width(210.0);
+    let spacing = ui.spacing_mut();
+    spacing.button_padding = vec2(12.0, 6.0);
+    spacing.item_spacing.y = 3.0;
+}
+
 impl ViewState {
+    /// Ask the model to comment the function at `function`.
+    fn ask_ai_comments(
+        &mut self,
+        core: &EditorCore,
+        lang: Lang,
+        function: std::ops::Range<usize>,
+        ctx: &egui::Context,
+    ) {
+        let Some(prefix) = super::ai_comments::comment_prefix(lang) else {
+            return;
+        };
+        let range = super::ai_comments::with_comment_above(&core.buffer, function.clone(), prefix);
+        let original = core.buffer.slice(range.clone());
+        let path = match (&self.path, &self.root) {
+            (Some(p), Some(r)) => p
+                .strip_prefix(r)
+                .unwrap_or(p)
+                .to_string_lossy()
+                .into_owned(),
+            (Some(p), None) => p.to_string_lossy().into_owned(),
+            _ => String::new(),
+        };
+        let header = core.buffer.line_text(core.buffer.line_of(function.start));
+        let name: String = header
+            .trim()
+            .trim_end_matches(['{', ':'])
+            .trim_end()
+            .chars()
+            .take(60)
+            .collect();
+        let user = serde_json::json!({
+            "language": format!("{lang:?}").to_lowercase(),
+            "path": path,
+            "comment_prefix": prefix,
+            "function": original,
+        });
+        let answer = crate::suggestions::ask(
+            self.inline.config().clone(),
+            super::ai_comments::SYSTEM_PROMPT,
+            path,
+            user,
+            &original,
+            ctx.clone(),
+        );
+        self.ai_notes.push(AiNote::Started(name.clone()));
+        self.ai = Some(AiJob {
+            answer,
+            range,
+            original,
+            prefix,
+            name,
+        });
+    }
+
+    /// Put in the comments the model wrote, if they only add comments and
+    /// the function is still as it was.
+    /// True when the text changed.
+    fn poll_ai_comments(&mut self, core: &mut EditorCore) -> bool {
+        let Some(job) = &self.ai else {
+            return false;
+        };
+        let Ok(answer) = job.answer.try_recv() else {
+            return false;
+        };
+        let job = self.ai.take().expect("checked above");
+        let checked = answer
+            .and_then(|a| super::ai_comments::check(&job.original, &a, job.prefix))
+            .and_then(|text| {
+                let range = if core.buffer.slice(job.range.clone()) == job.original {
+                    job.range.clone()
+                } else {
+                    let all = core.buffer.rope().to_string();
+                    let byte = all.find(&job.original).ok_or(
+                        "The function changed while the comments were written, so nothing was changed",
+                    )?;
+                    let start = all[..byte].chars().count();
+                    start..start + job.original.chars().count()
+                };
+                Ok((range, text))
+            });
+        match checked {
+            Ok((range, text)) => {
+                let added = text.lines().count() - job.original.lines().count();
+                core.replace_ranges(&[(range, text)], None);
+                self.ai_notes.push(AiNote::Done(format!(
+                    "Added {added} comment line{} to {}. Undo (⌘Z) takes them out.",
+                    if added == 1 { "" } else { "s" },
+                    job.name
+                )));
+                true
+            }
+            Err(e) => {
+                self.ai_notes.push(AiNote::Failed(e));
+                false
+            }
+        }
+    }
+
     /// Scroll the main caret into view and focus the editor next frame.
     pub fn reveal(&mut self) {
         self.reveal_cursor = true;
@@ -620,93 +795,95 @@ pub fn show(
                 view.gutter_press = true;
             }
             if response.secondary_clicked() {
-                view.menu = response
+                let at = response
                     .interact_pointer_pos()
                     .filter(|p| p.x >= text_left)
                     .and_then(|p| {
                         let index = (((p.y - origin.y) / rh).floor().max(0.0) as usize).min(rows - 1);
                         let row = core.layout.row(&core.buffer, index);
                         let cell = ((p.x - text_left) / cw) as usize;
-                        if cell >= row.cell(&core.buffer, row.chars.end, tab) {
-                            return None;
-                        }
-                        let at = row.hit(&core.buffer, cell, tab).head;
-                        let definition = core
-                            .buffer
-                            .char_at(at)
-                            .filter(|c| super::buffer::is_word_char(*c))
-                            .map(|_| at);
-                        let watch = (view.debugging && lang == Lang::Go)
-                            .then(|| {
-                                // The selection if it's on it: `len(items)`.
-                                let chosen = core.selections.iter().map(|s| s.range());
-                                let chosen = chosen.filter(|r| r.contains(&at)).find_map(|r| {
-                                    let text: String =
-                                        r.filter_map(|i| core.buffer.char_at(i)).take(81).collect();
-                                    let text = text.trim().to_owned();
-                                    (!text.is_empty()
-                                        && text.chars().count() <= 80
-                                        && !text.contains('\n'))
-                                    .then_some(text)
-                                });
-                                chosen.or_else(|| selection::variable_at(&core.buffer, at))
-                            })
-                            .flatten();
-                        let lookup = match (&view.gopls, &view.path, definition) {
-                            (Some(gopls), Some(path), Some(at)) => {
-                                Some(Lookup::ask(gopls, path, core, at))
-                            }
-                            _ => None,
-                        };
-                        (definition.is_some() || watch.is_some()).then_some(Menu {
-                            definition,
-                            watch,
-                            lookup,
-                        })
+                        (cell < row.cell(&core.buffer, row.chars.end, tab))
+                            .then(|| row.hit(&core.buffer, cell, tab).head)
                     });
+                view.menu = at.map(|at| menu_at(core, view, lang, at));
             }
+            changed |= view.poll_ai_comments(core);
             if let Some(mut menu) = view.menu.take() {
                 if let Some(lookup) = &mut menu.lookup {
                     lookup.poll(core, view.path.as_deref(), view.root.as_deref());
                 }
                 response.context_menu(|ui| {
-                    if let Some(at) = menu.definition {
-                        let here = menu.lookup.as_ref().is_some_and(|l| l.is_definition);
-                        if ui
-                            .add_enabled(!here, egui::Button::new("Definition"))
-                            .on_disabled_hover_text("This is the definition")
-                            .clicked()
-                        {
-                            core.set_cursor(Selection::cursor(at), false);
-                            definition = Some(at);
-                            ui.close();
-                        }
+                    roomy(ui);
+                    let here = menu.lookup.as_ref().is_some_and(|l| l.is_definition);
+                    if ui
+                        .add_enabled(
+                            menu.definition.is_some() && !here,
+                            egui::Button::new("Definition"),
+                        )
+                        .on_disabled_hover_text(if here {
+                            "This is the definition"
+                        } else {
+                            "Right-click a name"
+                        })
+                        .clicked()
+                        && let Some(at) = menu.definition
+                    {
+                        core.set_cursor(Selection::cursor(at), false);
+                        definition = Some(at);
+                        ui.close();
                     }
                     if let Some(lookup) = &menu.lookup {
-                        ui.menu_button("Usages", |ui| match &lookup.found {
-                            None => {
-                                ui.add_enabled(false, egui::Button::new("Looking…"));
-                            }
-                            Some(found) if found.is_empty() => {
-                                ui.add_enabled(false, egui::Button::new("No usages"));
-                            }
-                            Some(found) => {
-                                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                                    for usage in found {
-                                        if usage_row(ui, usage).clicked() {
-                                            open = Some(usage.at.clone());
-                                            ui.close();
+                        ui.menu_button("Usages", |ui| {
+                            roomy(ui);
+                            match &lookup.found {
+                                None => {
+                                    ui.add_enabled(false, egui::Button::new("Looking…"));
+                                }
+                                Some(found) if found.is_empty() => {
+                                    ui.add_enabled(false, egui::Button::new("No usages"));
+                                }
+                                Some(found) => {
+                                    egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                                        for usage in found {
+                                            if usage_row(ui, usage).clicked() {
+                                                open = Some(usage.at.clone());
+                                                ui.close();
+                                            }
                                         }
-                                    }
-                                });
+                                    });
+                                }
                             }
                         });
                     }
-                    if let Some(expr) = &menu.watch
-                        && ui.button(format!("Add “{expr}” to Watches")).clicked()
+                    ui.separator();
+                    if ui
+                        .add_enabled(menu.function.is_some(), egui::Button::new("Select Function"))
+                        .on_disabled_hover_text("Right-click inside a function")
+                        .clicked()
+                        && let Some(range) = menu.function.clone()
                     {
-                        watch = Some(expr.clone());
+                        ui.ctx().copy_text(core.buffer.slice(range.clone()));
+                        core.select(range);
                         ui.close();
+                    }
+                    let ai = ai_comments_blocked(view, &menu);
+                    let label = if view.ai.is_some() { "AI Comments (writing…)" } else { "AI Comments" };
+                    let mut button = ui.add_enabled(ai.is_none(), egui::Button::new(label));
+                    if let Some(why) = ai {
+                        button = button.on_disabled_hover_text(why);
+                    }
+                    if button.clicked()
+                        && let Some(range) = menu.function.clone()
+                    {
+                        view.ask_ai_comments(core, lang, range, ui.ctx());
+                        ui.close();
+                    }
+                    if let Some(expr) = &menu.watch {
+                        ui.separator();
+                        if ui.button(format!("Add “{expr}” to Watches")).clicked() {
+                            watch = Some(expr.clone());
+                            ui.close();
+                        }
                     }
                 });
                 view.menu = Some(menu);

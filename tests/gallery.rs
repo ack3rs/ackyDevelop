@@ -170,3 +170,20 @@ fn every_page() {
     editor.run("file.close_project");
     shot(&mut editor, "welcome");
 }
+
+#[test]
+#[ignore = "makes pictures: run `make gallery`"]
+fn code_menu() {
+    let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/gallery");
+    std::fs::create_dir_all(&to).unwrap();
+    let mut editor = Editor::start_with("menu", FILES, true, "", |_| {});
+    let mut client = editor.bridge();
+    client
+        .tool("open_file", json!({"path": "main.go", "line": 30}))
+        .unwrap();
+    editor.wait_for("main.go", |s| s.says("Shop sells things."));
+    editor.right_click_code("\tfor i, item", 9);
+    editor.wait_for("the menu", |s| s.has_button("Select Function"));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    editor.picture(&to.join("code-menu.png")).unwrap();
+}

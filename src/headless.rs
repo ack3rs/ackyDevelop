@@ -112,14 +112,35 @@ impl Headless {
                 // Right-click a button, for its context menu (Float, on a
                 // bottom panel tab). AccessKit has no such action, so it's
                 // the pointer, at the middle of the button.
-                let label = given("label")?;
-                let named = |n: &Node| n.label() == Some(label) || n.value() == Some(label);
-                let found = self.nodes.iter().find(|(_, n)| is_button(n) && named(n));
-                let (_, node) = found.ok_or(format!("There's no “{label}” button"))?;
-                let b = node
-                    .bounds()
-                    .ok_or(format!("“{label}” has no place on screen"))?;
-                let pos = pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32);
+                // Or, given `code` and `column`, the code in the editor: the
+                // line starting with `code`, that many characters in.
+                let pos = if let Ok(code) = given("code") {
+                    let column = ask["column"].as_f64().unwrap_or(0.0);
+                    let run = self.nodes.iter().find(|(_, n)| {
+                        n.role() == Role::TextRun && n.value().is_some_and(|v| v.starts_with(code))
+                    });
+                    let (_, node) = run.ok_or(format!("There's no line starting “{code}”"))?;
+                    let b = node.bounds().ok_or("The line has no place on screen")?;
+                    let p = node.character_positions().unwrap_or(&[0.0, 8.0]);
+                    let cell = p
+                        .windows(2)
+                        .map(|w| w[1] - w[0])
+                        .filter(|d| *d > 0.0)
+                        .fold(f32::MAX, f32::min);
+                    pos2(
+                        (b.x0 + (column + 0.3) * f64::from(cell)) as f32,
+                        ((b.y0 + b.y1) / 2.) as f32,
+                    )
+                } else {
+                    let label = given("label")?;
+                    let named = |n: &Node| n.label() == Some(label) || n.value() == Some(label);
+                    let found = self.nodes.iter().find(|(_, n)| is_button(n) && named(n));
+                    let (_, node) = found.ok_or(format!("There's no “{label}” button"))?;
+                    let b = node
+                        .bounds()
+                        .ok_or(format!("“{label}” has no place on screen"))?;
+                    pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32)
+                };
                 for pressed in [true, false] {
                     self.frame(vec![
                         Event::PointerMoved(pos),

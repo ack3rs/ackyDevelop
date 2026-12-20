@@ -184,6 +184,13 @@ impl Editor {
         self.ask(json!({"do": "menu", "label": label})).unwrap();
     }
 
+    /// Right-click the code: the line starting with `code`, `column`
+    /// characters in.
+    pub fn right_click_code(&mut self, code: &str, column: usize) {
+        self.ask(json!({"do": "menu", "code": code, "column": column}))
+            .unwrap();
+    }
+
     /// Type into whatever has the keyboard.
     pub fn type_text(&mut self, text: &str) {
         self.ask(json!({"do": "type", "text": text})).unwrap();

@@ -119,6 +119,35 @@ impl Syntax {
         self.folds.as_ref().map_or(&[], |(_, _, r)| r.as_slice())
     }
 
+    /// The named function or method around char `at`, in chars: the
+    /// outermost one, so a func literal inside a method gives the method.
+    pub fn function_at(&mut self, buf: &Buffer, lang: Lang, at: usize) -> Option<Range<usize>> {
+        let kinds: &[&str] = match lang {
+            Lang::Go => &["function_declaration", "method_declaration"],
+            Lang::JavaScript => &[
+                "function_declaration",
+                "generator_function_declaration",
+                "method_definition",
+            ],
+            Lang::Python | Lang::Shell => &["function_definition"],
+            _ => return None,
+        };
+        let rope = buf.rope();
+        let byte = rope.char_to_byte(at.min(rope.len_chars()));
+        self.update(buf, lang, byte..byte + 1);
+        let root = self.tree.as_ref()?.root_node();
+        let mut node = Some(root.descendant_for_byte_range(byte, byte)?);
+        let mut found = None;
+        while let Some(n) = node {
+            if kinds.contains(&n.kind()) {
+                found = Some(n.byte_range());
+            }
+            node = n.parent();
+        }
+        let range = found?;
+        Some(rope.byte_to_char(range.start)..rope.byte_to_char(range.end))
+    }
+
     pub fn spans(&self) -> &[Span] {
         &self.spans
     }

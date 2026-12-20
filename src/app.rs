@@ -3289,6 +3289,22 @@ fn show_workspace(
                 }
                 None => {}
             }
+            for note in ws
+                .editor
+                .docs
+                .iter_mut()
+                .flat_map(editor::Doc::take_ai_notes)
+            {
+                use crate::editor::view::AiNote;
+                ws.toasts.dismiss_title("AI Comments");
+                match note {
+                    AiNote::Started(name) => ws
+                        .toasts
+                        .success("AI Comments", format!("Writing comments for {name}…")),
+                    AiNote::Done(body) => ws.toasts.success("AI Comments", body),
+                    AiNote::Failed(error) => ws.toasts.error("AI Comments", error),
+                }
+            }
             if !settings.suggestions.enabled {
                 ws.toasts.dismiss_title("Code suggestions");
             } else if let Some(error) = ws

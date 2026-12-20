@@ -883,3 +883,50 @@ fn indent_and_outdent_need_no_selection() {
     e.indent();
     assert_eq!(show(&e), "    a[b]c");
 }
+
+#[test]
+fn the_function_around_a_place_is_found_in_go_js_python_and_shell() {
+    use crate::highlight::Lang;
+    let go = "package main\n\n// Add adds.\nfunc Add(a, b int) int {\n\treturn a + b\n}\n\nfunc (s *S) Run() {\n\tgo func() {}()\n}\n";
+    let mut core = EditorCore::new(go, Config::default());
+    let at = |needle: &str| go.find(needle).unwrap();
+    let text =
+        |core: &mut EditorCore, at: usize| core.function_at(Lang::Go, at).map(|r| go[r].to_owned());
+    assert_eq!(
+        text(&mut core, at("a + b")).as_deref(),
+        Some("func Add(a, b int) int {\n\treturn a + b\n}")
+    );
+    // A func literal inside a method: the method.
+    assert_eq!(
+        text(&mut core, at("go func")).as_deref(),
+        Some("func (s *S) Run() {\n\tgo func() {}()\n}")
+    );
+    assert_eq!(text(&mut core, at("package")), None);
+    assert_eq!(
+        text(&mut core, at("// Add")),
+        None,
+        "the comment is outside"
+    );
+
+    let js = "const x = 1;\nfunction hi(n) {\n  return n;\n}\n";
+    let mut core = EditorCore::new(js, Config::default());
+    let r = core
+        .function_at(Lang::JavaScript, js.find("return").unwrap())
+        .unwrap();
+    assert_eq!(&js[r], "function hi(n) {\n  return n;\n}");
+
+    let py = "import os\n\ndef hi(n):\n    return n\n";
+    let mut core = EditorCore::new(py, Config::default());
+    let r = core
+        .function_at(Lang::Python, py.find("return").unwrap())
+        .unwrap();
+    assert_eq!(&py[r], "def hi(n):\n    return n");
+
+    let sh = "set -e\nhi() {\n  echo hi\n}\n";
+    let mut core = EditorCore::new(sh, Config::default());
+    let r = core
+        .function_at(Lang::Shell, sh.find("echo").unwrap())
+        .unwrap();
+    assert_eq!(&sh[r], "hi() {\n  echo hi\n}");
+    assert_eq!(core.function_at(Lang::Plain, 0), None);
+}

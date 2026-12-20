@@ -28,6 +28,11 @@ impl State {
             self.reported_error = None;
         }
     }
+    /// The settings in use (off for files never sent).
+    pub fn config(&self) -> &Suggestions {
+        &self.config
+    }
+
     pub fn clear(&mut self) {
         if let Some(service) = &self.service {
             service.request(None);
