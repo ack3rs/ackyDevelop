@@ -18,8 +18,12 @@ pub struct AiAnswer {
     pub text: String,
     /// The file it was run in.
     pub path: Option<PathBuf>,
-    /// The code it was sent, to find where Insert below goes.
+    /// The code it was sent, and where it was (chars), to find where
+    /// Insert below goes.
     pub original: String,
+    pub range: std::ops::Range<usize>,
+    /// The file's version when it was sent.
+    pub version: u64,
     /// What was sent: system prompt, user message, everything (for the
     /// secret check) and the file's path from the project.
     pub system: String,

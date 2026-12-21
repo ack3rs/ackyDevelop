@@ -240,6 +240,9 @@ pub struct Sent {
     pub summary: String,
     /// What it works on, for toasts and the AI panel: "func Add(…)".
     pub name: String,
+    /// The buffer's version when it was sent: unchanged, `range` still
+    /// holds the code it was sent.
+    pub version: u64,
 }
 
 /// What `p` sends when run on `target` (the function, the selection or the
@@ -296,6 +299,7 @@ pub fn gather(
             system: p.prompt.clone(),
             summary,
             name,
+            version: buf.version(),
         });
     }
 
@@ -355,6 +359,7 @@ pub fn gather(
         all_text,
         summary,
         name,
+        version: buf.version(),
     })
 }
 

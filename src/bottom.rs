@@ -428,7 +428,7 @@ impl Workspace {
                                 .editor
                                 .docs
                                 .get_mut(active)
-                                .is_some_and(|d| d.insert_below(&a.original, &a.text));
+                                .is_some_and(|d| d.insert_below(&a.original, &a.range, a.version, &a.text));
                             if put {
                                 outcome = Some(Outcome::Editor);
                             } else {

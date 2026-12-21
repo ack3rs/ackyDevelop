@@ -331,15 +331,47 @@ pub enum AiNote {
     Answer(crate::panels::ai_panel::AiAnswer),
 }
 
-/// Put `text` on the lines after `original`, wherever it is now. False when
-/// it can't be found.
-pub fn insert_below(core: &mut EditorCore, original: &str, text: &str) -> bool {
-    let Some(range) = find_again(core, &(0..0), original) else {
-        return false;
-    };
-    let end = core.buffer.line_end(core.buffer.line_of(range.end));
-    core.replace_ranges(&[(end..end, format!("\n{text}"))], None);
-    true
+/// Put `text` on the lines after `original`, found again near `near`. False
+/// when it can't be found.
+pub fn insert_below(
+    core: &mut EditorCore,
+    original: &str,
+    near: &std::ops::Range<usize>,
+    version: u64,
+    text: &str,
+) -> bool {
+    put_answer(core, true, near, version, original, text).is_ok()
+}
+
+/// Put an answer in place of `original` (found again near `was`), or on the
+/// lines after it (`insert`). A whole-line original keeps its line break.
+fn put_answer(
+    core: &mut EditorCore,
+    insert: bool,
+    was: &std::ops::Range<usize>,
+    version: u64,
+    original: &str,
+    answer: &str,
+) -> Result<(), &'static str> {
+    let range = find_again(core, was, version, original)
+        .ok_or("The code changed while the answer was written, so nothing was changed")?;
+    let whole_lines = original.ends_with('\n');
+    if insert {
+        let last = if whole_lines && range.end > range.start {
+            core.buffer.line_of(range.end - 1)
+        } else {
+            core.buffer.line_of(range.end)
+        };
+        let end = core.buffer.line_end(last);
+        core.replace_ranges(&[(end..end, format!("\n{answer}"))], None);
+    } else {
+        let mut text = answer.to_owned();
+        if whole_lines && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        core.replace_ranges(&[(range, text)], None);
+    }
+    Ok(())
 }
 
 /// The right-click menu for char `at`.
@@ -397,21 +429,30 @@ fn prompt_target(
     }
 }
 
-/// Where `original` is now: still at `range`, or found once more after an
-/// edit elsewhere moved it.
+/// Where `original` is now: at `range` if the text hasn't changed since
+/// `version`, or else found once more after an edit moved it. Found more than once, it's None: which copy is
+/// meant can't be told.
 fn find_again(
     core: &EditorCore,
     range: &std::ops::Range<usize>,
+    version: u64,
     original: &str,
 ) -> Option<std::ops::Range<usize>> {
-    if !range.is_empty()
+    if core.buffer.version() == version
         && range.end <= core.buffer.len_chars()
         && core.buffer.slice(range.clone()) == original
     {
         return Some(range.clone());
     }
+    if original.is_empty() {
+        return None;
+    }
     let all = core.buffer.rope().to_string();
-    let byte = all.find(original)?;
+    let mut found = all.match_indices(original).map(|(byte, _)| byte);
+    let byte = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
     let start = all[..byte].chars().count();
     Some(start..start + original.chars().count())
 }
@@ -548,26 +589,19 @@ impl ViewState {
                 false
             }
             Reply::Replace | Reply::Insert => {
-                let Some(range) = find_again(core, &job.sent.range, &job.sent.code) else {
+                let insert = reply == Reply::Insert;
+                if let Err(body) = put_answer(core, insert, &job.sent.range, job.sent.version, &job.sent.code, &code) {
                     self.ai_notes.push(AiNote::Failed {
                         title: title.clone(),
-                        body:
-                            "The code changed while the answer was written, so nothing was changed"
-                                .into(),
+                        body: body.to_owned(),
                     });
                     return false;
-                };
+                }
                 let name = &job.sent.name;
-                if reply == Reply::Replace {
-                    core.replace_ranges(&[(range, code)], None);
-                    done(self, format!("Replaced {name}. Undo (⌘Z) puts it back."));
+                if insert {
+                    done(self, format!("Inserted below {name}. Undo (⌘Z) takes it out."));
                 } else {
-                    let end = core.buffer.line_end(core.buffer.line_of(range.end));
-                    core.replace_ranges(&[(end..end, format!("\n{code}"))], None);
-                    done(
-                        self,
-                        format!("Inserted below {name}. Undo (⌘Z) takes it out."),
-                    );
+                    done(self, format!("Replaced {name}. Undo (⌘Z) puts it back."));
                 }
                 true
             }
@@ -591,6 +625,8 @@ impl ViewState {
                         text: answer.trim().to_owned(),
                         path: self.path.clone(),
                         original: job.sent.code.clone(),
+                    range: job.sent.range.clone(),
+                    version: job.sent.version,
                         system: job.sent.system.clone(),
                         user: job.sent.user.clone(),
                         all_text: job.sent.all_text.clone(),
@@ -610,7 +646,7 @@ impl ViewState {
         };
         let original = &job.sent.code;
         let checked = super::ai_comments::check(original, answer, prefix).and_then(|text| {
-            let range = find_again(core, &job.sent.range, original).ok_or(
+            let range = find_again(core, &job.sent.range, job.sent.version, original).ok_or(
                 "The function changed while the comments were written, so nothing was changed",
             )?;
             Ok((range, text))
@@ -2414,5 +2450,53 @@ mod scroll_bar_tests {
         let scrolling = scroll_bars(true);
         assert!(scrolling.active_handle_opacity > 0.0, "scrolling shows it");
         assert!(scrolling.floating);
+    }
+}
+
+#[cfg(test)]
+mod ai_answers {
+    use super::*;
+
+    fn core(text: &str) -> EditorCore {
+        EditorCore::new(text, Default::default())
+    }
+
+    #[test]
+    fn moved_code_found_once_is_found() {
+        let mut c = core("a\nX\nb\n");
+        let v = c.buffer.version();
+        c.replace_ranges(&[(0..0, "new\n".to_owned())], None);
+        assert_eq!(find_again(&c, &(2..3), v, "X"), Some(6..7));
+    }
+
+    #[test]
+    fn moved_code_found_twice_is_refused_not_guessed() {
+        let mut c = core("a\nX\nb\nX\n");
+        let v = c.buffer.version();
+        c.replace_ranges(&[(0..0, "new\n".to_owned())], None);
+        // The first copy is now where the second was.
+        assert!(put_answer(&mut c, false, &(6..7), v, "X", "Y").is_err());
+        assert_eq!(c.text(), "new\na\nX\nb\nX\n");
+    }
+
+    #[test]
+    fn insert_below_goes_after_the_copy_it_was_sent() {
+        let mut c = core("X\nb\nX\nc\n");
+        let v = c.buffer.version();
+        assert!(insert_below(&mut c, "X", &(4..5), v, "Y"));
+        assert_eq!(c.text(), "X\nb\nX\nY\nc\n");
+    }
+
+    #[test]
+    fn whole_line_selections_keep_their_line_break() {
+        // "b\n" selected as a whole line.
+        let mut c = core("a\nb\nc\n");
+        let v = c.buffer.version();
+        assert!(put_answer(&mut c, false, &(2..4), v, "b\n", "B").is_ok());
+        assert_eq!(c.text(), "a\nB\nc\n");
+        let mut c = core("a\nb\nc\n");
+        let v = c.buffer.version();
+        assert!(put_answer(&mut c, true, &(2..4), v, "b\n", "B").is_ok());
+        assert_eq!(c.text(), "a\nb\nB\nc\n");
     }
 }

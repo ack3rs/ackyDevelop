@@ -271,8 +271,14 @@ impl Doc {
     }
 
     /// Put `text` on the lines after `original` (from the AI panel).
-    pub fn insert_below(&mut self, original: &str, text: &str) -> bool {
-        if !crate::editor::view::insert_below(&mut self.core, original, text) {
+    pub fn insert_below(
+        &mut self,
+        original: &str,
+        near: &std::ops::Range<usize>,
+        version: u64,
+        text: &str,
+    ) -> bool {
+        if !crate::editor::view::insert_below(&mut self.core, original, near, version, text) {
             return false;
         }
         self.text = self.core.text();
