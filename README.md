@@ -54,6 +54,10 @@ brew install --cask ack3rs/tap/ackydevelop
 
 ![The Plugin Editor: a list of plugins and a Python script that formats JSON](docs/screenshots/plugin-editor.png)
 
+**AI prompts**: your own prompts in the editor's right-click AI menu, each saying what code it's sent and whether the answer is shown, replaces the code, goes below it or is copied. `.env` files and keys are never sent.
+
+![Right-click › AI listing AI Comments, Explain, Find Bugs and Tidy Selection](docs/screenshots/ai-menu.png)
+
 **Several windows**: a project in each, all in one app with one Dock icon; switch between them from the Window menu.
 
 | Welcome | Git log |

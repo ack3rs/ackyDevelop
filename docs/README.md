@@ -295,14 +295,34 @@ it isn't on your PATH or in `~/go/bin`). It gives:
   out.
 - **Select Function**: right-click inside a function (Go, JavaScript,
   Python, shell) to select the whole function and copy it to the clipboard.
-- **AI Comments**: right-click inside a function to have the Code
-  Suggestions model add a comment above its signature and short comments
-  in its body. It's greyed out until Code Suggestions is on, with an
-  endpoint and model, in Settings. Only the function (and any comment above
-  it) is sent, with the same checks as suggestions: never for `.env` or key
-  files, never for code that sets a key or password. The answer is used
-  only if it adds whole comment lines and leaves every line of code exactly
-  as it was; one undo (⌘Z) takes the comments out again.
+- **AI prompts**: right-click › **AI** lists your prompts, set up in
+  Settings › **AI Prompts**, using the Code Suggestions model (greyed out
+  until Code Suggestions is on, with an endpoint and model). Each prompt has
+  a title, a description shown on hover, and the prompt itself, and says:
+  - what it **works on**: the function you clicked in, the selection, or
+    the whole file;
+  - what else is **sent**: lines before and after it, the file's imports
+    (Go, JavaScript, Python), or the whole file (up to 200 KB);
+  - what happens to **the answer**: shown in the **AI Answers** tab of the
+    bottom panel (with Copy, Insert below and Ask again), put in place of
+    the code it was sent, inserted on the lines below it, or copied to the
+    clipboard. Replace and Insert are one undo (⌘Z) each, and are refused
+    if the code changed while the answer was written.
+
+  Drag prompts to reorder the menu; **+ New**, **Duplicate** and **Delete**
+  manage them, and the page shows what would be sent for the file in front
+  of you. Prompts live only in your own settings.toml, as `[[ai.prompts]]`.
+  Everything sent has the same checks as suggestions: never `.env` or key
+  files, never code that sets a key or password.
+
+  **AI Comments** is the built-in prompt: it adds a comment above the
+  function's signature and short comments in its body, and its answer is
+  used only if it adds whole comment lines and leaves every line of code
+  exactly as it was. You can change it; **Reset** puts it back.
+
+  ![Right-click › AI with four prompts](screenshots/ai-menu.png)
+
+  ![Settings › AI Prompts with Explain chosen](screenshots/settings-ai-prompts.png)
 - **Errors**: errors and warnings for the whole project in the Errors
   tab (grouped by file, errors first; click one to go there), wavy
   underlines in the editor (red errors, orange warnings; hover for the
