@@ -7439,3 +7439,23 @@ fn ask_again_replaces_the_answer() {
     assert_eq!(h.ws().ai.answers.len(), 1);
     server.join().unwrap();
 }
+
+#[test]
+fn the_ai_prompts_page_reads_the_file_only_when_it_changes() {
+    let mut h = Harness::with_files("ai-preview", &[("add.go", COMMENT_ME)]);
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.app.settings_ui.open = true;
+    h.app.settings_ui.show_pane(settings_window::Pane::AiPrompts);
+    h.frame(vec![]);
+    let stamp = |h: &Harness| h.app.settings_ui.ai_preview.as_ref().map(|p| p.stamp);
+    let first = stamp(&h).expect("a preview of add.go");
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(stamp(&h), Some(first), "nothing changed, nothing read");
+    let active = h.ws().editor.active;
+    h.ws().editor.docs[active].replace_ranges(&[(0..0, "// x\n".to_owned())], None);
+    h.frame(vec![]);
+    assert_ne!(stamp(&h), Some(first), "an edit is read again");
+}

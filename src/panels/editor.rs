@@ -246,10 +246,22 @@ impl Doc {
         self.view.ai_running().map(str::to_owned)
     }
 
+    /// What this tab's preview is made from (see `ai_preview`).
+    pub fn ai_preview_key(&self) -> crate::panels::settings_window::ai_prompts::PreviewKey {
+        let s = self.core.selections.first();
+        (
+            self.id,
+            self.revision,
+            s.map_or(0, |s| s.anchor),
+            s.map_or(0, |s| s.head),
+        )
+    }
+
     /// This tab for Settings › AI Prompts' "Sent for" line (#29).
     pub fn ai_preview(
         &mut self,
         root: &Path,
+        stamp: u64,
     ) -> Option<crate::panels::settings_window::ai_prompts::Preview> {
         let path = self.path.as_ref()?;
         let path = path
@@ -267,6 +279,7 @@ impl Doc {
             lang: self.lang,
             selection,
             function,
+            stamp,
         })
     }
 

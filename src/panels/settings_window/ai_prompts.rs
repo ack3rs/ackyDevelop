@@ -18,6 +18,30 @@ pub struct Preview {
     pub selection: Option<std::ops::Range<usize>>,
     /// The function the caret is in, in chars.
     pub function: Option<std::ops::Range<usize>>,
+    /// Changes with each new state of the file, caret or selection.
+    pub stamp: u64,
+}
+
+/// The tab, its text's revision, and its caret and selection: while these
+/// stay the same, so does its preview.
+pub type PreviewKey = (u64, u64, usize, usize);
+
+/// `sent_for`, worked out again only for a new prompt or file state.
+pub fn cached_sent_for(
+    cache: &mut Option<(u64, Prompt, String)>,
+    p: &Prompt,
+    preview: Option<&Preview>,
+) -> String {
+    let stamp = preview.map_or(0, |f| f.stamp);
+    if let Some((s, q, line)) = cache
+        && *s == stamp
+        && q == p
+    {
+        return line.clone();
+    }
+    let line = sent_for(p, preview);
+    *cache = Some((stamp, p.clone(), line.clone()));
+    line
 }
 
 /// What `p` would send for the file in `preview`, in a line.
@@ -229,7 +253,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
                 ui.vertical(|ui| {
                     // The list's card, the gap, both cards' margins and the scroll bar.
                     ui.set_width((total - 250.0 - 28.0 - 28.0 - 12.0 - 16.0).max(320.0));
-                    form(ui, &mut list[i], state.ai_preview.as_ref());
+                    form(ui, &mut list[i], state.ai_preview.as_ref(), &mut state.ai_sent);
                 });
             });
         }
@@ -256,7 +280,12 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
 }
 
 /// The chosen prompt.
-fn form(ui: &mut Ui, p: &mut Prompt, preview: Option<&Preview>) {
+fn form(
+    ui: &mut Ui,
+    p: &mut Prompt,
+    preview: Option<&Preview>,
+    cache: &mut Option<(u64, Prompt, String)>,
+) {
     let full = ui.available_width();
     heading(ui, "TITLE");
     ui.add(egui::TextEdit::singleline(&mut p.title).desired_width(full));
@@ -335,7 +364,7 @@ fn form(ui: &mut Ui, p: &mut Prompt, preview: Option<&Preview>) {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.label(widgets::dim("Sent for"));
-                ui.label(sent_for(p, preview));
+                ui.label(cached_sent_for(cache, p, preview));
             });
         });
 }
@@ -354,7 +383,25 @@ mod tests {
             lang: crate::highlight::Lang::Go,
             selection: None,
             function: Some(14..GO.len() - 1),
+            stamp: 1,
         }
+    }
+
+    #[test]
+    fn the_sent_for_line_is_worked_out_once_per_file_state() {
+        let mut cache = None;
+        let p = ai_comments();
+        let first = cached_sent_for(&mut cache, &p, Some(&preview()));
+        assert!(first.starts_with("add.go"));
+        // Same file state and prompt: the cached line, not worked out again.
+        cache.as_mut().unwrap().2 = "cached".into();
+        assert_eq!(cached_sent_for(&mut cache, &p, Some(&preview())), "cached");
+        // A new state of the file: worked out again.
+        let newer = Preview {
+            stamp: 2,
+            ..preview()
+        };
+        assert_eq!(cached_sent_for(&mut cache, &p, Some(&newer)), first);
     }
 
     #[test]

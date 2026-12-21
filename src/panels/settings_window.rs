@@ -98,6 +98,10 @@ pub struct SettingsUi {
     ai_selected: usize,
     /// The file in front of you, for AI Prompts' "Sent for" line.
     pub ai_preview: Option<ai_prompts::Preview>,
+    /// What `ai_preview` was made from, so it's made again only on a change.
+    pub ai_preview_key: Option<ai_prompts::PreviewKey>,
+    /// The "Sent for" line last worked out.
+    ai_sent: Option<(u64, crate::ai_prompts::Prompt, String)>,
     models: ModelPicker,
     toasts: super::toasts::Toasts,
     /// Frames drawn since opening; a new window needs a few to appear.
@@ -246,6 +250,8 @@ impl Default for SettingsUi {
             highlight: None,
             ai_selected: 0,
             ai_preview: None,
+            ai_preview_key: None,
+            ai_sent: None,
         }
     }
 }
