@@ -1,6 +1,7 @@
 //! ackyDevelop: a small Rust code editor with an IDE-style islands layout.
 
 mod acknowledgements;
+mod ai_prompts;
 mod app;
 mod bookmarks;
 mod commands;

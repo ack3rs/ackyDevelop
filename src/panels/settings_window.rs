@@ -615,6 +615,7 @@ fn groups<'a>(s: &'a mut Settings, models: &'a mut ModelPicker) -> Vec<Group<'a>
         git,
         suggestions,
         mcp,
+        ai: _,
         suggestion_usage,
         dismissed: _,
         plugins: _,

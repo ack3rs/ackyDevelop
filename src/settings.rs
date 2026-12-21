@@ -37,6 +37,8 @@ pub struct Settings {
     pub git: Git,
     pub suggestions: Suggestions,
     pub mcp: Mcp,
+    /// Your AI prompts (#29), for Right-click › AI.
+    pub ai: crate::ai_prompts::Ai,
     /// Tokens code suggestions have used (kept apart from `suggestions`,
     /// whose changes restart the request service).
     pub suggestion_usage: SuggestionUsage,
@@ -74,6 +76,7 @@ impl Default for Settings {
             approved_plugins: BTreeMap::new(),
             suggestions: Suggestions::default(),
             mcp: Mcp::default(),
+            ai: crate::ai_prompts::Ai::default(),
             themes: BTreeMap::from([(DEFAULT_THEME.to_owned(), Theme::default())]),
             problems: Vec::new(),
         }
