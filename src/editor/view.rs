@@ -505,17 +505,18 @@ fn scroll_bars(recent: bool) -> egui::style::ScrollStyle {
 }
 
 /// More room around the right-click menu's items.
-/// The gutter icon for a line with a `BOOKMARK:` or `TODO:` comment.
+/// The gutter icon for a line with a `BOOKMARK:`, `TODO:` or `LINK:`
+/// comment, as in the Bookmarks panel.
 fn marker_icon(line: &str) -> Option<(&'static str, egui::Color32)> {
     use crate::bookmarks::Kind;
-    if !(line.contains("BOOKMARK:") || line.contains("TODO:")) {
+    if !(line.contains("BOOKMARK:") || line.contains("TODO:") || line.contains("LINK:")) {
         return None;
     }
     let c = theme::c();
     match crate::bookmarks::parse_line(line)?.0 {
         Kind::Bookmark => Some((icon::BOOKMARK_SIMPLE, c.cyan)),
         Kind::Todo => Some((icon::CHECK_SQUARE, c.orange)),
-        Kind::Link => None,
+        Kind::Link => Some((icon::LINK_SIMPLE, c.purple)),
     }
 }
 

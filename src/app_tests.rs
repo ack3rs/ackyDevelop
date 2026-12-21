@@ -3036,7 +3036,7 @@ impl Harness {
 }
 
 #[test]
-fn the_status_bar_ends_in_line_with_the_right_edge_of_the_editor() {
+fn the_status_bar_lines_up_with_the_editors_edges() {
     let mut h = branch_project("status-align");
     h.until("the bookmark scan", |h| h.ws().bookmarks.index.ready);
     h.frame(vec![]);
@@ -3046,17 +3046,21 @@ fn the_status_bar_ends_in_line_with_the_right_edge_of_the_editor() {
             .find(|(_, n)| n.label().is_some_and(f))
             .and_then(|(_, n)| n.bounds())
     };
+    let strip = f64::from(crate::theme::TOOL_STRIP_WIDTH);
+    // The branch ends at the right edge: the window is 1200 wide and the
+    // right-hand icons take the strip's width.
     let branch = bounds(&h, &|l| l.ends_with(" main")).expect("the branch in the status bar");
-    // The counts come last, on the right.
-    let links = bounds(&h, &|l| l.starts_with("Links: ")).expect("the links count");
-    assert!(branch.x1 < links.x0, "the branch comes before the counts");
-    // The harness window is 1200 wide; the right-hand icons take 40.
-    let edge = 1200.0 - f64::from(crate::theme::TOOL_STRIP_WIDTH);
     assert!(
-        (links.x1 - edge).abs() < 1.0,
-        "ends at {} not {edge}",
-        links.x1
+        (branch.x1 - (1200.0 - strip)).abs() < 1.0,
+        "ends at {}",
+        branch.x1
     );
+    // The counts start at the left edge, bookmarks first.
+    let marks = bounds(&h, &|l| l.starts_with("Bookmarks: ")).expect("the bookmarks count");
+    let links = bounds(&h, &|l| l.starts_with("Links: ")).expect("the links count");
+    assert!((marks.x0 - strip).abs() < 4.0, "starts at {}", marks.x0);
+    assert!(marks.x1 < links.x0);
+    assert!(links.x1 < 600.0, "on the left");
 }
 
 #[test]

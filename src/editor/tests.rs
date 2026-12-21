@@ -1027,3 +1027,12 @@ fn a_breakpoint_hides_the_bookmark_icon_on_its_line() {
     let glyphs = painted_glyphs(&mut e, crate::highlight::Lang::Go);
     assert!(!glyphs.iter().any(|(t, _, _)| t == icon::BOOKMARK_SIMPLE));
 }
+
+#[test]
+fn links_show_in_the_gutter_too() {
+    use egui_phosphor::regular as icon;
+    let mut e = ed("// LINK: templates/card.gohtml\nfunc a() {}\n");
+    let glyphs = painted_glyphs(&mut e, crate::highlight::Lang::Go);
+    let link = glyphs.iter().find(|(t, _, _)| t == icon::LINK_SIMPLE);
+    assert_eq!(link.map(|l| l.1), Some(crate::theme::c().purple));
+}

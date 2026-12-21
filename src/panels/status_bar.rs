@@ -35,6 +35,8 @@ pub struct Item {
     pub colour: Option<Color32>,
     /// An icon before the text, in its own colour.
     pub icon: Option<(&'static str, Color32)>,
+    /// At the bar's left end, not with the others on the right.
+    pub left: bool,
 }
 
 impl Item {
@@ -46,6 +48,7 @@ impl Item {
             busy: false,
             colour: None,
             icon: None,
+            left: false,
         }
     }
 
@@ -131,8 +134,8 @@ pub fn items(
     out
 }
 
-/// The project's bookmarks, TODOs and links, each its icon and count:
-/// click one for the Bookmarks panel.
+/// The project's bookmarks, TODOs and links, each its icon and count, at
+/// the left end: click one for the Bookmarks panel.
 pub fn marker_items(counts: [usize; 3]) -> Vec<Item> {
     let c = theme::c();
     [
@@ -144,6 +147,7 @@ pub fn marker_items(counts: [usize; 3]) -> Vec<Item> {
     .zip(counts)
     .map(|((glyph, colour, name), n)| Item {
         icon: Some((glyph, colour)),
+        left: true,
         ..Item::plain(n.to_string(), format!("{name}: {n}")).click(Click::Bookmarks)
     })
     .collect()
@@ -211,68 +215,79 @@ pub fn index_item(index: &crate::index::ProjectIndex) -> Item {
 
 /// Draw the items; returns the one clicked and where it is.
 pub fn show(ui: &mut Ui, items: &[Item]) -> Option<(Click, Rect)> {
-    let c = theme::c();
     let mut clicked = None;
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        // The last item ends in line with the editor's right edge, where
-        // the icons down the right begin.
-        ui.add_space(theme::TOOL_STRIP_WIDTH);
+    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        for item in items.iter().rev() {
-            let colour = item.colour.unwrap_or(c.text_dim);
-            // Just a spinner (AI Comments at work): named by its tip.
-            if item.text.is_empty() {
-                let tip = item.tip.clone();
-                ui.add(egui::Spinner::new().size(10.0).color(colour))
-                    .on_hover_text(&item.tip)
-                    .widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, &tip)
-                    });
-                ui.add_space(6.0);
-                continue;
-            }
-            let small = ui.style().text_styles[&egui::TextStyle::Small].clone();
-            let mut text = egui::text::LayoutJob::default();
-            if let Some((glyph, tint)) = item.icon {
-                let format = egui::TextFormat::simple(small.clone(), tint);
-                text.append(&format!("{glyph} "), 0.0, format);
-            }
-            text.append(&item.text, 0.0, egui::TextFormat::simple(small, colour));
-            let text = egui::WidgetText::from(text);
-            let response = if item.click == Some(Click::Index) {
-                let button = egui::Button::new(text).frame_when_inactive(false).small();
-                egui::containers::menu::MenuButton::from_button(button)
-                    .ui(ui, |ui| ui.label(&item.tip))
-                    .0
-            } else if item.click.is_some() {
-                ui.add(egui::Button::new(text).frame_when_inactive(false).small())
-            } else {
-                ui.add(egui::Label::new(text).sense(Sense::hover()))
-            };
-            if item.busy {
-                ui.add(egui::Spinner::new().size(10.0).color(colour));
-            }
-            let response = response.on_hover_text(&item.tip);
-            if item.icon.is_some() {
-                // Read out by name, not as the icon's character.
-                let tip = item.tip.clone();
-                let role = if item.click.is_some() {
-                    egui::Role::Button
-                } else {
-                    egui::Role::Label
-                };
-                response.widget_info(|| egui::WidgetInfo::labeled(role, true, &tip));
-            }
-            if let Some(click) = item.click
-                && click != Click::Index
-                && response.clicked()
-            {
-                clicked = Some((click, response.rect));
-            }
-            ui.add_space(6.0);
+        // Left items start in line with the editor's left edge, after the
+        // icons down the left.
+        ui.add_space(theme::TOOL_STRIP_WIDTH);
+        for item in items.iter().filter(|i| i.left) {
+            draw(ui, item, &mut clicked);
+            ui.add_space(8.0);
         }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // The last item ends in line with the editor's right edge, where
+            // the icons down the right begin.
+            ui.add_space(theme::TOOL_STRIP_WIDTH);
+            for item in items.iter().rev().filter(|i| !i.left) {
+                draw(ui, item, &mut clicked);
+                ui.add_space(6.0);
+            }
+        });
     });
     clicked
+}
+
+/// One item; `clicked` is set if it was clicked.
+fn draw(ui: &mut Ui, item: &Item, clicked: &mut Option<(Click, Rect)>) {
+    let c = theme::c();
+    let colour = item.colour.unwrap_or(c.text_dim);
+    // Just a spinner (AI Comments at work): named by its tip.
+    if item.text.is_empty() {
+        let tip = item.tip.clone();
+        ui.add(egui::Spinner::new().size(10.0).color(colour))
+            .on_hover_text(&item.tip)
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, &tip));
+        return;
+    }
+    let small = ui.style().text_styles[&egui::TextStyle::Small].clone();
+    let mut text = egui::text::LayoutJob::default();
+    if let Some((glyph, tint)) = item.icon {
+        let format = egui::TextFormat::simple(small.clone(), tint);
+        text.append(&format!("{glyph} "), 0.0, format);
+    }
+    text.append(&item.text, 0.0, egui::TextFormat::simple(small, colour));
+    let text = egui::WidgetText::from(text);
+    let response = if item.click == Some(Click::Index) {
+        let button = egui::Button::new(text).frame_when_inactive(false).small();
+        egui::containers::menu::MenuButton::from_button(button)
+            .ui(ui, |ui| ui.label(&item.tip))
+            .0
+    } else if item.click.is_some() {
+        ui.add(egui::Button::new(text).frame_when_inactive(false).small())
+    } else {
+        ui.add(egui::Label::new(text).sense(Sense::hover()))
+    };
+    if item.busy {
+        ui.add(egui::Spinner::new().size(10.0).color(colour));
+    }
+    let response = response.on_hover_text(&item.tip);
+    if item.icon.is_some() {
+        // Read out by name, not as the icon's character.
+        let tip = item.tip.clone();
+        let role = if item.click.is_some() {
+            egui::Role::Button
+        } else {
+            egui::Role::Label
+        };
+        response.widget_info(|| egui::WidgetInfo::labeled(role, true, &tip));
+    }
+    if let Some(click) = item.click
+        && click != Click::Index
+        && response.clicked()
+    {
+        *clicked = Some((click, response.rect));
+    }
 }
 
 /// The indent menu, above the indent item. Returns the choice (outer None:
