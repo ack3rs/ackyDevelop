@@ -414,7 +414,7 @@ pub mod tests {
         let code = "deploy() {\n  export API_TOKEN=hunter2\n}";
         let answer = ask(
             config.clone(),
-            "s",
+            "s".into(),
             "main.go".into(),
             json!({}),
             code,
@@ -422,7 +422,7 @@ pub mod tests {
         );
         let error = answer.recv().unwrap().unwrap_err();
         assert!(error.contains("sets a key or password"), "{error}");
-        let answer = ask(config, "s", ".env".into(), json!({}), "A=1", ctx);
+        let answer = ask(config, "s".into(), ".env".into(), json!({}), "A=1", ctx);
         let error = answer.recv().unwrap().unwrap_err();
         assert!(error.contains("secrets"), "{error}");
     }
