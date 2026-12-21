@@ -448,7 +448,14 @@ impl Settings {
             take("terminal", "font_size"),
         ];
 
+        // Your AI prompts (#29), one at a time: a mistake in one leaves it
+        // out, never the whole file.
+        let raw_ai = table.remove("ai");
+
         let mut settings: Self = toml::Value::Table(table).try_into()?;
+        if let Some(raw) = raw_ai {
+            settings.ai = crate::ai_prompts::Ai::from_toml(raw, &mut problems);
+        }
         settings.themes.clear();
         match raw_themes {
             Some(toml::Value::Table(themes)) => {

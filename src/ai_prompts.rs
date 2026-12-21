@@ -188,6 +188,38 @@ impl Default for Ai {
     }
 }
 
+impl Ai {
+    /// `[ai]` from settings.toml: a prompt that can't be read is left out
+    /// and named in `problems`.
+    pub fn from_toml(value: toml::Value, problems: &mut Vec<String>) -> Self {
+        let toml::Value::Table(mut table) = value else {
+            problems.push("ai should be a table".to_owned());
+            return Self::default();
+        };
+        let Some(prompts) = table.remove("prompts") else {
+            return Self::default();
+        };
+        let toml::Value::Array(prompts) = prompts else {
+            problems.push("ai.prompts should be a list of [[ai.prompts]]".to_owned());
+            return Self::default();
+        };
+        let prompts = prompts
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, p)| match p.try_into::<Prompt>() {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    let why = e.to_string();
+                    let why = why.lines().next().unwrap_or_default().to_owned();
+                    problems.push(format!("ai.prompts number {} was left out: {why}", i + 1));
+                    None
+                }
+            })
+            .collect();
+        Self { prompts }
+    }
+}
+
 /// The largest file a prompt sends whole.
 const MAX_FILE: usize = 200 * 1024;
 
@@ -423,6 +455,20 @@ mod tests {
         assert_eq!(Settings::default().ai.prompts, vec![ai_comments()]);
         assert_eq!(ai_comments().answer, Reply::Comments);
         assert!(ai_comments().builtin);
+    }
+
+    #[test]
+    fn a_wrongly_typed_prompt_never_resets_settings() {
+        let text = "[editor]\nline_height = 1.7\n\n[[ai.prompts]]\ntitle = \"Good\"\n\n[[ai.prompts]]\ntitle = 3\nbefore = \"20\"\n";
+        let s = Settings::from_toml(text).unwrap();
+        assert_eq!(s.editor.line_height, 1.7);
+        assert_eq!(s.ai.prompts.len(), 1);
+        assert_eq!(s.ai.prompts[0].title, "Good");
+        assert!(
+            s.problems.iter().any(|p| p.contains("ai.prompts")),
+            "{:?}",
+            s.problems
+        );
     }
 
     #[test]
