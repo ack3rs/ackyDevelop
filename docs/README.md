@@ -280,16 +280,34 @@ The token is kept only in your own `settings.toml`, never in `.acky/`.
 
 ## Go, HTML and HTMX
 
+### The right-click menu
+
+Right-click anywhere in the editor: on the code, past the end of a line, or
+on the line numbers. Outside a selection, the caret moves to where you
+clicked first. The menu has:
+
+- **Add Bookmark** and **Add TODO**: a `BOOKMARK:` or `TODO:` comment on a
+  new line above, in the file's own comment style, with the caret ready for
+  its name. It shows in **Bookmarks**.
+- **Cut**, **Copy** (greyed out with nothing selected) and **Paste**.
+- **Go To ›**: **Definition** and **Usages** for the name clicked, then the
+  file's functions and types, as in **Structure**. Choose one to go there.
+- **AI ›**: your AI prompts (below).
+- **Select Function**, and **Add to Watches** while debugging.
+
+![The right-click menu with Go To open](screenshots/code-menu.png)
+
 **Go (gopls).** When you open a Go file, ackyDevelop starts
 [gopls](https://pkg.go.dev/golang.org/x/tools/gopls) for the project
 (Settings › Go, HTML & HTMX › **Use gopls**, on by default; set **gopls path** if
 it isn't on your PATH or in `~/go/bin`). It gives:
 
 - Completions as above.
-- **Go to Definition**: right-click a name and choose **Definition**,
+- **Go to Definition**: right-click a name and choose **Go To ›
+  Definition**,
   **⌘-click** it, or press **⌘I** (Go menu, palette). It opens the file at
   the definition.
-- **Usages** (Go): right-click a name and open **Usages** to see every
+- **Usages** (Go): right-click a name and open **Go To › Usages** to see every
   place in the project that uses it, as `file:line` and the code there.
   Choose one to go to it. On the definition itself, **Definition** is greyed
   out.
