@@ -7233,3 +7233,102 @@ fn a_project_with_no_saved_window_leaves_the_window_alone() {
         ViewportCommand::OuterPosition(_) | ViewportCommand::InnerSize(_)
     )));
 }
+
+/// A harness with add.go open and one prompt, `reply`, set up against a
+/// fake model answering `answer` after `delay`.
+fn prompt_harness(
+    name: &str,
+    reply: crate::ai_prompts::Reply,
+    answer: &str,
+    delay: std::time::Duration,
+) -> (Harness, (std::sync::mpsc::Receiver<serde_json::Value>, std::thread::JoinHandle<()>)) {
+    let (endpoint, wire, server) = crate::suggestions::tests::mock_reply_after(delay, answer);
+    let mut h = Harness::with_files(name, &[("add.go", COMMENT_ME)]);
+    ai_settings(&mut h, &endpoint);
+    h.app.settings.ai.prompts = vec![crate::ai_prompts::Prompt {
+        title: "Rewrite".into(),
+        prompt: "Rewrite it.".into(),
+        answer: reply,
+        ..Default::default()
+    }];
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    (h, (wire, server))
+}
+
+fn run_rewrite(h: &mut Harness) {
+    h.right_click("\treturn", 3);
+    h.click("AI");
+    h.click("Rewrite");
+}
+
+#[test]
+fn replace_puts_the_answer_in_place_as_one_undo() {
+    use crate::ai_prompts::Reply;
+    let answer = "func Add(a, b int) int {\n\treturn b + a\n}";
+    let (mut h, server) = prompt_harness("ai-replace", Reply::Replace, answer, Default::default());
+    run_rewrite(&mut h);
+    h.until("replaced", |h| h.doc_text().contains("b + a"));
+    assert_eq!(h.doc_text(), format!("package main\n\n{answer}\n"));
+    server.1.join().unwrap();
+    h.menu(Cmd::Undo);
+    assert_eq!(h.doc_text(), COMMENT_ME);
+}
+
+#[test]
+fn insert_below_adds_after_the_function() {
+    use crate::ai_prompts::Reply;
+    let answer = "func TestAdd(t *testing.T) {}";
+    let (mut h, server) = prompt_harness("ai-insert", Reply::Insert, answer, Default::default());
+    run_rewrite(&mut h);
+    h.until("inserted", |h| h.doc_text().contains("TestAdd"));
+    assert_eq!(
+        h.doc_text(),
+        format!("package main\n\nfunc Add(a, b int) int {{\n\treturn a + b\n}}\n{answer}\n")
+    );
+    server.1.join().unwrap();
+}
+
+#[test]
+fn insert_below_is_refused_when_the_code_changed() {
+    use crate::ai_prompts::Reply;
+    let (mut h, server) = prompt_harness(
+        "ai-insert-changed",
+        Reply::Insert,
+        "func TestAdd(t *testing.T) {}",
+        std::time::Duration::from_millis(400),
+    );
+    run_rewrite(&mut h);
+    h.caret_after("return a");
+    h.type_text(" + 0");
+    h.until("refused", |h| {
+        h.ws().toasts.list.iter().any(|t| t.title == "Rewrite" && t.body.contains("changed"))
+    });
+    server.1.join().unwrap();
+    assert!(!h.doc_text().contains("TestAdd"));
+    assert!(h.doc_text().contains("return a + 0 + b"));
+}
+
+#[test]
+fn copy_puts_the_answer_on_the_clipboard() {
+    use crate::ai_prompts::Reply;
+    let (mut h, server) = prompt_harness("ai-copy", Reply::Copy, "It adds.", Default::default());
+    run_rewrite(&mut h);
+    h.until("copied", |h| h.copied.iter().any(|c| c == "It adds."));
+    h.frame(vec![]);
+    assert!(h.ws().toasts.list.iter().any(|t| t.body == "Copied the answer to the clipboard"));
+    assert_eq!(h.doc_text(), COMMENT_ME);
+    server.1.join().unwrap();
+}
+
+#[test]
+fn fenced_answers_lose_their_fences_when_replacing() {
+    use crate::ai_prompts::Reply;
+    let answer = "```go\nfunc Add(a, b int) int {\n\treturn b + a\n}\n```";
+    let (mut h, server) = prompt_harness("ai-fences", Reply::Replace, answer, Default::default());
+    run_rewrite(&mut h);
+    h.until("replaced", |h| h.doc_text().contains("b + a"));
+    assert!(!h.doc_text().contains("```"), "{}", h.doc_text());
+    server.1.join().unwrap();
+}

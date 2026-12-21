@@ -488,7 +488,7 @@ impl ViewState {
 
     /// Deal with the answer to the prompt at work, when it has come.
     /// True when the text changed.
-    fn poll_prompt(&mut self, core: &mut EditorCore) -> bool {
+    fn poll_prompt(&mut self, core: &mut EditorCore, ctx: &egui::Context) -> bool {
         let Some(job) = &self.ai else {
             return false;
         };
@@ -504,13 +504,46 @@ impl ViewState {
                 return false;
             }
         };
-        match job.prompt.reply() {
-            crate::ai_prompts::Reply::Comments => self.put_comments(core, &job, &answer),
-            _ => {
-                self.ai_notes.push(AiNote::Done {
-                    title,
-                    body: answer,
-                });
+        use crate::ai_prompts::Reply;
+        let reply = job.prompt.reply();
+        let code = crate::ai_prompts::strip_fences(&answer)
+            .trim_end_matches(['\n', '\r'])
+            .to_owned();
+        let done = |view: &mut Self, body: String| {
+            view.ai_notes.push(AiNote::Done {
+                title: title.clone(),
+                body,
+            });
+        };
+        match reply {
+            Reply::Comments => self.put_comments(core, &job, &answer),
+            Reply::Copy => {
+                ctx.copy_text(answer.trim().to_owned());
+                done(self, "Copied the answer to the clipboard".into());
+                false
+            }
+            Reply::Replace | Reply::Insert => {
+                let Some(range) = find_again(core, &job.sent.range, &job.sent.code) else {
+                    self.ai_notes.push(AiNote::Failed {
+                        title: title.clone(),
+                        body: "The code changed while the answer was written, so nothing was changed"
+                            .into(),
+                    });
+                    return false;
+                };
+                let name = &job.sent.name;
+                if reply == Reply::Replace {
+                    core.replace_ranges(&[(range, code)], None);
+                    done(self, format!("Replaced {name}. Undo (⌘Z) puts it back."));
+                } else {
+                    let end = core.buffer.line_end(core.buffer.line_of(range.end));
+                    core.replace_ranges(&[(end..end, format!("\n{code}"))], None);
+                    done(self, format!("Inserted below {name}. Undo (⌘Z) takes it out."));
+                }
+                true
+            }
+            Reply::Panel => {
+                done(self, answer);
                 false
             }
         }
@@ -920,7 +953,7 @@ pub fn show(
                     });
                 view.menu = at.map(|at| menu_at(core, view, lang, at));
             }
-            changed |= view.poll_prompt(core);
+            changed |= view.poll_prompt(core, ui.ctx());
             if let Some(mut menu) = view.menu.take() {
                 if let Some(lookup) = &mut menu.lookup {
                     lookup.poll(core, view.path.as_deref(), view.root.as_deref());
