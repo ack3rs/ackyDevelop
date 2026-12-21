@@ -404,6 +404,40 @@ impl Workspace {
                     _ => {}
                 }
             }
+            BottomTool::Ai => {
+                use crate::panels::ai_panel::PanelAction;
+                match self.ai.show(ui) {
+                    Some(PanelAction::Copy(i)) => {
+                        ui.ctx().copy_text(self.ai.answers[i].text.clone());
+                        let title = self.ai.answers[i].title.clone();
+                        self.toasts.success(&title, "Copied the answer to the clipboard");
+                    }
+                    Some(PanelAction::InsertBelow(i)) => {
+                        let a = self.ai.answers[i].clone();
+                        if let Some(path) = &a.path {
+                            self.editor.open(path);
+                            let active = self.editor.active;
+                            let put = self
+                                .editor
+                                .docs
+                                .get_mut(active)
+                                .is_some_and(|d| d.insert_below(&a.original, &a.text));
+                            if put {
+                                outcome = Some(Outcome::Editor);
+                            } else {
+                                self.toasts.error(
+                                    &a.title,
+                                    "The code it was sent has changed, so nothing was inserted",
+                                );
+                            }
+                        }
+                    }
+                    Some(PanelAction::AskAgain(i)) => {
+                        self.ai.ask_again(i, settings.suggestions.clone(), ui.ctx());
+                    }
+                    None => {}
+                }
+            }
             BottomTool::Problems => {
                 use crate::panels::problems::{self, Status};
                 let status = if !settings.languages.use_gopls {

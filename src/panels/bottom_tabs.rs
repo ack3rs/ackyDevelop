@@ -38,6 +38,7 @@ pub fn tool_label(tool: BottomTool, errors: usize) -> String {
         BottomTool::Problems => "Errors".to_owned(),
         BottomTool::Git => "Git".to_owned(),
         BottomTool::Debug => "Debug".to_owned(),
+        BottomTool::Ai => "AI Answers".to_owned(),
     }
 }
 

@@ -246,6 +246,17 @@ impl Doc {
         self.view.ai_running().map(str::to_owned)
     }
 
+    /// Put `text` on the lines after `original` (from the AI panel).
+    pub fn insert_below(&mut self, original: &str, text: &str) -> bool {
+        if !crate::editor::view::insert_below(&mut self.core, original, text) {
+            return false;
+        }
+        self.text = self.core.text();
+        self.revision += 1;
+        self.view.scroll_to_cursor();
+        true
+    }
+
     /// What AI prompts did since last asked.
     pub fn take_ai_notes(&mut self) -> Vec<crate::editor::view::AiNote> {
         std::mem::take(&mut self.view.ai_notes)

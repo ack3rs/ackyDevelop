@@ -1,5 +1,6 @@
 //! One module per area of the window.
 
+pub mod ai_panel;
 pub mod bookmarks;
 pub mod bottom_panel;
 pub mod bottom_tabs;

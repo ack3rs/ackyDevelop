@@ -151,6 +151,9 @@ pub enum BottomTool {
     Problems,
     Debug,
     Git,
+    /// Answers from AI prompts (#29). Not in `ALL`: it opens when an
+    /// answer comes.
+    Ai,
 }
 
 impl BottomTool {
@@ -169,12 +172,14 @@ impl BottomTool {
             Self::Problems => icon::WARNING_CIRCLE,
             Self::Debug => icon::BUG,
             Self::Git => icon::GIT_BRANCH,
+            Self::Ai => icon::SPARKLE,
         }
     }
 
     /// Tooltip title; shortcuts come from the command registry.
     pub fn title(self) -> String {
         commands::tooltip(match self {
+            Self::Ai => return "AI Answers".to_owned(),
             Self::Terminal => Cmd::ToggleTerminal,
             Self::Find => Cmd::FindInFiles,
             Self::Problems => Cmd::ToggleProblems,
@@ -306,6 +311,8 @@ pub struct Workspace {
     pub breakpoints: crate::dap::Breakpoints,
     /// Expressions to show at each stop (#60), and as last saved.
     pub watches: crate::panels::debug::Watches,
+    /// Answers from AI prompts (#29).
+    pub ai: crate::panels::ai_panel::AiPanel,
     watches_saved: Vec<String>,
     /// The debug session (#30).
     pub debug: Option<DebugSession>,
@@ -2715,6 +2722,7 @@ impl AckyDevelop {
             toasts: Default::default(),
             breakpoints: crate::dap::load_breakpoints(path),
             watches: crate::panels::debug::Watches::new(crate::dap::load_watches(path)),
+            ai: Default::default(),
             watches_saved: crate::dap::load_watches(path),
             debug: None,
             debug_tab: None,
@@ -3625,7 +3633,15 @@ fn show_workspace(
                         ws.toasts.dismiss_title(&title);
                         ws.toasts.error(&title, body);
                     }
+                    AiNote::Answer(answer) => {
+                        ws.toasts.dismiss_title(&answer.title);
+                        ws.ai.add(answer);
+                        ws.layout.show_bottom(BottomTool::Ai);
+                    }
                 }
+            }
+            if let Some(Err((title, error))) = ws.ai.poll() {
+                ws.toasts.error(&title, error);
             }
             if !settings.suggestions.enabled {
                 ws.toasts.dismiss_title("Code suggestions");

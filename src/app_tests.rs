@@ -7332,3 +7332,75 @@ fn fenced_answers_lose_their_fences_when_replacing() {
     assert!(!h.doc_text().contains("```"), "{}", h.doc_text());
     server.1.join().unwrap();
 }
+
+fn ask_explain(h: &mut Harness) {
+    h.right_click("\treturn", 3);
+    h.click("AI");
+    h.click("Rewrite");
+}
+
+#[test]
+fn a_panel_answer_opens_the_ai_tab() {
+    use crate::ai_prompts::Reply;
+    let (mut h, server) = prompt_harness("ai-panel", Reply::Panel, "It adds a and b.", Default::default());
+    ask_explain(&mut h);
+    h.until("the answer", |h| !h.ws().ai.answers.is_empty());
+    h.frame(vec![]);
+    assert_eq!(h.ws().layout.bottom, Some(BottomTool::Ai));
+    let a = &h.ws().ai.answers[0];
+    assert_eq!(a.title, "Rewrite");
+    assert_eq!(a.text, "It adds a and b.");
+    assert_eq!(a.place, "add.go › func Add(a, b int) int");
+    assert!(h.has_label_text("It adds a and b."));
+    assert_eq!(h.doc_text(), COMMENT_ME);
+    server.1.join().unwrap();
+}
+
+#[test]
+fn newest_answer_first() {
+    use crate::ai_prompts::Reply;
+    let (mut h, server) = prompt_harness("ai-panel-two", Reply::Panel, "First.", Default::default());
+    ask_explain(&mut h);
+    h.until("one", |h| h.ws().ai.answers.len() == 1);
+    server.1.join().unwrap();
+    let (endpoint, _wire, server) = crate::suggestions::tests::mock_reply("Second.");
+    h.app.settings.suggestions.endpoint = endpoint;
+    h.frame(vec![]);
+    ask_explain(&mut h);
+    h.until("two", |h| h.ws().ai.answers.len() == 2);
+    assert_eq!(h.ws().ai.answers[0].text, "Second.");
+    assert_eq!(h.ws().ai.answers[1].text, "First.");
+    server.join().unwrap();
+}
+
+#[test]
+fn insert_below_from_the_panel() {
+    use crate::ai_prompts::Reply;
+    let (mut h, server) = prompt_harness("ai-panel-insert", Reply::Panel, "// Add adds.", Default::default());
+    ask_explain(&mut h);
+    h.until("the answer", |h| !h.ws().ai.answers.is_empty());
+    h.frame(vec![]);
+    h.click("Insert below");
+    h.frame(vec![]);
+    assert_eq!(
+        h.doc_text(),
+        "package main\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n// Add adds.\n"
+    );
+    server.1.join().unwrap();
+}
+
+#[test]
+fn ask_again_replaces_the_answer() {
+    use crate::ai_prompts::Reply;
+    let (mut h, server) = prompt_harness("ai-panel-again", Reply::Panel, "First.", Default::default());
+    ask_explain(&mut h);
+    h.until("the answer", |h| !h.ws().ai.answers.is_empty());
+    server.1.join().unwrap();
+    let (endpoint, _wire, server) = crate::suggestions::tests::mock_reply("Better.");
+    h.app.settings.suggestions.endpoint = endpoint;
+    h.frame(vec![]);
+    h.click("Ask again");
+    h.until("the new answer", |h| h.ws().ai.answers[0].text == "Better.");
+    assert_eq!(h.ws().ai.answers.len(), 1);
+    server.join().unwrap();
+}

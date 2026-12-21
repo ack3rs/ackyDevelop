@@ -318,6 +318,19 @@ pub enum AiNote {
     Started { title: String, body: String },
     Done { title: String, body: String },
     Failed { title: String, body: String },
+    /// An answer for the AI panel.
+    Answer(crate::panels::ai_panel::AiAnswer),
+}
+
+/// Put `text` on the lines after `original`, wherever it is now. False when
+/// it can't be found.
+pub fn insert_below(core: &mut EditorCore, original: &str, text: &str) -> bool {
+    let Some(range) = find_again(core, &(0..0), original) else {
+        return false;
+    };
+    let end = core.buffer.line_end(core.buffer.line_of(range.end));
+    core.replace_ranges(&[(end..end, format!("\n{text}"))], None);
+    true
 }
 
 /// The right-click menu for char `at`.
@@ -382,7 +395,10 @@ fn find_again(
     range: &std::ops::Range<usize>,
     original: &str,
 ) -> Option<std::ops::Range<usize>> {
-    if range.end <= core.buffer.len_chars() && core.buffer.slice(range.clone()) == original {
+    if !range.is_empty()
+        && range.end <= core.buffer.len_chars()
+        && core.buffer.slice(range.clone()) == original
+    {
         return Some(range.clone());
     }
     let all = core.buffer.rope().to_string();
@@ -543,7 +559,23 @@ impl ViewState {
                 true
             }
             Reply::Panel => {
-                done(self, answer);
+                let file = self
+                    .path
+                    .as_deref()
+                    .and_then(|p| p.file_name())
+                    .map_or_else(|| "Untitled".to_owned(), |f| f.to_string_lossy().into_owned());
+                let sent_path = job.sent.user["path"].as_str().unwrap_or_default().to_owned();
+                self.ai_notes.push(AiNote::Answer(crate::panels::ai_panel::AiAnswer {
+                    title,
+                    place: format!("{file} › {}", job.sent.name),
+                    text: answer.trim().to_owned(),
+                    path: self.path.clone(),
+                    original: job.sent.code.clone(),
+                    system: job.sent.system.clone(),
+                    user: job.sent.user.clone(),
+                    all_text: job.sent.all_text.clone(),
+                    sent_path,
+                }));
                 false
             }
         }
