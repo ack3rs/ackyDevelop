@@ -277,12 +277,13 @@ fn context(
 }
 
 /// The file's package clause and imports (Go), or import lines
-/// (JavaScript), from the lines above `until`. Empty for other languages
-/// and when the window already starts at the top.
-fn header(text: &ropey::Rope, until: usize, language: &str) -> String {
+/// (JavaScript, Python), from the lines above `until`. Empty for other
+/// languages and when the window already starts at the top.
+pub(crate) fn header(text: &ropey::Rope, until: usize, language: &str) -> String {
     let go = language == "Go";
     let js = language == "JavaScript";
-    if until == 0 || !(go || js) {
+    let py = language == "Python";
+    if until == 0 || !(go || js || py) {
         return String::new();
     }
     let mut out = String::new();
@@ -291,12 +292,17 @@ fn header(text: &ropey::Rope, until: usize, language: &str) -> String {
         let line = line.to_string();
         let t = line.trim();
         let keep = if in_block {
-            if (go && t.starts_with(')')) || (js && (t.contains(" from ") || t.ends_with(';'))) {
+            if ((go || py) && t.starts_with(')')) || (js && (t.contains(" from ") || t.ends_with(';'))) {
                 in_block = false;
             }
             true
         } else if t.is_empty() || t.starts_with("//") || t.starts_with("/*") || t.starts_with('*') {
             false
+        } else if py && t.starts_with('#') {
+            false
+        } else if py && (t.starts_with("import ") || t.starts_with("from ")) {
+            in_block = t.ends_with('(');
+            true
         } else if go && t.starts_with("package ") {
             true
         } else if go && t.starts_with("import") {

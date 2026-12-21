@@ -199,7 +199,7 @@ async fn complete(
 /// is checked like a suggestion's; `code` must not set a secret.
 pub fn ask(
     config: Suggestions,
-    system: &'static str,
+    system: String,
     path: String,
     user: Value,
     code: &str,
@@ -230,7 +230,7 @@ pub fn ask(
                     .timeout(std::time::Duration::from_secs(90))
                     .build()
                     .map_err(|_| "Could not start the request".to_owned())?;
-                post(&client, &config, system, &user, 512 * 1024).await
+                post(&client, &config, &system, &user, 512 * 1024).await
             })
         });
         let _ = out.send(result);

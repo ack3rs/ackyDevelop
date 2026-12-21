@@ -2,7 +2,13 @@
 //! right-click AI menu, saying what code it is sent and what happens to
 //! the answer. Kept only in your global settings.
 
+use std::path::Path;
+
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::json;
+
+use crate::editor::buffer::Buffer;
+use crate::highlight::Lang;
 
 /// What a prompt works on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -180,6 +186,197 @@ impl Default for Ai {
     }
 }
 
+/// The largest file a prompt sends whole.
+const MAX_FILE: usize = 200 * 1024;
+
+/// What a prompt sends, and what it works on.
+#[derive(Clone, Debug)]
+pub struct Sent {
+    /// The code it works on (chars): what Replace swaps and Insert goes
+    /// after.
+    pub range: std::ops::Range<usize>,
+    /// The text of `range` when it was sent.
+    pub code: String,
+    /// The user message, sent as JSON.
+    pub user: serde_json::Value,
+    pub system: String,
+    /// Everything sent, for the secret check.
+    pub all_text: String,
+    /// "add.go › func Add(…) · 3 lines + 4 around · about 120 characters"
+    pub summary: String,
+    /// What it works on, for toasts and the AI panel: "func Add(…)".
+    pub name: String,
+}
+
+/// What `p` sends when run on `target` (the function, the selection or the
+/// whole file) in `buf`. `path` is the file, from the project's folder.
+pub fn gather(
+    p: &Prompt,
+    buf: &Buffer,
+    lang: Lang,
+    path: &str,
+    target: std::ops::Range<usize>,
+) -> Result<Sent, String> {
+    if lang == Lang::Env || (!path.is_empty() && crate::suggestions::never_send(Path::new(path))) {
+        return Err("Never sent: this file holds secrets".into());
+    }
+    let whole = p.works_on == WorksOn::File || p.whole_file;
+    if whole && buf.rope().len_bytes() > MAX_FILE {
+        return Err("The file is over 200 KB, too big to send".into());
+    }
+    let file = Path::new(path)
+        .file_name()
+        .map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+    let language = format!("{lang:?}").to_lowercase();
+    let first = buf.line_of(target.start);
+    let name = match p.works_on {
+        WorksOn::File => "whole file".to_owned(),
+        WorksOn::Selection => "selection".to_owned(),
+        WorksOn::Function => buf
+            .line_text(first)
+            .trim()
+            .trim_end_matches(['{', ':'])
+            .trim_end()
+            .chars()
+            .take(40)
+            .collect(),
+    };
+
+    if p.reply() == Reply::Comments {
+        let prefix = crate::editor::ai_comments::comment_prefix(lang)
+            .ok_or("AI Comments doesn't work in this language")?;
+        let range = crate::editor::ai_comments::with_comment_above(buf, target, prefix);
+        let code = buf.slice(range.clone());
+        let user = json!({
+            "language": language,
+            "path": path,
+            "comment_prefix": prefix,
+            "function": code,
+        });
+        let summary = summary(&file, &name, &code, 0, 0, &code);
+        return Ok(Sent {
+            range,
+            all_text: code.clone(),
+            code,
+            user,
+            system: p.prompt.clone(),
+            summary,
+            name,
+        });
+    }
+
+    let code = buf.slice(target.clone());
+    let mut user = json!({"language": language, "path": path, "code": code});
+    let mut all_text = code.clone();
+    let mut around = 0;
+    let mut imports = 0;
+    if whole && p.works_on != WorksOn::File {
+        let text = buf.rope().to_string();
+        all_text.push_str(&text);
+        user["file"] = text.into();
+    } else if !whole {
+        if let Some(n) = p.before {
+            let from = first.saturating_sub(n as usize);
+            let text = buf.slice(buf.line_start(from)..buf.line_start(first));
+            around += first - from;
+            all_text.push_str(&text);
+            user["before"] = text.into();
+        }
+        if let Some(n) = p.after {
+            let last = buf.line_of(target.end);
+            let lines = buf.len_lines();
+            let from = (last + 1).min(lines);
+            let to = (from + n as usize).min(lines);
+            let end = if to >= lines { buf.len_chars() } else { buf.line_start(to) };
+            let text = buf.slice(buf.line_start(from).min(end)..end);
+            around += to - from;
+            all_text.push_str(&text);
+            user["after"] = text.into();
+        }
+    }
+    if p.imports && p.works_on != WorksOn::File && !p.whole_file {
+        let head = crate::editor::inline::header(buf.rope(), first, &format!("{lang:?}"));
+        if !head.is_empty() {
+            imports = head
+                .lines()
+                .map(str::trim)
+                .filter(|l| {
+                    !l.is_empty()
+                        && !l.starts_with("package ")
+                        && *l != "import ("
+                        && *l != ")"
+                })
+                .count();
+            all_text.push_str(&head);
+            user["imports"] = head.into();
+        }
+    }
+    let summary = summary(&file, &name, &code, around, imports, &all_text);
+    Ok(Sent {
+        range: target,
+        code,
+        user,
+        system: system_for(p),
+        all_text,
+        summary,
+        name,
+    })
+}
+
+fn summary(file: &str, name: &str, code: &str, around: usize, imports: usize, all: &str) -> String {
+    let lines = code.lines().count().max(1);
+    let mut out = format!("{file} › {name} · {lines} line{}", if lines == 1 { "" } else { "s" });
+    if around > 0 {
+        out.push_str(&format!(" + {around} around"));
+    }
+    if imports > 0 {
+        out.push_str(&format!(" + {imports} import{}", if imports == 1 { "" } else { "s" }));
+    }
+    out.push_str(&format!(" · about {} characters", thousands(all.chars().count())));
+    out
+}
+
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// What the model is told: your prompt, then how the message is laid out.
+pub fn system_for(p: &Prompt) -> String {
+    if p.reply() == Reply::Comments {
+        return p.prompt.clone();
+    }
+    let mut out = format!(
+        "{}\n\nThe user message is JSON: language, path, and code (what to work on), with before, after, imports or file when they are sent.",
+        p.prompt.trim()
+    );
+    if matches!(p.reply(), Reply::Replace | Reply::Insert) {
+        out.push_str(" Return only code, with no explanation and no markdown fences.");
+    }
+    out
+}
+
+/// An answer without the markdown fences round it.
+pub fn strip_fences(answer: &str) -> String {
+    let trimmed = answer.trim_end();
+    if !trimmed.trim_start().starts_with("```") {
+        return answer.to_owned();
+    }
+    let mut lines: Vec<&str> = trimmed.lines().collect();
+    lines.remove(0);
+    if lines.last().is_some_and(|l| l.trim() == "```") {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,5 +425,117 @@ mod tests {
         assert_eq!(p.title, "X");
         assert_eq!(p.works_on, WorksOn::Function);
         assert_eq!(p.answer, Reply::Panel);
+    }
+
+    const GO: &str = "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n\nfunc Sub(a, b int) int {\n\treturn a - b\n}\n";
+
+    /// `Add`, from its first line to its `}`.
+    fn add(buf: &Buffer) -> std::ops::Range<usize> {
+        buf.line_start(7)..buf.line_end(9)
+    }
+
+    fn panel(works_on: WorksOn) -> Prompt {
+        Prompt {
+            title: "Explain".into(),
+            prompt: "Explain this code.".into(),
+            works_on,
+            ..Prompt::default()
+        }
+    }
+
+    #[test]
+    fn function_with_lines_around_and_imports() {
+        let buf = Buffer::from_str(GO);
+        let p = Prompt {
+            before: Some(2),
+            after: Some(2),
+            imports: true,
+            ..panel(WorksOn::Function)
+        };
+        let sent = gather(&p, &buf, Lang::Go, "add.go", add(&buf)).unwrap();
+        assert_eq!(sent.user["code"], "func Add(a, b int) int {\n\treturn a + b\n}");
+        assert_eq!(sent.user["before"], ")\n\n");
+        assert_eq!(sent.user["after"], "\nfunc Sub(a, b int) int {\n");
+        assert!(sent.user["imports"].as_str().unwrap().contains("import ("));
+        assert_eq!(sent.user["language"], "go");
+        assert_eq!(sent.user["path"], "add.go");
+        assert!(sent.user.get("file").is_none());
+        assert_eq!(sent.range, add(&buf));
+        assert!(sent.system.starts_with("Explain this code."));
+    }
+
+    #[test]
+    fn whole_file_replaces_before_and_after() {
+        let buf = Buffer::from_str(GO);
+        let p = Prompt {
+            before: Some(5),
+            whole_file: true,
+            ..panel(WorksOn::Function)
+        };
+        let sent = gather(&p, &buf, Lang::Go, "add.go", add(&buf)).unwrap();
+        assert_eq!(sent.user["file"], GO);
+        assert!(sent.user.get("before").is_none());
+        assert!(sent.user.get("after").is_none());
+    }
+
+    #[test]
+    fn a_file_over_200_kb_is_refused() {
+        let big = "// x\n".repeat(201 * 1024 / 5 + 1);
+        let buf = Buffer::from_str(&big);
+        let p = panel(WorksOn::File);
+        let all = 0..buf.len_chars();
+        assert_eq!(
+            gather(&p, &buf, Lang::Go, "big.go", all).unwrap_err(),
+            "The file is over 200 KB, too big to send"
+        );
+    }
+
+    #[test]
+    fn secret_files_are_never_sent() {
+        let buf = Buffer::from_str("KEY=1\n");
+        let p = panel(WorksOn::File);
+        assert!(gather(&p, &buf, Lang::Env, ".env", 0..6).is_err());
+    }
+
+    #[test]
+    fn python_imports_are_sent() {
+        let rope = ropey::Rope::from_str("import os\nfrom x import y\n\ndef f():\n    pass\n");
+        let head = crate::editor::inline::header(&rope, 3, "Python");
+        assert_eq!(head, "import os\nfrom x import y\n");
+    }
+
+    #[test]
+    fn summary_names_what_was_sent() {
+        let buf = Buffer::from_str(GO);
+        let p = Prompt {
+            before: Some(2),
+            after: Some(2),
+            imports: true,
+            ..panel(WorksOn::Function)
+        };
+        let sent = gather(&p, &buf, Lang::Go, "src/add.go", add(&buf)).unwrap();
+        let chars = sent.all_text.chars().count();
+        assert_eq!(
+            sent.summary,
+            format!("add.go › func Add(a, b int) int · 3 lines + 4 around + 2 imports · about {chars} characters")
+        );
+        let whole = gather(&panel(WorksOn::File), &buf, Lang::Go, "add.go", 0..buf.len_chars()).unwrap();
+        assert!(whole.summary.starts_with("add.go › whole file · 14 lines"), "{}", whole.summary);
+    }
+
+    #[test]
+    fn ai_comments_sends_what_it_always_has() {
+        let buf = Buffer::from_str(GO);
+        let sent = gather(&ai_comments(), &buf, Lang::Go, "add.go", add(&buf)).unwrap();
+        assert_eq!(sent.user["comment_prefix"], "//");
+        assert_eq!(sent.user["function"], "func Add(a, b int) int {\n\treturn a + b\n}");
+        assert_eq!(sent.system, crate::editor::ai_comments::SYSTEM_PROMPT);
+    }
+
+    #[test]
+    fn fenced_answers_lose_their_fences() {
+        assert_eq!(strip_fences("```go\nx := 1\n```"), "x := 1");
+        assert_eq!(strip_fences("```\nx := 1\n```\n"), "x := 1");
+        assert_eq!(strip_fences("x := 1\n"), "x := 1\n");
     }
 }

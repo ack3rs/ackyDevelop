@@ -450,7 +450,7 @@ impl ViewState {
         });
         let answer = crate::suggestions::ask(
             self.inline.config().clone(),
-            super::ai_comments::SYSTEM_PROMPT,
+            super::ai_comments::SYSTEM_PROMPT.to_owned(),
             path,
             user,
             &original,
