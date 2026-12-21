@@ -1710,7 +1710,9 @@ impl AckyDevelop {
 
     /// Act on a finished dialog, if any.
     fn poll_dialog(&mut self, ctx: &egui::Context) {
-        let Some((rx, _)) = &self.win.dialog else { return };
+        let Some((rx, _)) = &self.win.dialog else {
+            return;
+        };
         let path = match rx.try_recv() {
             Ok(path) => path,
             Err(TryRecvError::Empty) => return,
@@ -2187,7 +2189,10 @@ impl AckyDevelop {
         // A little down and right of this one, the same size.
         win.place = ctx.input(|i| {
             let v = i.viewport();
-            Some((v.outer_rect?.min + egui::vec2(30.0, 30.0), v.inner_rect?.size()))
+            Some((
+                v.outer_rect?.min + egui::vec2(30.0, 30.0),
+                v.inner_rect?.size(),
+            ))
         });
         win.actions.extend(project.map(Action::OpenProject));
         self.opening.push(win);
@@ -2372,7 +2377,8 @@ impl AckyDevelop {
             Screen::Welcome(_) => None,
         };
         let project = ws.as_ref().map(|ws| ws.project.path.clone());
-        self.win.mcp
+        self.win
+            .mcp
             .sync(ctx, &mut self.settings.mcp, project.as_deref());
         let commands = self.win.mcp.poll(ctx, ws, &self.settings, &state);
         self.win.queued.extend(commands);

@@ -158,16 +158,18 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
     ui.add_space(8.0);
     let list = &mut settings.ai.prompts;
     let mut op = None;
+    let total = ui.available_width();
     ui.horizontal_top(|ui| {
         card().show(ui, |ui| {
-            ui.set_width(240.0);
-            for (i, p) in list.iter().enumerate() {
-                let id = ui.make_persistent_id(("ai_prompt_row", i));
-                let row = ui
-                    .dnd_drag_source(id, i, |ui| {
+            ui.vertical(|ui| {
+                ui.set_width(250.0);
+                for (i, p) in list.iter().enumerate() {
+                    let id = ui.make_persistent_id(("ai_prompt_row", i));
+                    let row = ui.dnd_drag_source(id, i, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(widgets::dim(icon::DOTS_SIX_VERTICAL));
-                            let pick = ui.selectable_label(state.ai_selected == i, p.title.as_str());
+                            let pick =
+                                ui.selectable_label(state.ai_selected == i, p.title.as_str());
                             if p.builtin {
                                 ui.label(widgets::dim("built in").small());
                             }
@@ -175,48 +177,60 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
                         })
                         .inner
                     });
-                if row.inner {
-                    state.ai_selected = i;
+                    if row.inner {
+                        state.ai_selected = i;
+                    }
+                    if let Some(from) = row.response.dnd_release_payload::<usize>()
+                        && *from != i
+                    {
+                        op = Some(ListOp::Move(*from, i));
+                    }
                 }
-                if let Some(from) = row.response.dnd_release_payload::<usize>()
-                    && *from != i
-                {
-                    op = Some(ListOp::Move(*from, i));
+                if list.is_empty() {
+                    ui.label(widgets::dim(
+                        "No prompts: the AI menu offers only Edit AI Prompts…",
+                    ));
                 }
-            }
-            if list.is_empty() {
-                ui.label(widgets::dim("No prompts: the AI menu offers only Edit AI Prompts…"));
-            }
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("+ New").clicked() {
-                    op = Some(ListOp::New);
-                }
-                let any = state.ai_selected < list.len();
-                if ui.add_enabled(any, egui::Button::new("Duplicate")).clicked() {
-                    op = Some(ListOp::Duplicate(state.ai_selected));
-                }
-                if ui
-                    .add_enabled(any, egui::Button::new(RichText::new("Delete").color(theme::c().red)))
-                    .clicked()
-                {
-                    op = Some(ListOp::Delete(state.ai_selected));
-                }
-                if needs_reset(list)
-                    && ui
-                        .button("Reset")
-                        .on_hover_text("Put AI Comments back as it was")
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("+ New").clicked() {
+                        op = Some(ListOp::New);
+                    }
+                    let any = state.ai_selected < list.len();
+                    if ui
+                        .add_enabled(any, egui::Button::new("Duplicate"))
                         .clicked()
-                {
-                    op = Some(ListOp::Reset);
-                }
+                    {
+                        op = Some(ListOp::Duplicate(state.ai_selected));
+                    }
+                    if ui
+                        .add_enabled(
+                            any,
+                            egui::Button::new(RichText::new("Delete").color(theme::c().red)),
+                        )
+                        .clicked()
+                    {
+                        op = Some(ListOp::Delete(state.ai_selected));
+                    }
+                    if needs_reset(list)
+                        && ui
+                            .button("Reset")
+                            .on_hover_text("Put AI Comments back as it was")
+                            .clicked()
+                    {
+                        op = Some(ListOp::Reset);
+                    }
+                });
+                ui.label(widgets::dim("Drag to reorder.").small());
             });
-            ui.label(widgets::dim("Drag to reorder.").small());
         });
         if let Some(i) = Some(state.ai_selected).filter(|i| *i < list.len()) {
             card().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                form(ui, &mut list[i], state.ai_preview.as_ref());
+                ui.vertical(|ui| {
+                    // The list's card, the gap, both cards' margins and the scroll bar.
+                    ui.set_width((total - 250.0 - 28.0 - 28.0 - 12.0 - 16.0).max(320.0));
+                    form(ui, &mut list[i], state.ai_preview.as_ref());
+                });
             });
         }
     });
@@ -271,7 +285,10 @@ fn form(ui: &mut Ui, p: &mut Prompt, preview: Option<&Preview>) {
         let count = |ui: &mut Ui, label: &str, value: &mut Option<u32>, default: u32| {
             ui.horizontal(|ui| {
                 let mut on = value.is_some();
-                if ui.add_enabled(!whole, egui::Checkbox::new(&mut on, label)).changed() {
+                if ui
+                    .add_enabled(!whole, egui::Checkbox::new(&mut on, label))
+                    .changed()
+                {
                     *value = on.then_some(value.unwrap_or(default));
                 }
                 if let Some(n) = value {
@@ -284,10 +301,16 @@ fn form(ui: &mut Ui, p: &mut Prompt, preview: Option<&Preview>) {
         };
         count(ui, "Lines before it", &mut p.before, 20);
         count(ui, "Lines after it", &mut p.after, 10);
-        ui.add_enabled(!whole, egui::Checkbox::new(&mut p.imports, "The file's imports"));
+        ui.add_enabled(
+            !whole,
+            egui::Checkbox::new(&mut p.imports, "The file's imports"),
+        );
         ui.add_enabled(
             p.works_on != WorksOn::File,
-            egui::Checkbox::new(&mut p.whole_file, "The whole file · replaces lines before and after"),
+            egui::Checkbox::new(
+                &mut p.whole_file,
+                "The whole file · replaces lines before and after",
+            ),
         );
         ui.add_space(6.0);
         heading(ui, "THE ANSWER");
@@ -298,7 +321,10 @@ fn form(ui: &mut Ui, p: &mut Prompt, preview: Option<&Preview>) {
     } else {
         ui.add_space(6.0);
         heading(ui, "THE ANSWER");
-        help(ui, "AI Comments keeps its own check: it only adds comment lines, and changes no code.");
+        help(
+            ui,
+            "AI Comments keeps its own check: it only adds comment lines, and changes no code.",
+        );
     }
     ui.add_space(8.0);
     Frame::new()
@@ -333,7 +359,10 @@ mod tests {
 
     #[test]
     fn sent_for_line_without_a_file() {
-        assert_eq!(sent_for(&ai_comments(), None), "Open a file to see what would be sent");
+        assert_eq!(
+            sent_for(&ai_comments(), None),
+            "Open a file to see what would be sent"
+        );
     }
 
     #[test]
@@ -344,7 +373,10 @@ mod tests {
             works_on: WorksOn::Selection,
             ..Prompt::default()
         };
-        assert_eq!(sent_for(&selection, Some(&preview())), "Select some code to see what would be sent");
+        assert_eq!(
+            sent_for(&selection, Some(&preview())),
+            "Select some code to see what would be sent"
+        );
     }
 
     #[test]

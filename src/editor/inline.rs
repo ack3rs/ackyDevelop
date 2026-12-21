@@ -292,7 +292,9 @@ pub(crate) fn header(text: &ropey::Rope, until: usize, language: &str) -> String
         let line = line.to_string();
         let t = line.trim();
         let keep = if in_block {
-            if ((go || py) && t.starts_with(')')) || (js && (t.contains(" from ") || t.ends_with(';'))) {
+            if ((go || py) && t.starts_with(')'))
+                || (js && (t.contains(" from ") || t.ends_with(';')))
+            {
                 in_block = false;
             }
             true

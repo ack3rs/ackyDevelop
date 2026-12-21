@@ -182,7 +182,9 @@ pub struct Ai {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { prompts: starters() }
+        Self {
+            prompts: starters(),
+        }
     }
 }
 
@@ -287,7 +289,11 @@ pub fn gather(
             let lines = buf.len_lines();
             let from = (last + 1).min(lines);
             let to = (from + n as usize).min(lines);
-            let end = if to >= lines { buf.len_chars() } else { buf.line_start(to) };
+            let end = if to >= lines {
+                buf.len_chars()
+            } else {
+                buf.line_start(to)
+            };
             let text = buf.slice(buf.line_start(from).min(end)..end);
             around += to - from;
             all_text.push_str(&text);
@@ -301,10 +307,7 @@ pub fn gather(
                 .lines()
                 .map(str::trim)
                 .filter(|l| {
-                    !l.is_empty()
-                        && !l.starts_with("package ")
-                        && *l != "import ("
-                        && *l != ")"
+                    !l.is_empty() && !l.starts_with("package ") && *l != "import (" && *l != ")"
                 })
                 .count();
             all_text.push_str(&head);
@@ -325,14 +328,23 @@ pub fn gather(
 
 fn summary(file: &str, name: &str, code: &str, around: usize, imports: usize, all: &str) -> String {
     let lines = code.lines().count().max(1);
-    let mut out = format!("{file} › {name} · {lines} line{}", if lines == 1 { "" } else { "s" });
+    let mut out = format!(
+        "{file} › {name} · {lines} line{}",
+        if lines == 1 { "" } else { "s" }
+    );
     if around > 0 {
         out.push_str(&format!(" + {around} around"));
     }
     if imports > 0 {
-        out.push_str(&format!(" + {imports} import{}", if imports == 1 { "" } else { "s" }));
+        out.push_str(&format!(
+            " + {imports} import{}",
+            if imports == 1 { "" } else { "s" }
+        ));
     }
-    out.push_str(&format!(" · about {} characters", thousands(all.chars().count())));
+    out.push_str(&format!(
+        " · about {} characters",
+        thousands(all.chars().count())
+    ));
     out
 }
 
@@ -453,7 +465,10 @@ mod tests {
             ..panel(WorksOn::Function)
         };
         let sent = gather(&p, &buf, Lang::Go, "add.go", add(&buf)).unwrap();
-        assert_eq!(sent.user["code"], "func Add(a, b int) int {\n\treturn a + b\n}");
+        assert_eq!(
+            sent.user["code"],
+            "func Add(a, b int) int {\n\treturn a + b\n}"
+        );
         assert_eq!(sent.user["before"], ")\n\n");
         assert_eq!(sent.user["after"], "\nfunc Sub(a, b int) int {\n");
         assert!(sent.user["imports"].as_str().unwrap().contains("import ("));
@@ -517,10 +532,23 @@ mod tests {
         let chars = sent.all_text.chars().count();
         assert_eq!(
             sent.summary,
-            format!("add.go › func Add(a, b int) int · 3 lines + 4 around + 2 imports · about {chars} characters")
+            format!(
+                "add.go › func Add(a, b int) int · 3 lines + 4 around + 2 imports · about {chars} characters"
+            )
         );
-        let whole = gather(&panel(WorksOn::File), &buf, Lang::Go, "add.go", 0..buf.len_chars()).unwrap();
-        assert!(whole.summary.starts_with("add.go › whole file · 14 lines"), "{}", whole.summary);
+        let whole = gather(
+            &panel(WorksOn::File),
+            &buf,
+            Lang::Go,
+            "add.go",
+            0..buf.len_chars(),
+        )
+        .unwrap();
+        assert!(
+            whole.summary.starts_with("add.go › whole file · 14 lines"),
+            "{}",
+            whole.summary
+        );
     }
 
     #[test]
@@ -528,7 +556,10 @@ mod tests {
         let buf = Buffer::from_str(GO);
         let sent = gather(&ai_comments(), &buf, Lang::Go, "add.go", add(&buf)).unwrap();
         assert_eq!(sent.user["comment_prefix"], "//");
-        assert_eq!(sent.user["function"], "func Add(a, b int) int {\n\treturn a + b\n}");
+        assert_eq!(
+            sent.user["function"],
+            "func Add(a, b int) int {\n\treturn a + b\n}"
+        );
         assert_eq!(sent.system, crate::editor::ai_comments::SYSTEM_PROMPT);
     }
 

@@ -106,14 +106,16 @@ impl AiPanel {
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(240.0);
-                egui::ScrollArea::vertical().id_salt("ai_answers").show(ui, |ui| {
-                    for (i, a) in self.answers.iter().enumerate() {
-                        let text = format!("{}\n{}", a.title, a.place);
-                        if ui.selectable_label(self.selected == i, text).clicked() {
-                            self.selected = i;
+                egui::ScrollArea::vertical()
+                    .id_salt("ai_answers")
+                    .show(ui, |ui| {
+                        for (i, a) in self.answers.iter().enumerate() {
+                            let text = format!("{}\n{}", a.title, a.place);
+                            if ui.selectable_label(self.selected == i, text).clicked() {
+                                self.selected = i;
+                            }
                         }
-                    }
-                });
+                    });
             });
             ui.separator();
             ui.vertical(|ui| {
@@ -123,8 +125,15 @@ impl AiPanel {
                     ui.label(RichText::new(&a.title).strong());
                     ui.label(widgets::dim(&a.place));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let again = if asking == Some(i) { "Asking…" } else { "Ask again" };
-                        if ui.add_enabled(asking.is_none(), egui::Button::new(again)).clicked() {
+                        let again = if asking == Some(i) {
+                            "Asking…"
+                        } else {
+                            "Ask again"
+                        };
+                        if ui
+                            .add_enabled(asking.is_none(), egui::Button::new(again))
+                            .clicked()
+                        {
                             action = Some(PanelAction::AskAgain(i));
                         }
                         if ui
@@ -139,9 +148,11 @@ impl AiPanel {
                     });
                 });
                 ui.add_space(6.0);
-                egui::ScrollArea::vertical().id_salt("ai_answer").show(ui, |ui| {
-                    ui.label(RichText::new(&a.text).color(c.text));
-                });
+                egui::ScrollArea::vertical()
+                    .id_salt("ai_answer")
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(&a.text).color(c.text));
+                    });
             });
         });
         action

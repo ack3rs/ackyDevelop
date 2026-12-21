@@ -252,7 +252,11 @@ impl Doc {
         root: &Path,
     ) -> Option<crate::panels::settings_window::ai_prompts::Preview> {
         let path = self.path.as_ref()?;
-        let path = path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned();
+        let path = path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .into_owned();
         let first = self.core.selections.first()?;
         let caret = first.head;
         let selection = Some(first.range()).filter(|r| !r.is_empty());

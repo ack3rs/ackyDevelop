@@ -248,7 +248,10 @@ impl Workspace {
             if raise {
                 f.raise = false;
                 self.layout.raise_main = false;
-                ctx.send_viewport_cmd_to(viewport_id(ctx.viewport_id(), tab), ViewportCommand::Focus);
+                ctx.send_viewport_cmd_to(
+                    viewport_id(ctx.viewport_id(), tab),
+                    ViewportCommand::Focus,
+                );
             }
             let Some(f) = self.layout.window(tab) else {
                 continue;
@@ -263,8 +266,10 @@ impl Workspace {
                 .with_titlebar_shown(false)
                 .with_title_shown(false)
                 .with_icon(crate::icon::window_icon());
-            let (focused, back, outcome) =
-                ctx.show_viewport_immediate(viewport_id(ctx.viewport_id(), tab), builder, |ui, _class| {
+            let (focused, back, outcome) = ctx.show_viewport_immediate(
+                viewport_id(ctx.viewport_id(), tab),
+                builder,
+                |ui, _class| {
                     let (focused, closing) = ui.ctx().input_mut(|i| {
                         i.events.extend(inject.iter().cloned());
                         let window = i.viewport();
@@ -294,7 +299,8 @@ impl Workspace {
                         })
                         .inner;
                     (focused, back || closing, outcome)
-                });
+                },
+            );
             if let Some(f) = self.layout.window(tab) {
                 f.find = find;
                 f.focused = focused;
@@ -410,7 +416,8 @@ impl Workspace {
                     Some(PanelAction::Copy(i)) => {
                         ui.ctx().copy_text(self.ai.answers[i].text.clone());
                         let title = self.ai.answers[i].title.clone();
-                        self.toasts.success(&title, "Copied the answer to the clipboard");
+                        self.toasts
+                            .success(&title, "Copied the answer to the clipboard");
                     }
                     Some(PanelAction::InsertBelow(i)) => {
                         let a = self.ai.answers[i].clone();

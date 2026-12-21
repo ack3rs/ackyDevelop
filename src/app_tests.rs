@@ -75,8 +75,7 @@ impl Harness {
             copied: Vec::new(),
         };
         let dir = h.dir.clone();
-        h.app
-            .reopen(&h.ctx.clone(), dir.clone());
+        h.app.reopen(&h.ctx.clone(), dir.clone());
         h.ws().editor.open(&dir.join("main.go"));
         h.frame(vec![]);
         h.frame(vec![]);
@@ -331,7 +330,10 @@ fn closing_the_project_with_unsaved_changes_asks_first() {
     h.app.handle(&h.ctx.clone(), Action::CloseProject);
     h.frame(vec![]);
     h.settle();
-    assert!(matches!(h.app.win.screen, Screen::Workspace(_)), "still open");
+    assert!(
+        matches!(h.app.win.screen, Screen::Workspace(_)),
+        "still open"
+    );
     h.click("Cancel");
     assert!(matches!(h.app.win.screen, Screen::Workspace(_)));
     h.app.handle(&h.ctx.clone(), Action::CloseProject);
@@ -736,8 +738,7 @@ fn switching_projects_starts_with_fresh_entries() {
     let _ = fs::remove_dir_all(&other);
     fs::create_dir_all(&other).unwrap();
     h.ws().editor.docs.clear();
-    h.app
-        .reopen(&h.ctx.clone(), other.clone());
+    h.app.reopen(&h.ctx.clone(), other.clone());
     h.frame(vec![]);
     assert!(h.ws().bookmarks.index.entries(Kind::Bookmark).is_empty());
     let _ = fs::remove_dir_all(&other);
@@ -2455,10 +2456,23 @@ fn the_ai_menu_lists_prompts_in_order() {
     h.right_click("\treturn", 3);
     h.click("AI");
     let y = |h: &Harness, label: &str| {
-        let id = h.button(label).unwrap_or_else(|| panic!("{label} in the menu"));
-        h.nodes.iter().find(|(i, _)| *i == id).unwrap().1.bounds().unwrap().y0
+        let id = h
+            .button(label)
+            .unwrap_or_else(|| panic!("{label} in the menu"));
+        h.nodes
+            .iter()
+            .find(|(i, _)| *i == id)
+            .unwrap()
+            .1
+            .bounds()
+            .unwrap()
+            .y0
     };
-    let (a, b, c) = (y(&h, "AI Comments"), y(&h, "Explain"), y(&h, "Edit AI Prompts…"));
+    let (a, b, c) = (
+        y(&h, "AI Comments"),
+        y(&h, "Explain"),
+        y(&h, "Edit AI Prompts…"),
+    );
     assert!(a < b && b < c, "{a} {b} {c}");
 }
 
@@ -2499,8 +2513,10 @@ fn with_no_prompts_the_ai_menu_still_offers_edit() {
 
 #[test]
 fn the_spinner_names_the_running_prompt() {
-    let (endpoint, _wire, server) =
-        crate::suggestions::tests::mock_reply_after(std::time::Duration::from_millis(600), "It adds.");
+    let (endpoint, _wire, server) = crate::suggestions::tests::mock_reply_after(
+        std::time::Duration::from_millis(600),
+        "It adds.",
+    );
     let mut h = Harness::with_files("menu-ai-name", &[("add.go", COMMENT_ME)]);
     ai_settings(&mut h, &endpoint);
     h.app.settings.ai.prompts = vec![explain(crate::ai_prompts::WorksOn::Function)];
@@ -2712,8 +2728,7 @@ fn repo_project(name: &str) -> Harness {
     crate::git::tests::git_isolated(&dir, &["add", "."]);
     crate::git::tests::git_isolated(&dir, &["commit", "-q", "-m", "first"]);
     // Reopen so the repository is found.
-    h.app
-        .reopen(&h.ctx.clone(), dir.clone());
+    h.app.reopen(&h.ctx.clone(), dir.clone());
     h.ws().editor.open(&dir.join("main.go"));
     h.ws().editor.focus_active();
     h.frame(vec![]);
@@ -2834,8 +2849,7 @@ fn branch_project(name: &str) -> Harness {
     fs::write(dir.join("b.go"), "package b // feat\n").unwrap();
     g(&dir, &["commit", "-qam", "feat"]);
     g(&dir, &["switch", "-q", "main"]);
-    h.app
-        .reopen(&h.ctx.clone(), dir.clone());
+    h.app.reopen(&h.ctx.clone(), dir.clone());
     h.ws().editor.open(&dir.join("a.go"));
     h.ws().editor.open(&dir.join("b.go"));
     h.frame(vec![]);
@@ -3304,8 +3318,7 @@ fn commit_project(
         &["clone", "-q", remote.path().to_str().unwrap(), "clone"],
     );
     let clone = other.path().join("clone");
-    h.app
-        .reopen(&h.ctx.clone(), dir.clone());
+    h.app.reopen(&h.ctx.clone(), dir.clone());
     h.frame(vec![]);
     h.until("the repository", |h| h.ws().git.branch().is_some());
     (h, remote, clone, other)
@@ -3520,8 +3533,7 @@ fn go_project(name: &str) -> Harness {
         ],
     );
     let dir = h.dir.clone();
-    h.app
-        .reopen(&h.ctx.clone(), dir.clone());
+    h.app.reopen(&h.ctx.clone(), dir.clone());
     h.ws().editor.open(&dir.join("main.go"));
     h.frame(vec![]);
     h
@@ -4811,8 +4823,7 @@ fn conflict_project(name: &str) -> Harness {
     g(&dir, &["switch", "-q", "main"]);
     fs::write(dir.join("main.go"), body("main")).unwrap();
     g(&dir, &["commit", "-qam", "Main edit"]);
-    h.app
-        .reopen(&h.ctx.clone(), dir.clone());
+    h.app.reopen(&h.ctx.clone(), dir.clone());
     h.frame(vec![]);
     h.until("the repository", |h| h.ws().git.branch().is_some());
     h
@@ -5961,8 +5972,7 @@ fn diff_project(name: &str) -> Harness {
         )
         .replace("// line 150\n", "// line 150 changed\n");
     std::fs::write(dir.join("main.go"), changed).unwrap();
-    h.app
-        .reopen(&h.ctx.clone(), dir.clone());
+    h.app.reopen(&h.ctx.clone(), dir.clone());
     h.ws().editor.open(&dir.join("main.go"));
     h.frame(vec![]);
     h
@@ -6509,8 +6519,7 @@ mod plugin_tests {
         let mut h = Harness::new("plugin-editor-clobber");
         let dir = h.dir.clone();
         crate::plugins::save_project(&dir, &[plugin("tidy", Mode::File, "echo one")]).unwrap();
-        h.app
-            .reopen(&h.ctx.clone(), dir.clone());
+        h.app.reopen(&h.ctx.clone(), dir.clone());
         h.frame(vec![]);
         h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
         h.settle();
@@ -6585,8 +6594,7 @@ mod plugin_tests {
         let mut h = Harness::new("plugin-editor-disk");
         let dir = h.dir.clone();
         crate::plugins::save_project(&dir, &[plugin("tidy", Mode::File, "echo one")]).unwrap();
-        h.app
-            .reopen(&h.ctx.clone(), dir.clone());
+        h.app.reopen(&h.ctx.clone(), dir.clone());
         h.frame(vec![]);
         h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
@@ -7096,8 +7104,7 @@ mod plugin_tests {
         let mut h = Harness::new("plugin-pinned-project");
         let dir = h.dir.clone();
         crate::plugins::save_project(&dir, &[pinned("tidy", "wrench")]).unwrap();
-        h.app
-            .reopen(&h.ctx.clone(), dir.clone());
+        h.app.reopen(&h.ctx.clone(), dir.clone());
         h.frame(vec![]);
         h.ws().editor.open(&dir.join("main.go"));
         h.settle();
@@ -7241,7 +7248,13 @@ fn prompt_harness(
     reply: crate::ai_prompts::Reply,
     answer: &str,
     delay: std::time::Duration,
-) -> (Harness, (std::sync::mpsc::Receiver<serde_json::Value>, std::thread::JoinHandle<()>)) {
+) -> (
+    Harness,
+    (
+        std::sync::mpsc::Receiver<serde_json::Value>,
+        std::thread::JoinHandle<()>,
+    ),
+) {
     let (endpoint, wire, server) = crate::suggestions::tests::mock_reply_after(delay, answer);
     let mut h = Harness::with_files(name, &[("add.go", COMMENT_ME)]);
     ai_settings(&mut h, &endpoint);
@@ -7303,7 +7316,11 @@ fn insert_below_is_refused_when_the_code_changed() {
     h.caret_after("return a");
     h.type_text(" + 0");
     h.until("refused", |h| {
-        h.ws().toasts.list.iter().any(|t| t.title == "Rewrite" && t.body.contains("changed"))
+        h.ws()
+            .toasts
+            .list
+            .iter()
+            .any(|t| t.title == "Rewrite" && t.body.contains("changed"))
     });
     server.1.join().unwrap();
     assert!(!h.doc_text().contains("TestAdd"));
@@ -7317,7 +7334,13 @@ fn copy_puts_the_answer_on_the_clipboard() {
     run_rewrite(&mut h);
     h.until("copied", |h| h.copied.iter().any(|c| c == "It adds."));
     h.frame(vec![]);
-    assert!(h.ws().toasts.list.iter().any(|t| t.body == "Copied the answer to the clipboard"));
+    assert!(
+        h.ws()
+            .toasts
+            .list
+            .iter()
+            .any(|t| t.body == "Copied the answer to the clipboard")
+    );
     assert_eq!(h.doc_text(), COMMENT_ME);
     server.1.join().unwrap();
 }
@@ -7342,7 +7365,12 @@ fn ask_explain(h: &mut Harness) {
 #[test]
 fn a_panel_answer_opens_the_ai_tab() {
     use crate::ai_prompts::Reply;
-    let (mut h, server) = prompt_harness("ai-panel", Reply::Panel, "It adds a and b.", Default::default());
+    let (mut h, server) = prompt_harness(
+        "ai-panel",
+        Reply::Panel,
+        "It adds a and b.",
+        Default::default(),
+    );
     ask_explain(&mut h);
     h.until("the answer", |h| !h.ws().ai.answers.is_empty());
     h.frame(vec![]);
@@ -7359,7 +7387,8 @@ fn a_panel_answer_opens_the_ai_tab() {
 #[test]
 fn newest_answer_first() {
     use crate::ai_prompts::Reply;
-    let (mut h, server) = prompt_harness("ai-panel-two", Reply::Panel, "First.", Default::default());
+    let (mut h, server) =
+        prompt_harness("ai-panel-two", Reply::Panel, "First.", Default::default());
     ask_explain(&mut h);
     h.until("one", |h| h.ws().ai.answers.len() == 1);
     server.1.join().unwrap();
@@ -7376,7 +7405,12 @@ fn newest_answer_first() {
 #[test]
 fn insert_below_from_the_panel() {
     use crate::ai_prompts::Reply;
-    let (mut h, server) = prompt_harness("ai-panel-insert", Reply::Panel, "// Add adds.", Default::default());
+    let (mut h, server) = prompt_harness(
+        "ai-panel-insert",
+        Reply::Panel,
+        "// Add adds.",
+        Default::default(),
+    );
     ask_explain(&mut h);
     h.until("the answer", |h| !h.ws().ai.answers.is_empty());
     h.frame(vec![]);
@@ -7392,7 +7426,8 @@ fn insert_below_from_the_panel() {
 #[test]
 fn ask_again_replaces_the_answer() {
     use crate::ai_prompts::Reply;
-    let (mut h, server) = prompt_harness("ai-panel-again", Reply::Panel, "First.", Default::default());
+    let (mut h, server) =
+        prompt_harness("ai-panel-again", Reply::Panel, "First.", Default::default());
     ask_explain(&mut h);
     h.until("the answer", |h| !h.ws().ai.answers.is_empty());
     server.1.join().unwrap();

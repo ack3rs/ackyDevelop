@@ -66,6 +66,7 @@ const PAGES: &[&str] = &[
     "Terminal",
     "Go, HTML & HTMX",
     "Code Suggestions",
+    "AI Prompts",
     "MCP Server",
     "Plugins",
     "Version Control",
@@ -203,4 +204,61 @@ fn structure_folded() {
     editor.click("Collapse functions");
     std::thread::sleep(std::time::Duration::from_millis(500));
     editor.picture(&to.join("structure-folded.png")).unwrap();
+}
+
+#[test]
+#[ignore = "makes pictures: run `make gallery`"]
+fn ai_prompts() {
+    let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/gallery");
+    std::fs::create_dir_all(&to).unwrap();
+    let settings = r#"
+[suggestions]
+enabled = true
+automatic = false
+endpoint = "http://127.0.0.1:9/v1"
+model = "local-model"
+
+[[ai.prompts]]
+title = "AI Comments"
+builtin = true
+answer = "comments"
+prompt = "Comment the function."
+
+[[ai.prompts]]
+title = "Explain"
+description = "Says what the code does, in plain words"
+prompt = "Explain what this code does for someone new to the project."
+works_on = "function"
+before = 20
+after = 10
+imports = true
+
+[[ai.prompts]]
+title = "Find Bugs"
+prompt = "Find bugs in this file."
+works_on = "file"
+
+[[ai.prompts]]
+title = "Tidy Selection"
+prompt = "Tidy this code."
+works_on = "selection"
+answer = "replace"
+"#;
+    let mut editor = Editor::start_with("prompts", FILES, true, settings, |_| {});
+    let mut client = editor.bridge();
+    client
+        .tool("open_file", json!({"path": "main.go", "line": 30}))
+        .unwrap();
+    editor.wait_for("main.go", |s| s.says("Shop sells things."));
+    editor.right_click_code("\tfor i, item", 9);
+    editor.wait_for("the menu", |s| s.has_button("AI"));
+    editor.click("AI");
+    editor.wait_for("the AI menu", |s| s.has_button("Edit AI Prompts…"));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    editor.picture(&to.join("code-menu-ai.png")).unwrap();
+    editor.click("Edit AI Prompts…");
+    editor.wait_for("the page", |s| s.says("Sent for"));
+    editor.click("Explain");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    editor.picture(&to.join("settings-ai-prompts.png")).unwrap();
 }

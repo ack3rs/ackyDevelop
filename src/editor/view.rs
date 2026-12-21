@@ -315,9 +315,18 @@ struct AiJob {
 /// What an AI prompt says, as a toast titled with the prompt's title.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AiNote {
-    Started { title: String, body: String },
-    Done { title: String, body: String },
-    Failed { title: String, body: String },
+    Started {
+        title: String,
+        body: String,
+    },
+    Done {
+        title: String,
+        body: String,
+    },
+    Failed {
+        title: String,
+        body: String,
+    },
     /// An answer for the AI panel.
     Answer(crate::panels::ai_panel::AiAnswer),
 }
@@ -542,8 +551,9 @@ impl ViewState {
                 let Some(range) = find_again(core, &job.sent.range, &job.sent.code) else {
                     self.ai_notes.push(AiNote::Failed {
                         title: title.clone(),
-                        body: "The code changed while the answer was written, so nothing was changed"
-                            .into(),
+                        body:
+                            "The code changed while the answer was written, so nothing was changed"
+                                .into(),
                     });
                     return false;
                 };
@@ -554,7 +564,10 @@ impl ViewState {
                 } else {
                     let end = core.buffer.line_end(core.buffer.line_of(range.end));
                     core.replace_ranges(&[(end..end, format!("\n{code}"))], None);
-                    done(self, format!("Inserted below {name}. Undo (⌘Z) takes it out."));
+                    done(
+                        self,
+                        format!("Inserted below {name}. Undo (⌘Z) takes it out."),
+                    );
                 }
                 true
             }
@@ -563,19 +576,26 @@ impl ViewState {
                     .path
                     .as_deref()
                     .and_then(|p| p.file_name())
-                    .map_or_else(|| "Untitled".to_owned(), |f| f.to_string_lossy().into_owned());
-                let sent_path = job.sent.user["path"].as_str().unwrap_or_default().to_owned();
-                self.ai_notes.push(AiNote::Answer(crate::panels::ai_panel::AiAnswer {
-                    title,
-                    place: format!("{file} › {}", job.sent.name),
-                    text: answer.trim().to_owned(),
-                    path: self.path.clone(),
-                    original: job.sent.code.clone(),
-                    system: job.sent.system.clone(),
-                    user: job.sent.user.clone(),
-                    all_text: job.sent.all_text.clone(),
-                    sent_path,
-                }));
+                    .map_or_else(
+                        || "Untitled".to_owned(),
+                        |f| f.to_string_lossy().into_owned(),
+                    );
+                let sent_path = job.sent.user["path"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                self.ai_notes
+                    .push(AiNote::Answer(crate::panels::ai_panel::AiAnswer {
+                        title,
+                        place: format!("{file} › {}", job.sent.name),
+                        text: answer.trim().to_owned(),
+                        path: self.path.clone(),
+                        original: job.sent.code.clone(),
+                        system: job.sent.system.clone(),
+                        user: job.sent.user.clone(),
+                        all_text: job.sent.all_text.clone(),
+                        sent_path,
+                    }));
                 false
             }
         }
