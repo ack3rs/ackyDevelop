@@ -971,7 +971,11 @@ fn painted_glyphs(
         .filter_map(|shape| match &shape.shape {
             Shape::Text(t) => Some((
                 t.galley.text().to_owned(),
-                t.galley.job.sections.first().map_or(t.fallback_color, |s| s.format.color),
+                t.galley
+                    .job
+                    .sections
+                    .first()
+                    .map_or(t.fallback_color, |s| s.format.color),
                 t.pos,
             )),
             _ => None,
@@ -993,7 +997,14 @@ fn bookmarks_and_todos_show_in_the_gutter() {
     let (_, colour, at) = bookmark.expect("a bookmark icon");
     assert_eq!(*colour, c.cyan);
     assert!((at.y - y_of("start here")).abs() < 4.0, "on its line");
-    assert!(at.x < glyphs.iter().find(|(t, _, _)| t.contains("start here")).unwrap().2.x);
+    assert!(
+        at.x < glyphs
+            .iter()
+            .find(|(t, _, _)| t.contains("start here"))
+            .unwrap()
+            .2
+            .x
+    );
     let todo = glyphs.iter().find(|(t, _, _)| t == icon::CHECK_SQUARE);
     let (_, colour, at) = todo.expect("a TODO icon");
     assert_eq!(*colour, c.orange);
