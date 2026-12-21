@@ -102,22 +102,14 @@ pub(super) fn groups(t: &mut Theme) -> Vec<Group<'_>> {
                     font(&mut t.ui_font, &mut t.ui_font_size, 10.0..=20.0, "ui_font"),
                 ),
                 row(
-                    "Panel font size",
+                    "Panel font",
                     "Project, Structure, Git and other tool panels",
-                    |ui| {
-                        // Panels use the interface family. Reserve the font
-                        // dropdown column so their size lines up with the others.
-                        ui.add_space(170.0);
-                        widgets::stepper(ui, &mut t.panel_font_size, 10.0..=20.0, 1.0, |v| {
-                            format!("{v:.0} pt")
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(
-                                RichText::new("Aa 0O 1lI {}")
-                                    .font(FontId::proportional(t.panel_font_size)),
-                            );
-                        });
-                    },
+                    font(
+                        &mut t.panel_font,
+                        &mut t.panel_font_size,
+                        10.0..=20.0,
+                        "panel_font",
+                    ),
                 ),
                 row(
                     "Editor font",
@@ -267,7 +259,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
         ui.horizontal_wrapped(|ui| {
             ui.label(theme::title(group.title.unwrap_or_default()));
             if group.title == Some("Fonts") {
-                ui.label(theme::help("⌘+ and ⌘− change the editor size"));
+                ui.label(theme::help("⌘+ and ⌘− change the editor size only"));
             }
         });
         card().show(ui, |ui| {
@@ -276,7 +268,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
                 if index > 0 {
                     ui.separator();
                 }
-                control_row(ui, row, &mut state.highlight);
+                control_row(ui, row, &mut state.highlight, group.title == Some("Fonts"));
             }
         });
     }
@@ -291,7 +283,7 @@ pub(super) fn search_group(ui: &mut Ui, group: Group, highlight: &mut Option<Hig
             ui.label(theme::title(group.title.unwrap_or_default()));
             card().show(ui, |ui| {
                 for row in group.rows {
-                    control_row(ui, row, highlight);
+                    control_row(ui, row, highlight, group.title == Some("Fonts"));
                 }
             });
         }
@@ -299,21 +291,48 @@ pub(super) fn search_group(ui: &mut Ui, group: Group, highlight: &mut Option<Hig
     ui.add_space(12.0);
 }
 
-fn control_row(ui: &mut Ui, row: Row, highlight: &mut Option<Highlight>) {
+fn control_row(ui: &mut Ui, row: Row, highlight: &mut Option<Highlight>, is_font: bool) {
     flash_row(ui, row.label, highlight, |ui| {
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.set_width(170.0);
+        let width = ui.available_width();
+        let label_width = if is_font { width * 0.34 } else { 170.0 };
+        let description = |ui: &mut Ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            if is_font {
+                let size = egui::TextStyle::Body.resolve(ui.style()).size;
+                ui.label(RichText::new(row.label).font(FontId::new(size, theme::bold())));
+            } else {
                 ui.label(row.label);
-                ui.label(theme::help(row.help));
+            }
+            let help = theme::help(row.help);
+            ui.label(if is_font {
+                help.color(theme::c().text_dim)
+            } else {
+                help
             });
-            ui.horizontal_wrapped(|ui| {
-                widgets::outlined(ui);
-                if let Control::Other(draw) = row.control {
-                    draw(ui);
-                }
+        };
+        let controls = |ui: &mut Ui| {
+            widgets::outlined(ui);
+            if let Control::Other(draw) = row.control {
+                draw(ui);
+            }
+        };
+        if is_font && width < 550.0 {
+            // At narrow widths use the whole row for the description rather
+            // than squeezing it into a column of one-word lines.
+            description(ui);
+            ui.horizontal_wrapped(controls);
+        } else {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(label_width);
+                    description(ui);
+                });
+                ui.horizontal_wrapped(controls);
             });
-        });
+        }
+        if is_font {
+            ui.add_space(4.0);
+        }
     });
 }
 

@@ -17,7 +17,7 @@ Settings › Appearance. This file says how they're used.
 
 ## Numbers
 
-Sizes are in points. Interface font sizes are derived from the theme's interface font size. Tool panels use the separate panel font size, with row heights growing to fit larger text. Fades
+Sizes are in points. Interface font sizes are derived from the theme's interface font size. Tool panels use their own font family and size, with row heights growing to fit larger text. Fades
 go from 0 (the theme's text colour) to 1 (its background).
 
 ### Text
@@ -175,7 +175,7 @@ Every page of Settings has the same layout:
 
 ### Settings › Appearance
 
-`settings-appearance.png`. The theme card contains management actions, file help, warnings and a live Go preview. The Colours card groups Interface and Code and status swatches with hex values and visible help. Reset to Default offers Undo. The Fonts and Spacing cards show the chosen values alongside live samples. The page scrolls vertically.
+`settings-appearance.png`. The theme card contains management actions, file help, warnings and a live Go preview. The Colours card groups Interface and Code and status swatches with hex values and visible help. Reset to Default offers Undo. The Fonts card uses a wide description column, aligned font dropdowns and size steppers, and samples to the right of a divider. Its rows stack on narrow screens. The Spacing card shows the chosen values alongside live samples. The page scrolls vertically.
 
 ### Settings › Editor
 

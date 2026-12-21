@@ -298,7 +298,11 @@ pub const COMMANDS: &[Command] = &[
 /// Second shortcuts, handled by the app (the menu shows only the first):
 /// ⇧⌘A is JetBrains' "Find Action". ⇧⇧ for Search Everywhere is a double
 /// tap, detected in `panels::palette`.
-pub const EXTRA_SHORTCUTS: &[(Cmd, &str)] = &[(C::CommandPalette, "Cmd+Shift+A")];
+pub const EXTRA_SHORTCUTS: &[(Cmd, &str)] = &[
+    (C::CommandPalette, "Cmd+Shift+A"),
+    // On layouts that report a separate plus key, Cmd+= never reaches us.
+    (C::ZoomIn, "Cmd++"),
+];
 
 /// The menu a command lives in, shown beside it in the palette.
 pub fn category(cmd: Cmd) -> &'static str {
