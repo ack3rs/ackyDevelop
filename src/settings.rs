@@ -98,6 +98,8 @@ pub struct Theme {
     /// Labels, tabs and buttons. An installed font's name, or a path.
     pub ui_font: String,
     pub ui_font_size: f32,
+    /// Text in the side and bottom tool panels, independent of editor zoom.
+    pub panel_font_size: f32,
     /// The editor, diffs and other code.
     pub editor_font: String,
     pub editor_font_size: f32,
@@ -115,6 +117,7 @@ impl Default for Theme {
         Self {
             ui_font: BUNDLED_FONT.to_owned(),
             ui_font_size: 13.0,
+            panel_font_size: 13.0,
             editor_font: BUNDLED_FONT.to_owned(),
             editor_font_size: 13.0,
             terminal_font: BUNDLED_FONT.to_owned(),
@@ -600,6 +603,12 @@ fn theme_from(value: toml::Value, path: &str, problems: &mut Vec<String>) -> The
     };
     let palette = table.remove("palette");
     let mut theme: Theme = lenient(toml::Value::Table(table), path, problems);
+    if !(10.0..=20.0).contains(&theme.panel_font_size) {
+        problems.push(format!(
+            "{path}.panel_font_size must be between 10 and 20; using the default"
+        ));
+        theme.panel_font_size = Theme::default().panel_font_size;
+    }
     if let Some(palette) = palette {
         theme.palette = lenient(palette, &format!("{path}.palette"), problems);
     }
@@ -670,11 +679,28 @@ mod tests {
         s.editor.tab_width = 2;
         s.duplicate_theme();
         s.theme_mut().editor_font = "Menlo".into();
+        s.theme_mut().panel_font_size = 16.0;
         s.theme_mut().item_spacing = [8.0, 6.0];
         let text = toml::to_string_pretty(&s).unwrap();
         assert!(text.contains("strings = \"#FFD866\""), "{text}");
         assert!(text.contains("[themes.\"Default copy\"]"), "{text}");
         assert_eq!(Settings::from_toml(&text).unwrap(), s);
+    }
+
+    #[test]
+    fn panel_font_size_defaults_for_old_themes_and_validates_edited_values() {
+        let old =
+            Settings::from_toml("[themes.Default]\nui_font_size = 18.0\neditor_font_size = 22.0\n")
+                .unwrap();
+        assert_eq!(old.theme().panel_font_size, 13.0);
+        let invalid = Settings::from_toml("[themes.Default]\npanel_font_size = 100.0\n").unwrap();
+        assert_eq!(invalid.theme().panel_font_size, 13.0);
+        assert!(
+            invalid
+                .problems
+                .iter()
+                .any(|p| p.contains("panel_font_size"))
+        );
     }
 
     #[test]

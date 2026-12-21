@@ -336,6 +336,7 @@ impl Workspace {
         let Tab::Tool(tool) = tab else {
             return None;
         };
+        theme::panel_fonts(ui, settings.theme().panel_font_size);
         let root = self.project.path.clone();
         let mut outcome = None;
         match tool {

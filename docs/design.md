@@ -17,7 +17,7 @@ Settings › Appearance. This file says how they're used.
 
 ## Numbers
 
-Sizes are in points. Font sizes are added to the theme's interface font size. Fades
+Sizes are in points. Interface font sizes are derived from the theme's interface font size. Tool panels use the separate panel font size, with row heights growing to fit larger text. Fades
 go from 0 (the theme's text colour) to 1 (its background).
 
 ### Text

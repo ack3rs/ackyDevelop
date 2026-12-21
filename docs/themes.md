@@ -1,7 +1,7 @@
 # Themes
 
 A theme (#11) sets the look of the whole app: the palette colours,
-the interface, editor and terminal fonts and their sizes, and the spacing
+the interface, editor and terminal fonts, their sizes, the panel font size, and the spacing
 between controls. Editing preferences such as tab width, line height and
 wrapping are not part of a theme; they stay the same whichever theme you
 use.
@@ -36,6 +36,7 @@ theme = "Night"
 [themes.Night]
 ui_font = "Hack"
 ui_font_size = 13.0
+panel_font_size = 13.0
 editor_font = "Menlo"
 editor_font_size = 14.0
 terminal_font = "Hack"
@@ -61,6 +62,7 @@ project_text = "#9F9E9E"
 | Key | Meaning |
 |---|---|
 | `ui_font`, `ui_font_size` | Labels, tabs, buttons and menus inside the app. |
+| `panel_font_size` | Text size (10–20 pt) in Project, Structure, Bookmarks, Commit, Git, Find, Debug, Errors and AI panels, including floating tool windows. Defaults to 13 pt. |
 | `editor_font`, `editor_font_size` | The editor, diffs, consoles and other code. ⌘+ and ⌘− change this size. |
 | `terminal_font`, `terminal_font_size` | The terminal. A monospaced font keeps columns lined up. |
 | `item_spacing` | Gap between controls, `[across, down]` in points. |

@@ -1,15 +1,13 @@
 //! The Structure panel (#68): the active file's outline. Clicking an entry
 //! goes to it, and the one the caret is in is highlighted.
 
-use egui::{Align2, CornerRadius, FontId, Sense, Ui, vec2};
+use egui::{Align2, CornerRadius, FontId, Sense, TextStyle, Ui, vec2};
 
 use super::editor::Doc;
 use super::side_panel::{empty, header};
 use crate::highlight::{Lang, MAX_HIGHLIGHT_BYTES};
 use crate::outline::{self, Entry};
 use crate::{theme, widgets};
-
-const ROW: f32 = 22.0;
 
 #[derive(Default)]
 pub struct Structure {
@@ -87,6 +85,7 @@ pub fn show(ui: &mut Ui, s: &mut Structure, doc: Option<&Doc>) -> Option<Picked>
         });
     });
     ui.add_space(2.0);
+    let row_height = theme::panel_row_height(ui);
     let current = outline::at(&s.entries, doc.cursor.0 - 1);
     let mut area = egui::ScrollArea::vertical()
         .id_salt("structure")
@@ -97,8 +96,8 @@ pub fn show(ui: &mut Ui, s: &mut Structure, doc: Option<&Doc>) -> Option<Picked>
         && let Some(i) = current
     {
         let (top, height) = s.view;
-        let y = i as f32 * ROW;
-        if y < top || y + ROW > top + height {
+        let y = i as f32 * row_height;
+        if y < top || y + row_height > top + height {
             area = area.vertical_scroll_offset((y - height / 2.0).max(0.0));
         }
     }
@@ -106,7 +105,7 @@ pub fn show(ui: &mut Ui, s: &mut Structure, doc: Option<&Doc>) -> Option<Picked>
     let mut clicked = None;
     ui.spacing_mut().item_spacing.y = 0.0;
     let entries = &s.entries;
-    let shown = area.show_rows(ui, ROW, entries.len(), |ui, rows| {
+    let shown = area.show_rows(ui, row_height, entries.len(), |ui, rows| {
         for i in rows {
             if row(ui, &entries[i], current == Some(i)).clicked() {
                 clicked = Some(entries[i].line);
@@ -119,7 +118,10 @@ pub fn show(ui: &mut Ui, s: &mut Structure, doc: Option<&Doc>) -> Option<Picked>
 
 fn row(ui: &mut Ui, entry: &Entry, current: bool) -> egui::Response {
     let c = theme::c();
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), theme::panel_row_height(ui)),
+        Sense::click(),
+    );
     let painter = ui.painter_at(rect);
     if current {
         painter.rect_filled(rect, CornerRadius::same(4), c.accent_fill);
@@ -140,7 +142,7 @@ fn row(ui: &mut Ui, entry: &Entry, current: bool) -> egui::Response {
         egui::pos2(x + 13.0, y),
         Align2::LEFT_CENTER,
         &entry.name,
-        FontId::proportional(13.0),
+        TextStyle::Body.resolve(ui.style()),
         c.project_text,
     );
     response.widget_info(|| {

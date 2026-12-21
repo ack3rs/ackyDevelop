@@ -102,6 +102,24 @@ pub(super) fn groups(t: &mut Theme) -> Vec<Group<'_>> {
                     font(&mut t.ui_font, &mut t.ui_font_size, 10.0..=20.0, "ui_font"),
                 ),
                 row(
+                    "Panel font size",
+                    "Project, Structure, Git and other tool panels",
+                    |ui| {
+                        // Panels use the interface family. Reserve the font
+                        // dropdown column so their size lines up with the others.
+                        ui.add_space(170.0);
+                        widgets::stepper(ui, &mut t.panel_font_size, 10.0..=20.0, 1.0, |v| {
+                            format!("{v:.0} pt")
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new("Aa 0O 1lI {}")
+                                    .font(FontId::proportional(t.panel_font_size)),
+                            );
+                        });
+                    },
+                ),
+                row(
                     "Editor font",
                     "Code, diffs and consoles",
                     font(

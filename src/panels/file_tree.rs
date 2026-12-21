@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use egui::{Align2, CornerRadius, FontId, Sense, Ui, vec2};
+use egui::{Align2, CornerRadius, Sense, TextStyle, Ui, vec2};
 
 use crate::file_ops::Operation;
 use crate::git::Repo;
@@ -246,7 +246,7 @@ fn row(
 ) -> egui::Response {
     let c = theme::c();
     let width = ui.available_width().max(200.0);
-    let (_, rect) = ui.allocate_space(vec2(width, 22.0));
+    let (_, rect) = ui.allocate_space(vec2(width, theme::panel_row_height(ui)));
     // A refresh can reorder rows while a context menu is open.
     let response = ui.interact(
         rect,
@@ -278,7 +278,7 @@ fn row(
         egui::pos2(x, y),
         Align2::LEFT_CENTER,
         &entry.name,
-        FontId::proportional(13.0),
+        TextStyle::Body.resolve(ui.style()),
         tint.map_or(c.project_text, |t| tints::colour(t, &c)),
     );
     response

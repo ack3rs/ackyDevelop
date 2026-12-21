@@ -3533,6 +3533,7 @@ fn show_workspace(
             .frame(side_corners.apply(side_panel_frame(tool)))
             .show_separator_line(true)
             .show(ui, |ui| {
+                theme::panel_fonts(ui, settings.theme().panel_font_size);
                 let active = ws.editor.active_path().map(Path::to_path_buf);
                 ws.file_tree.git_enabled = ws.git.is_repo() == Some(true);
                 // Names in their Git colours (#7), rebuilt when Git's state

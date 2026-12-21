@@ -254,30 +254,48 @@ pub fn apply(ctx: &egui::Context, settings: &Settings) {
     let [ix, iy] = theme.item_spacing;
     let [bx, by] = theme.button_padding;
     ctx.all_styles_mut(|style| {
-        use FontFamily::Proportional;
-        style.text_styles = [
-            (
-                TextStyle::Heading,
-                FontId::new(ui_size + design::TITLE_SIZE, bold()),
-            ),
-            (
-                help_style(),
-                FontId::new(ui_size + design::HELP_SIZE, Proportional),
-            ),
-            (TextStyle::Body, FontId::new(ui_size, Proportional)),
-            (TextStyle::Button, FontId::new(ui_size, Proportional)),
-            (TextStyle::Small, FontId::new(ui_size - 2.0, Proportional)),
-            (
-                TextStyle::Monospace,
-                FontId::new(code_size, FontFamily::Monospace),
-            ),
-        ]
-        .into();
+        style.text_styles = text_styles(ui_size, code_size);
         style.spacing.item_spacing = egui::vec2(ix, iy);
         style.spacing.button_padding = egui::vec2(bx, by);
         style.spacing.interact_size.y = design::CONTROL_HEIGHT;
         style.visuals = visuals(&colours);
     });
+}
+
+/// Keep typography's relative sizes in one place. A tool panel borrows
+/// these styles with its own size, so zooming the editor can't enlarge Git.
+fn text_styles(ui_size: f32, code_size: f32) -> std::collections::BTreeMap<TextStyle, FontId> {
+    use FontFamily::Proportional;
+    [
+        (
+            TextStyle::Heading,
+            FontId::new(ui_size + design::TITLE_SIZE, bold()),
+        ),
+        (
+            help_style(),
+            FontId::new(ui_size + design::HELP_SIZE, Proportional),
+        ),
+        (TextStyle::Body, FontId::new(ui_size, Proportional)),
+        (TextStyle::Button, FontId::new(ui_size, Proportional)),
+        (TextStyle::Small, FontId::new(ui_size - 2.0, Proportional)),
+        (
+            TextStyle::Monospace,
+            FontId::new(code_size, FontFamily::Monospace),
+        ),
+    ]
+    .into()
+}
+
+/// Apply the tool panel size only to its contents. Editor tabs, terminal
+/// buffers and Settings keep their own typography.
+pub fn panel_fonts(ui: &mut egui::Ui, size: f32) {
+    ui.style_mut().text_styles = text_styles(size, size);
+}
+
+/// At the default size the tree and Git graph keep their familiar 22pt rows.
+/// Grow for larger text; a giant font in a tiny row makes a lovely ransom note.
+pub fn panel_row_height(ui: &egui::Ui) -> f32 {
+    (ui.text_style_height(&TextStyle::Body) + 6.0).max(22.0)
 }
 
 /// The theme's fonts: interface (proportional), editor (monospace) and
