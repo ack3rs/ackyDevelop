@@ -7659,3 +7659,81 @@ fn the_status_bar_counts_bookmarks_todos_and_links() {
     h.click("TODOs: 2");
     assert_eq!(h.ws().layout.side, Some(SideTool::Bookmarks));
 }
+
+#[test]
+fn clicking_another_prompt_selects_it_for_editing() {
+    let mut h = Harness::with_files("ai-pick", &[("add.go", COMMENT_ME)]);
+    h.app.settings.ai.prompts = vec![
+        crate::ai_prompts::ai_comments(),
+        explain(crate::ai_prompts::WorksOn::Function),
+    ];
+    h.app.settings_ui.open = true;
+    h.app
+        .settings_ui
+        .show_pane(settings_window::Pane::AiPrompts);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let row = |h: &Harness| {
+        let id = h.button("Explain").expect("the Explain row");
+        h.nodes.iter().find(|(i, _)| *i == id).unwrap().1.clone()
+    };
+    let editing = |h: &Harness, title: &str| h.nodes.iter().any(|(_, n)| n.value() == Some(title));
+    assert!(
+        editing(&h, "AI Comments"),
+        "the first is chosen to start with"
+    );
+    let b = row(&h).bounds().unwrap();
+    let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+    h.mouse(at, egui::PointerButton::Primary, 1);
+    assert!(editing(&h, "Explain"), "the clicked prompt's title to edit");
+}
+
+#[test]
+fn dragging_a_prompt_moves_it() {
+    let mut h = Harness::with_files("ai-drag", &[("add.go", COMMENT_ME)]);
+    h.app.settings.ai.prompts = vec![
+        crate::ai_prompts::ai_comments(),
+        explain(crate::ai_prompts::WorksOn::Function),
+    ];
+    h.app.settings_ui.open = true;
+    h.app
+        .settings_ui
+        .show_pane(settings_window::Pane::AiPrompts);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let centre = |h: &Harness, label: &str| {
+        let id = h.button(label).unwrap();
+        let b = h
+            .nodes
+            .iter()
+            .find(|(i, _)| *i == id)
+            .unwrap()
+            .1
+            .bounds()
+            .unwrap();
+        egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+    };
+    let (from, to) = (centre(&h, "Explain"), centre(&h, "AI Comments"));
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.frame(vec![Event::PointerMoved(from), button(from, true)]);
+    for step in 1..=6 {
+        let at = from + (to - from) * (step as f32 / 6.0);
+        h.frame(vec![Event::PointerMoved(at)]);
+    }
+    h.frame(vec![button(to, false)]);
+    h.frame(vec![]);
+    let titles: Vec<_> = h
+        .app
+        .settings
+        .ai
+        .prompts
+        .iter()
+        .map(|p| p.title.clone())
+        .collect();
+    assert_eq!(titles, ["Explain", "AI Comments"]);
+}

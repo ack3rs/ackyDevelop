@@ -457,9 +457,11 @@ pub(crate) fn filled_tile(painter: &egui::Painter, rect: egui::Rect, colour: Col
 }
 
 /// A row of a Plugins-style list: a tile, the name, and a grey line under
-/// it, highlighted when `selected`. Read out as `name`.
+/// it, highlighted when `selected`. Read out as `name`. `sense` is click,
+/// or click and drag for a list you can reorder.
 pub(crate) fn list_row(
     ui: &mut Ui,
+    sense: Sense,
     selected: bool,
     name: &str,
     meta: &str,
@@ -467,8 +469,7 @@ pub(crate) fn list_row(
     tile: impl FnOnce(&egui::Painter, egui::Rect),
 ) -> egui::Response {
     let c = theme::c();
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), sense);
     let painter = ui.painter();
     if selected {
         painter.rect_filled(rect, CornerRadius::same(8), c.accent_fill);
@@ -524,9 +525,17 @@ fn row(ui: &mut Ui, state: &mut PluginEditor, pick: Pick, p: &Plugin, approved: 
         (true, true) => c.text,
         (true, false) => c.label,
     };
-    let response = list_row(ui, selected, name, &summary(p), ink, |painter, rect| {
-        tile(painter, rect, p, approved);
-    });
+    let response = list_row(
+        ui,
+        Sense::click(),
+        selected,
+        name,
+        &summary(p),
+        ink,
+        |painter, rect| {
+            tile(painter, rect, p, approved);
+        },
+    );
     if response.clicked() {
         state.selected = Some(pick);
     }

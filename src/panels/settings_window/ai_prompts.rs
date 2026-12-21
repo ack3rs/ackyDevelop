@@ -234,25 +234,32 @@ fn prompt_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Prompt], op: &mut Op
             p.title.as_str()
         };
         let ink = if selected { c.text } else { c.label };
-        let draw = |ui: &mut Ui| {
-            list_row(ui, selected, title, &meta(p), ink, |painter, rect| {
-                prompt_tile(painter, rect, p)
-            })
-        };
         // Drag to reorder, but not while searching: the rows in between
-        // are hidden.
-        let clicked = if searching {
-            draw(ui).clicked()
+        // are hidden. The row takes clicks and drags itself: a drag area
+        // laid over it would take its clicks.
+        let sense = if searching {
+            Sense::click()
         } else {
-            let id = ui.make_persistent_id(("ai_prompt_row", i));
-            let row = ui.dnd_drag_source(id, i, draw);
-            if let Some(from) = row.response.dnd_release_payload::<usize>()
+            Sense::click_and_drag()
+        };
+        let row = list_row(
+            ui,
+            sense,
+            selected,
+            title,
+            &meta(p),
+            ink,
+            |painter, rect| prompt_tile(painter, rect, p),
+        );
+        if !searching {
+            row.dnd_set_drag_payload(i);
+            if let Some(from) = row.dnd_release_payload::<usize>()
                 && *from != i
             {
                 *op = Some(ListOp::Move(*from, i));
             }
-            row.inner.clicked()
-        };
+        }
+        let clicked = row.clicked();
         if clicked {
             state.ai_selected = i;
         }
