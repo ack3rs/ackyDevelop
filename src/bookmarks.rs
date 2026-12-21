@@ -43,8 +43,8 @@ pub struct Marker {
     pub line: usize,
 }
 
-const OPENERS: [&str; 4] = ["//", "<!--", "/*", "#"];
-const CLOSERS: [&str; 2] = ["*/", "-->"];
+const OPENERS: [&str; 5] = ["//", "<!--", "{{/*", "/*", "#"];
+const CLOSERS: [&str; 3] = ["*/}}", "*/", "-->"];
 
 /// The marker on one line, if any: (kind, name, description).
 pub fn parse_line(line: &str) -> Option<(Kind, String, Option<String>)> {

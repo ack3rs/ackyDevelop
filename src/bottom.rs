@@ -424,11 +424,9 @@ impl Workspace {
                         if let Some(path) = &a.path {
                             self.editor.open(path);
                             let active = self.editor.active;
-                            let put = self
-                                .editor
-                                .docs
-                                .get_mut(active)
-                                .is_some_and(|d| d.insert_below(&a.original, &a.range, a.version, &a.text));
+                            let put = self.editor.docs.get_mut(active).is_some_and(|d| {
+                                d.insert_below(&a.original, &a.range, a.version, &a.text)
+                            });
                             if put {
                                 outcome = Some(Outcome::Editor);
                             } else {

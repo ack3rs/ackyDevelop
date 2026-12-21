@@ -42,6 +42,33 @@ fn marks(lang: Lang) -> Option<Marks> {
     }
 }
 
+impl EditorCore {
+    /// Put a `tag` comment (`BOOKMARK:`, `TODO:`) on a new line above
+    /// `line`, indented like it, with the caret where its name goes. False
+    /// when `lang` has no comments.
+    pub fn add_marker(&mut self, lang: Lang, line: usize, tag: &str) -> bool {
+        let Some(m) = marks(lang) else {
+            return false;
+        };
+        let text = self.buffer.line_text(line);
+        let indent: String = text
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect();
+        let close = if m.close.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", m.close)
+        };
+        let at = self.buffer.line_start(line);
+        let head = format!("{indent}{} {tag} ", m.open);
+        self.replace_ranges(&[(at..at, format!("{head}{close}\n"))], None);
+        let caret = at + head.chars().count();
+        self.set_cursor(Selection::cursor(caret), false);
+        true
+    }
+}
+
 /// Whether `lang` has comments to add and remove.
 pub fn can_comment(lang: Lang) -> bool {
     marks(lang).is_some()

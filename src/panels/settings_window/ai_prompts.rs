@@ -253,7 +253,12 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
                 ui.vertical(|ui| {
                     // The list's card, the gap, both cards' margins and the scroll bar.
                     ui.set_width((total - 250.0 - 28.0 - 28.0 - 12.0 - 16.0).max(320.0));
-                    form(ui, &mut list[i], state.ai_preview.as_ref(), &mut state.ai_sent);
+                    form(
+                        ui,
+                        &mut list[i],
+                        state.ai_preview.as_ref(),
+                        &mut state.ai_sent,
+                    );
                 });
             });
         }

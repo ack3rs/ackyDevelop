@@ -194,6 +194,19 @@ impl Harness {
         self.frame(vec![]);
     }
 
+    fn is_disabled(&self, id: accesskit::NodeId) -> bool {
+        self.nodes.iter().any(|(i, n)| *i == id && n.is_disabled())
+    }
+
+    /// How far down the button labelled `label` is.
+    fn button_y(&self, label: &str) -> f64 {
+        let id = self
+            .button(label)
+            .unwrap_or_else(|| panic!("{label} on screen"));
+        let node = &self.nodes.iter().find(|(i, _)| *i == id).unwrap().1;
+        node.bounds().unwrap().y0
+    }
+
     fn has_button(&self, label: &str) -> bool {
         self.button(label).is_some()
     }
@@ -2314,6 +2327,7 @@ fn right_click_definition_jumps_like_command_click() {
     h.ws().editor.open(&file);
     h.frame(vec![]);
     h.right_click("<b class", 12);
+    h.click("Go To");
     h.click("Definition");
     h.frame(vec![]);
     h.frame(vec![]);
@@ -2533,7 +2547,7 @@ fn the_spinner_names_the_running_prompt() {
 }
 
 #[test]
-fn right_click_on_a_blank_line_offers_no_definition() {
+fn right_click_anywhere_opens_the_menu() {
     let mut h = Harness::with_files(
         "menu-blank",
         &[("notes.go", "package main\n\n\nfunc a() {}\n")],
@@ -2542,12 +2556,140 @@ fn right_click_on_a_blank_line_offers_no_definition() {
     h.ws().editor.open(&file);
     h.frame(vec![]);
     h.right_click("func a", 5);
-    assert!(h.has_button("Definition"), "on a word");
+    h.click("Go To");
+    let id = h.button("Definition").expect("on a word");
+    assert!(!h.is_disabled(id));
     h.press(Key::Escape, Modifiers::NONE);
+    h.press(Key::Escape, Modifiers::NONE);
+    // Past the end of a line: the menu still opens, Definition greyed.
     h.right_click("package", 20);
-    assert!(!h.has_button("Definition"), "past the end of a line");
+    assert!(
+        h.has_button("Paste"),
+        "the menu opens past the end of a line"
+    );
+    h.click("Go To");
+    let id = h.button("Definition").expect("in Go To");
+    assert!(h.is_disabled(id));
 }
 
+#[test]
+fn the_menu_reads_bookmark_todo_cut_copy_paste_go_to_ai() {
+    let mut h = Harness::with_files("menu-order", &[("add.go", COMMENT_ME)]);
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("\treturn", 3);
+    let order = [
+        "Add Bookmark",
+        "Add TODO",
+        "Cut",
+        "Copy",
+        "Paste",
+        "Go To",
+        "AI",
+        "Select Function",
+    ];
+    let ys: Vec<f64> = order.iter().map(|l| h.button_y(l)).collect();
+    assert!(ys.windows(2).all(|w| w[0] < w[1]), "{order:?} {ys:?}");
+}
+
+#[test]
+fn cut_and_copy_are_greyed_with_nothing_selected() {
+    let mut h = Harness::with_files("menu-copy", &[("add.go", COMMENT_ME)]);
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("\treturn", 3);
+    for label in ["Cut", "Copy"] {
+        let id = h.button(label).unwrap();
+        assert!(h.is_disabled(id), "{label} with nothing selected");
+    }
+    let id = h.button("Paste").unwrap();
+    assert!(!h.is_disabled(id));
+}
+
+#[test]
+fn copy_and_cut_from_the_menu_use_the_selection() {
+    let mut h = Harness::with_files("menu-cut", &[("add.go", COMMENT_ME)]);
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.caret_after("\treturn ");
+    h.key_with(Key::End, Modifiers::SHIFT);
+    // Right-clicking inside the selection keeps it (a tab is 4 columns).
+    h.right_click("\treturn", 13);
+    h.click("Copy");
+    assert_eq!(h.copied.last().map(String::as_str), Some("a + b"));
+    h.right_click("\treturn", 13);
+    h.click("Cut");
+    assert_eq!(h.doc_text(), COMMENT_ME.replace("return a + b", "return "));
+}
+
+#[test]
+fn paste_from_the_menu_puts_the_clipboard_at_the_click() {
+    let mut h = Harness::with_files("menu-paste", &[("add.go", COMMENT_ME)]);
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    crate::app::set_test_clipboard("b * ");
+    // Before the last b (a tab is 4 columns).
+    h.right_click("\treturn", 15);
+    h.click("Paste");
+    assert_eq!(h.doc_text(), COMMENT_ME.replace("a + b", "a + b * b"));
+}
+
+#[test]
+fn add_bookmark_writes_a_comment_above_the_line() {
+    let mut h = Harness::with_files("menu-bookmark", &[("add.go", COMMENT_ME)]);
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("\treturn", 3);
+    h.click("Add Bookmark");
+    h.type_text("the sum");
+    assert_eq!(
+        h.doc_text(),
+        COMMENT_ME.replace("\treturn", "\t// BOOKMARK: the sum\n\treturn")
+    );
+}
+
+#[test]
+fn add_todo_in_a_template_uses_its_comments() {
+    let mut h = Harness::with_files(
+        "menu-todo",
+        &[("card.gohtml", "<div>\n  {{.Name}}\n</div>\n")],
+    );
+    let file = h.dir.join("card.gohtml");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("  {{.Name", 4);
+    h.click("Add TODO");
+    h.type_text("escape it");
+    let text = h.doc_text();
+    assert_eq!(
+        text,
+        "<div>\n  {{/* TODO: escape it */}}\n  {{.Name}}\n</div>\n"
+    );
+    let found = crate::bookmarks::scan_text(&file, &text);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].name, "escape it");
+}
+
+#[test]
+fn go_to_lists_the_structure_and_jumps_there() {
+    let text = "package main\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n\nfunc Sub(a, b int) int {\n\treturn a - b\n}\n";
+    let mut h = Harness::with_files("menu-goto", &[("calc.go", text)]);
+    let file = h.dir.join("calc.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("package", 3);
+    h.click("Go To");
+    assert!(h.has_button("Add"));
+    h.click("Sub");
+    h.frame(vec![]);
+    let doc = h.ws().editor.active_doc().unwrap();
+    assert_eq!(doc.cursor.0, 7, "on func Sub's line");
+}
 #[test]
 fn the_index_drops_stale_results_and_settings_switch_sources_off() {
     let mut h = site("idx-stale");
@@ -2696,6 +2838,7 @@ fn right_click_on_a_func_greys_definition_and_lists_its_usages() {
     };
     // On the func itself: Definition is greyed out.
     h.right_click("func orders", 6);
+    h.click("Go To");
     wait(&mut h, "definition check", &|h| {
         h.has_button("Definition") && !enabled(h, "Definition")
     });
@@ -2709,6 +2852,7 @@ fn right_click_on_a_func_greys_definition_and_lists_its_usages() {
     assert_eq!(h.active_file(), ("other.go".to_owned(), 4));
     // On a call: Definition goes to the func.
     h.right_click("\torders(nil", 2);
+    h.click("Go To");
     wait(&mut h, "menu on a call", &|h| h.has_button("Definition"));
     assert!(enabled(&h, "Definition"));
     h.click("Definition");
@@ -7447,7 +7591,9 @@ fn the_ai_prompts_page_reads_the_file_only_when_it_changes() {
     h.ws().editor.open(&file);
     h.frame(vec![]);
     h.app.settings_ui.open = true;
-    h.app.settings_ui.show_pane(settings_window::Pane::AiPrompts);
+    h.app
+        .settings_ui
+        .show_pane(settings_window::Pane::AiPrompts);
     h.frame(vec![]);
     let stamp = |h: &Harness| h.app.settings_ui.ai_preview.as_ref().map(|p| p.stamp);
     let first = stamp(&h).expect("a preview of add.go");

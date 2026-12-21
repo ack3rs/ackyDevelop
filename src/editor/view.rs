@@ -19,6 +19,7 @@ use super::layout::Row;
 use super::selection::{self, Motion, Selection};
 use crate::highlight::{self, Lang};
 use crate::theme;
+use egui_phosphor::regular as icon;
 
 // ---- Look and feel of the caret and current line ----------------------
 // Ackers signed these off on 2026-12-12 ("the cursor and highlighted line is
@@ -200,6 +201,10 @@ pub struct ViewState {
 /// what to watch while debugging.
 #[derive(Default)]
 struct Menu {
+    /// The line right-clicked, 0-based.
+    line: usize,
+    /// The file's outline, for Go To.
+    outline: Vec<crate::outline::Entry>,
     definition: Option<usize>,
     /// The function clicked in, in chars.
     function: Option<std::ops::Range<usize>>,
@@ -375,12 +380,19 @@ fn put_answer(
 }
 
 /// The right-click menu for char `at`.
-fn menu_at(core: &mut EditorCore, view: &ViewState, lang: Lang, at: usize) -> Menu {
+fn menu_at(core: &mut EditorCore, view: &ViewState, lang: Lang, at: usize, on_text: bool) -> Menu {
     let definition = core
         .buffer
         .char_at(at)
-        .filter(|c| super::buffer::is_word_char(*c))
+        .filter(|c| on_text && super::buffer::is_word_char(*c))
         .map(|_| at);
+    let outline = if crate::outline::supported(lang)
+        && core.buffer.len_chars() <= highlight::MAX_HIGHLIGHT_BYTES
+    {
+        crate::outline::outline(lang, &core.buffer.rope().to_string())
+    } else {
+        Vec::new()
+    };
     let watch = (view.debugging && lang == Lang::Go)
         .then(|| {
             // The selection if it's on it: `len(items)`.
@@ -399,6 +411,8 @@ fn menu_at(core: &mut EditorCore, view: &ViewState, lang: Lang, at: usize) -> Me
         _ => None,
     };
     Menu {
+        line: core.buffer.line_of(at),
+        outline,
         definition,
         function: core.function_at(lang, at),
         watch,
@@ -491,11 +505,71 @@ fn scroll_bars(recent: bool) -> egui::style::ScrollStyle {
 }
 
 /// More room around the right-click menu's items.
+/// A row of the right-click menu: an icon in its own column, the label, and
+/// the shortcut in grey on the right. Read out as just `label`.
+fn menu_item(
+    ui: &mut Ui,
+    glyph: &str,
+    colour: egui::Color32,
+    label: &str,
+    shortcut: &str,
+    enabled: bool,
+) -> egui::Response {
+    let mut button = egui::Button::new((menu_icon(glyph, colour), label));
+    if !shortcut.is_empty() {
+        button = button.shortcut_text(egui::RichText::new(shortcut).color(theme::c().text_dim));
+    }
+    let response = ui.add_enabled(enabled, button);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    response
+}
+
+/// A menu row that opens `add` to the side.
+fn submenu(
+    ui: &mut Ui,
+    glyph: &str,
+    colour: egui::Color32,
+    label: &str,
+    add: impl FnOnce(&mut Ui),
+) {
+    let response = ui
+        .menu_button((menu_icon(glyph, colour), label), add)
+        .response;
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+}
+
+/// A menu icon, the same width whatever the glyph.
+fn menu_icon(glyph: &str, colour: egui::Color32) -> egui::Atom<'static> {
+    use egui::AtomExt;
+    egui::RichText::new(glyph.to_owned())
+        .color(colour)
+        .atom_size(vec2(16.0, 14.0))
+}
+
+/// One of the file's functions and types in Go To, like the Structure
+/// panel's, with its line number on the right.
+fn structure_item(ui: &mut Ui, entry: &crate::outline::Entry) -> egui::Response {
+    let c = theme::c();
+    use egui::AtomExt;
+    // Nested entries step in, icon and all, as in the Structure panel.
+    let indent = "".atom_size(vec2(entry.depth as f32 * 14.0, 0.0));
+    let button = egui::Button::new((
+        indent,
+        menu_icon(entry.icon, c.text_dim),
+        entry.name.as_str(),
+    ))
+    .shortcut_text(egui::RichText::new(format!("{}", entry.line + 1)).color(c.text_dim));
+    let response = ui.add(button);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &entry.name));
+    response
+}
+
+/// The right-click menu's spacing: compact rows, like GoLand's.
 fn roomy(ui: &mut Ui) {
-    ui.set_min_width(210.0);
+    ui.set_min_width(230.0);
     let spacing = ui.spacing_mut();
-    spacing.button_padding = vec2(12.0, 6.0);
-    spacing.item_spacing.y = 3.0;
+    spacing.button_padding = vec2(10.0, 4.0);
+    spacing.item_spacing.y = 1.0;
 }
 
 impl ViewState {
@@ -590,7 +664,14 @@ impl ViewState {
             }
             Reply::Replace | Reply::Insert => {
                 let insert = reply == Reply::Insert;
-                if let Err(body) = put_answer(core, insert, &job.sent.range, job.sent.version, &job.sent.code, &code) {
+                if let Err(body) = put_answer(
+                    core,
+                    insert,
+                    &job.sent.range,
+                    job.sent.version,
+                    &job.sent.code,
+                    &code,
+                ) {
                     self.ai_notes.push(AiNote::Failed {
                         title: title.clone(),
                         body: body.to_owned(),
@@ -599,7 +680,10 @@ impl ViewState {
                 }
                 let name = &job.sent.name;
                 if insert {
-                    done(self, format!("Inserted below {name}. Undo (⌘Z) takes it out."));
+                    done(
+                        self,
+                        format!("Inserted below {name}. Undo (⌘Z) takes it out."),
+                    );
                 } else {
                     done(self, format!("Replaced {name}. Undo (⌘Z) puts it back."));
                 }
@@ -625,8 +709,8 @@ impl ViewState {
                         text: answer.trim().to_owned(),
                         path: self.path.clone(),
                         original: job.sent.code.clone(),
-                    range: job.sent.range.clone(),
-                    version: job.sent.version,
+                        range: job.sent.range.clone(),
+                        version: job.sent.version,
                         system: job.sent.system.clone(),
                         user: job.sent.user.clone(),
                         all_text: job.sent.all_text.clone(),
@@ -1028,31 +1112,92 @@ pub fn show(
             } else if popup_press {
                 view.gutter_press = true;
             }
-            if response.secondary_clicked() {
-                let at = response
-                    .interact_pointer_pos()
-                    .filter(|p| p.x >= text_left)
-                    .and_then(|p| {
-                        let index = (((p.y - origin.y) / rh).floor().max(0.0) as usize).min(rows - 1);
-                        let row = core.layout.row(&core.buffer, index);
-                        let cell = ((p.x - text_left) / cw) as usize;
-                        (cell < row.cell(&core.buffer, row.chars.end, tab))
-                            .then(|| row.hit(&core.buffer, cell, tab).head)
-                    });
-                view.menu = at.map(|at| menu_at(core, view, lang, at));
+            if response.secondary_clicked()
+                && let Some(p) = response.interact_pointer_pos()
+            {
+                // Anywhere: on the text, past a line's end, below the last
+                // line, or in the gutter (the line's start).
+                let index = (((p.y - origin.y) / rh).floor().max(0.0) as usize).min(rows - 1);
+                let row = core.layout.row(&core.buffer, index);
+                let cell = ((p.x - text_left) / cw).max(0.0) as usize;
+                let on_text = p.x >= text_left && cell < row.cell(&core.buffer, row.chars.end, tab);
+                let at = if p.x < text_left {
+                    row.chars.start
+                } else {
+                    row.hit(&core.buffer, cell, tab).head
+                };
+                // Outside the selection, the caret moves to the click.
+                let inside = core.selections.iter().any(|s| {
+                    let r = s.range();
+                    !r.is_empty() && r.start <= at && at <= r.end
+                });
+                if !inside {
+                    core.set_cursor(Selection::cursor(at), false);
+                }
+                view.menu = Some(menu_at(core, view, lang, at, on_text));
             }
             changed |= view.poll_prompt(core, ui.ctx());
             if let Some(mut menu) = view.menu.take() {
                 if let Some(lookup) = &mut menu.lookup {
                     lookup.poll(core, view.path.as_deref(), view.root.as_deref());
                 }
+                let mut focus_editor = false;
                 response.context_menu(|ui| {
                     roomy(ui);
-                    let here = menu.lookup.as_ref().is_some_and(|l| l.is_definition);
-                    if ui
-                        .add_enabled(
+                    let c = theme::c();
+                    let comments = super::lines::can_comment(lang);
+                    let no_comments = "This kind of file has no comments";
+                    for (glyph, colour, label, tag) in [
+                        (icon::BOOKMARK_SIMPLE, c.cyan, "Add Bookmark", "BOOKMARK:"),
+                        (icon::CHECK_SQUARE, c.orange, "Add TODO", "TODO:"),
+                    ] {
+                        if menu_item(ui, glyph, colour, label, "", comments)
+                            .on_disabled_hover_text(no_comments)
+                            .clicked()
+                        {
+                            changed |= core.add_marker(lang, menu.line, tag);
+                            focus_editor = true;
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    let selected = core.selections.iter().any(|s| !s.range().is_empty());
+                    if menu_item(ui, icon::SCISSORS, c.text_dim, "Cut", "⌘X", selected)
+                        .on_disabled_hover_text("Select some text first")
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(core.cut());
+                        changed = true;
+                        focus_editor = true;
+                        ui.close();
+                    }
+                    if menu_item(ui, icon::COPY, c.text_dim, "Copy", "⌘C", selected)
+                        .on_disabled_hover_text("Select some text first")
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(core.copy());
+                        focus_editor = true;
+                        ui.close();
+                    }
+                    if menu_item(ui, icon::CLIPBOARD_TEXT, c.text_dim, "Paste", "⌘V", true).clicked() {
+                        if let Some(text) = crate::app::clipboard_text() {
+                            core.paste(&text);
+                            changed = true;
+                        }
+                        focus_editor = true;
+                        ui.close();
+                    }
+                    ui.separator();
+                    submenu(ui, icon::NAVIGATION_ARROW, c.text_dim, "Go To", |ui| {
+                        roomy(ui);
+                        let here = menu.lookup.as_ref().is_some_and(|l| l.is_definition);
+                        if menu_item(
+                            ui,
+                            icon::SIGN_IN,
+                            c.text_dim,
+                            "Definition",
+                            "⌘I",
                             menu.definition.is_some() && !here,
-                            egui::Button::new("Definition"),
                         )
                         .on_disabled_hover_text(if here {
                             "This is the definition"
@@ -1060,53 +1205,59 @@ pub fn show(
                             "Right-click a name"
                         })
                         .clicked()
-                        && let Some(at) = menu.definition
-                    {
-                        core.set_cursor(Selection::cursor(at), false);
-                        definition = Some(at);
-                        ui.close();
-                    }
-                    if let Some(lookup) = &menu.lookup {
-                        ui.menu_button("Usages", |ui| {
-                            roomy(ui);
-                            match &lookup.found {
-                                None => {
-                                    ui.add_enabled(false, egui::Button::new("Looking…"));
-                                }
-                                Some(found) if found.is_empty() => {
-                                    ui.add_enabled(false, egui::Button::new("No usages"));
-                                }
-                                Some(found) => {
-                                    egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                                        for usage in found {
-                                            if usage_row(ui, usage).clicked() {
-                                                open = Some(usage.at.clone());
-                                                ui.close();
+                            && let Some(at) = menu.definition
+                        {
+                            core.set_cursor(Selection::cursor(at), false);
+                            definition = Some(at);
+                            ui.close();
+                        }
+                        if let Some(lookup) = &menu.lookup {
+                            submenu(ui, icon::LIST_MAGNIFYING_GLASS, c.text_dim, "Usages", |ui| {
+                                roomy(ui);
+                                match &lookup.found {
+                                    None => {
+                                        ui.add_enabled(false, egui::Button::new("Looking…"));
+                                    }
+                                    Some(found) if found.is_empty() => {
+                                        ui.add_enabled(false, egui::Button::new("No usages"));
+                                    }
+                                    Some(found) => {
+                                        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                                            for usage in found {
+                                                if usage_row(ui, usage).clicked() {
+                                                    open = Some(usage.at.clone());
+                                                    ui.close();
+                                                }
                                             }
-                                        }
-                                    });
+                                        });
+                                    }
                                 }
-                            }
-                        });
-                    }
-                    ui.separator();
-                    if ui
-                        .add_enabled(menu.function.is_some(), egui::Button::new("Select Function"))
-                        .on_disabled_hover_text("Right-click inside a function")
-                        .clicked()
-                        && let Some(range) = menu.function.clone()
-                    {
-                        ui.ctx().copy_text(core.buffer.slice(range.clone()));
-                        core.select(range);
-                        ui.close();
-                    }
+                            });
+                        }
+                        if !menu.outline.is_empty() {
+                            ui.separator();
+                            egui::ScrollArea::vertical()
+                                .id_salt("go-to-structure")
+                                .max_height(420.0)
+                                .show(ui, |ui| {
+                                    for entry in &menu.outline {
+                                        if structure_item(ui, entry).clicked() {
+                                            let at = core.buffer.line_start(entry.line);
+                                            core.set_cursor(Selection::cursor(at), false);
+                                            view.reveal();
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                        }
+                    });
                     let selection = core
                         .selections
                         .first()
                         .map(|s| s.range())
                         .filter(|r| !r.is_empty());
                     let len = core.buffer.len_chars();
-                    ui.menu_button("AI", |ui| {
+                    submenu(ui, icon::SPARKLE, c.green, "AI", |ui| {
                         roomy(ui);
                         let prompts = view.prompts.clone();
                         for p in &prompts {
@@ -1137,19 +1288,41 @@ pub fn show(
                         if !prompts.is_empty() {
                             ui.separator();
                         }
-                        if ui.button("Edit AI Prompts…").clicked() {
+                        if menu_item(ui, icon::PENCIL_SIMPLE, c.text_dim, "Edit AI Prompts…", "", true)
+                            .clicked()
+                        {
                             edit_prompts = true;
                             ui.close();
                         }
                     });
+                    ui.separator();
+                    if menu_item(
+                        ui,
+                        icon::BRACKETS_CURLY,
+                        c.text_dim,
+                        "Select Function",
+                        "",
+                        menu.function.is_some(),
+                    )
+                    .on_disabled_hover_text("Right-click inside a function")
+                    .clicked()
+                        && let Some(range) = menu.function.clone()
+                    {
+                        ui.ctx().copy_text(core.buffer.slice(range.clone()));
+                        core.select(range);
+                        ui.close();
+                    }
                     if let Some(expr) = &menu.watch {
-                        ui.separator();
-                        if ui.button(format!("Add “{expr}” to Watches")).clicked() {
+                        let label = format!("Add “{expr}” to Watches");
+                        if menu_item(ui, icon::EYE, c.text_dim, &label, "", true).clicked() {
                             watch = Some(expr.clone());
                             ui.close();
                         }
                     }
                 });
+                if focus_editor {
+                    response.request_focus();
+                }
                 view.menu = Some(menu);
             }
             if let Some(line) = fold_click {

@@ -2802,8 +2802,27 @@ fn place_window(ctx: &egui::Context, window: crate::session::Window) {
     }
 }
 
-fn clipboard_text() -> Option<String> {
-    arboard::Clipboard::new().ok()?.get_text().ok()
+/// The text on the system clipboard (in tests, what the test put there).
+pub(crate) fn clipboard_text() -> Option<String> {
+    #[cfg(test)]
+    {
+        TEST_CLIPBOARD.with(|c| c.borrow().clone())
+    }
+    #[cfg(not(test))]
+    {
+        arboard::Clipboard::new().ok()?.get_text().ok()
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_CLIPBOARD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Put `text` on the tests' clipboard.
+#[cfg(test)]
+pub(crate) fn set_test_clipboard(text: &str) {
+    TEST_CLIPBOARD.with(|c| *c.borrow_mut() = Some(text.to_owned()));
 }
 
 fn open_url(url: &str) {
