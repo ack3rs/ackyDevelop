@@ -246,6 +246,26 @@ impl Doc {
         self.view.ai_running().map(str::to_owned)
     }
 
+    /// This tab for Settings › AI Prompts' "Sent for" line (#29).
+    pub fn ai_preview(
+        &mut self,
+        root: &Path,
+    ) -> Option<crate::panels::settings_window::ai_prompts::Preview> {
+        let path = self.path.as_ref()?;
+        let path = path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned();
+        let first = self.core.selections.first()?;
+        let caret = first.head;
+        let selection = Some(first.range()).filter(|r| !r.is_empty());
+        let function = self.core.function_at(self.lang, caret);
+        Some(crate::panels::settings_window::ai_prompts::Preview {
+            path,
+            text: self.text.clone(),
+            lang: self.lang,
+            selection,
+            function,
+        })
+    }
+
     /// Put `text` on the lines after `original` (from the AI panel).
     pub fn insert_below(&mut self, original: &str, text: &str) -> bool {
         if !crate::editor::view::insert_below(&mut self.core, original, text) {

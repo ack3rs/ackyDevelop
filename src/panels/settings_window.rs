@@ -14,6 +14,7 @@ use crate::settings::{BUNDLED_FONT, DEFAULT_THEME, Palette, Settings};
 use crate::theme;
 use crate::widgets;
 
+pub mod ai_prompts;
 mod appearance;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,6 +94,10 @@ impl Pane {
 
 pub struct SettingsUi {
     pub open: bool,
+    /// The prompt shown on Settings › AI Prompts (#29).
+    ai_selected: usize,
+    /// The file in front of you, for AI Prompts' "Sent for" line.
+    pub ai_preview: Option<ai_prompts::Preview>,
     models: ModelPicker,
     toasts: super::toasts::Toasts,
     /// Frames drawn since opening; a new window needs a few to appear.
@@ -162,12 +167,15 @@ impl SettingsUi {
     }
 }
 
-#[cfg(test)]
 impl SettingsUi {
+    /// The page shown.
     pub fn pane(&self) -> Pane {
         self.pane
     }
+}
 
+#[cfg(test)]
+impl SettingsUi {
     /// The row still flashing, if any.
     pub fn highlighted(&self) -> Option<&'static str> {
         self.highlight.as_ref().map(|h| h.label)
@@ -198,6 +206,7 @@ pub fn index() -> &'static [Entry] {
                     help: r.help,
                 })
             })
+            .chain(ai_prompts::ENTRIES)
             .collect()
     })
 }
@@ -235,6 +244,8 @@ impl Default for SettingsUi {
             show_token: false,
             logo: None,
             highlight: None,
+            ai_selected: 0,
+            ai_preview: None,
         }
     }
 }
@@ -390,6 +401,10 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
         .show(ui, |ui| {
             if !searching && state.pane == Pane::Appearance {
                 appearance::page(ui, state, settings);
+                return;
+            }
+            if !searching && state.pane == Pane::AiPrompts {
+                ai_prompts::page(ui, state, settings);
                 return;
             }
             // What plugins are, and the way to the Plugin Editor (#12).

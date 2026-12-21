@@ -3115,6 +3115,20 @@ impl AckyDevelop {
     fn app_frame(&mut self, ctx: &egui::Context) {
         let ctx = ctx.clone();
         self.settings_ui.mcp = self.focused_window().mcp.http();
+        if self.settings_ui.open && self.settings_ui.pane() == settings_window::Pane::AiPrompts {
+            let preview = match &mut self.focused_window().screen {
+                Screen::Workspace(ws) => {
+                    let root = ws.project.path.clone();
+                    let active = ws.editor.active;
+                    ws.editor
+                        .docs
+                        .get_mut(active)
+                        .and_then(|d| d.ai_preview(&root))
+                }
+                _ => None,
+            };
+            self.settings_ui.ai_preview = preview;
+        }
         settings_window::show(&ctx, &mut self.settings_ui, &mut self.settings);
         for request in std::mem::take(&mut self.settings_ui.requests) {
             match request {
