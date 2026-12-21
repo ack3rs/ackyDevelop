@@ -505,6 +505,20 @@ fn scroll_bars(recent: bool) -> egui::style::ScrollStyle {
 }
 
 /// More room around the right-click menu's items.
+/// The gutter icon for a line with a `BOOKMARK:` or `TODO:` comment.
+fn marker_icon(line: &str) -> Option<(&'static str, egui::Color32)> {
+    use crate::bookmarks::Kind;
+    if !(line.contains("BOOKMARK:") || line.contains("TODO:")) {
+        return None;
+    }
+    let c = theme::c();
+    match crate::bookmarks::parse_line(line)?.0 {
+        Kind::Bookmark => Some((icon::BOOKMARK_SIMPLE, c.cyan)),
+        Kind::Todo => Some((icon::CHECK_SQUARE, c.orange)),
+        Kind::Link => None,
+    }
+}
+
 /// A row of the right-click menu: an icon in its own column, the label, and
 /// the shortcut in grey on the right. Read out as just `label`.
 fn menu_item(
@@ -1765,6 +1779,18 @@ pub fn show(
                 );
                 if core.breakpoints.lines.contains(&line) {
                     painter.circle_filled(run_centre, (rh * 0.28).min(5.5), c.red);
+                } else if view.exec_line != Some(line)
+                    && let Some((glyph, colour)) = marker_icon(&buf.line_text(line))
+                {
+                    // A BOOKMARK: or TODO: comment, as in the menu and the
+                    // Bookmarks panel.
+                    painter.text(
+                        run_centre,
+                        Align2::CENTER_CENTER,
+                        glyph,
+                        FontId::proportional(font.size * 0.85),
+                        colour,
+                    );
                 }
                 if view.exec_line == Some(line) {
                     // Dark on the red dot, orange on its own.

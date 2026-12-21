@@ -949,3 +949,70 @@ fn only_functions_fold_and_unfold_together() {
     plain.fold_functions(Lang::Plain);
     assert!(plain.folds.headers().is_empty());
 }
+
+/// Each glyph painted in `text`'s editor, with its colour and where.
+fn painted_glyphs(
+    e: &mut EditorCore,
+    lang: crate::highlight::Lang,
+) -> Vec<(String, egui::Color32, egui::Pos2)> {
+    use egui::{FontId, RawInput, Rect, Shape, pos2, vec2};
+    let ctx = egui::Context::default();
+    let mut state = view::ViewState::default();
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(600., 300.))),
+        ..Default::default()
+    };
+    let out = ctx.run_ui(input, |ui| {
+        view::show(ui, 1, e, &mut state, lang, FontId::monospace(13.0), false);
+    });
+    let found = out
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            Shape::Text(t) => Some((
+                t.galley.text().to_owned(),
+                t.galley.job.sections.first().map_or(t.fallback_color, |s| s.format.color),
+                t.pos,
+            )),
+            _ => None,
+        })
+        .collect();
+    out.drop_without_applying_deltas();
+    found
+}
+
+#[test]
+fn bookmarks_and_todos_show_in_the_gutter() {
+    use egui_phosphor::regular as icon;
+    let text = "package main\n\n// BOOKMARK: start here\nfunc a() {\n\t// TODO: finish\n}\n";
+    let mut e = ed(text);
+    let glyphs = painted_glyphs(&mut e, crate::highlight::Lang::Go);
+    let c = crate::theme::c();
+    let y_of = |s: &str| glyphs.iter().find(|(t, _, _)| t.contains(s)).unwrap().2.y;
+    let bookmark = glyphs.iter().find(|(t, _, _)| t == icon::BOOKMARK_SIMPLE);
+    let (_, colour, at) = bookmark.expect("a bookmark icon");
+    assert_eq!(*colour, c.cyan);
+    assert!((at.y - y_of("start here")).abs() < 4.0, "on its line");
+    assert!(at.x < glyphs.iter().find(|(t, _, _)| t.contains("start here")).unwrap().2.x);
+    let todo = glyphs.iter().find(|(t, _, _)| t == icon::CHECK_SQUARE);
+    let (_, colour, at) = todo.expect("a TODO icon");
+    assert_eq!(*colour, c.orange);
+    assert!((at.y - y_of("finish")).abs() < 4.0, "on its line");
+    assert_eq!(
+        glyphs
+            .iter()
+            .filter(|(t, _, _)| t == icon::BOOKMARK_SIMPLE || t == icon::CHECK_SQUARE)
+            .count(),
+        2,
+        "only on marker lines"
+    );
+}
+
+#[test]
+fn a_breakpoint_hides_the_bookmark_icon_on_its_line() {
+    use egui_phosphor::regular as icon;
+    let mut e = ed("// BOOKMARK: here\nfunc a() {}\n");
+    e.breakpoints.lines.insert(0);
+    let glyphs = painted_glyphs(&mut e, crate::highlight::Lang::Go);
+    assert!(!glyphs.iter().any(|(t, _, _)| t == icon::BOOKMARK_SIMPLE));
+}
