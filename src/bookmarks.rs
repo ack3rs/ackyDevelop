@@ -218,6 +218,25 @@ impl Index {
     }
 
     /// Markers of `kind`, sorted by file then line.
+    /// How many bookmarks, TODOs and links, without sorting them.
+    pub fn counts(&self) -> [usize; 3] {
+        let mut counts = [0; 3];
+        let markers = self
+            .disk
+            .iter()
+            .filter(|(p, _)| !self.buffers.contains_key(*p))
+            .flat_map(|(_, m)| m)
+            .chain(self.buffers.values().flat_map(|(_, m)| m));
+        for m in markers {
+            counts[match m.kind {
+                Kind::Bookmark => 0,
+                Kind::Todo => 1,
+                Kind::Link => 2,
+            }] += 1;
+        }
+        counts
+    }
+
     pub fn entries(&self, kind: Kind) -> Vec<&Marker> {
         let mut out: Vec<&Marker> = self
             .disk
@@ -441,6 +460,20 @@ pub fn rescan(root: &Path, stamps: &mut HashMap<PathBuf, Stamp>) -> Update {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn counts_each_kind() {
+        let mut index = Index::default();
+        let path = PathBuf::from("/p/a.go");
+        index.apply(Update {
+            files: vec![(
+                path.clone(),
+                scan_text(&path, "// TODO: a\n// TODO: b\n// BOOKMARK: c\n"),
+            )],
+            removed: vec![],
+        });
+        assert_eq!(index.counts(), [1, 2, 0]);
+    }
 
     #[test]
     fn parses_the_three_markers() {

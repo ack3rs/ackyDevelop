@@ -7,7 +7,7 @@
 //! Items are plain data built each frame ([`items`]), so new sources (the
 //! index summary in #22) just add one.
 
-use egui::{Align, Align2, Color32, Layout, Rect, RichText, Sense, Ui};
+use egui::{Align, Align2, Color32, Layout, Rect, Sense, Ui};
 use egui_phosphor::regular as icon;
 
 use super::editor::EditorState;
@@ -22,6 +22,7 @@ pub enum Click {
     Branch,
     Index,
     Mcp,
+    Bookmarks,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +33,8 @@ pub struct Item {
     /// A spinner before the text (work in progress).
     pub busy: bool,
     pub colour: Option<Color32>,
+    /// An icon before the text, in its own colour.
+    pub icon: Option<(&'static str, Color32)>,
 }
 
 impl Item {
@@ -42,6 +45,7 @@ impl Item {
             click: None,
             busy: false,
             colour: None,
+            icon: None,
         }
     }
 
@@ -127,6 +131,24 @@ pub fn items(
     out
 }
 
+/// The project's bookmarks, TODOs and links, each its icon and count:
+/// click one for the Bookmarks panel.
+pub fn marker_items(counts: [usize; 3]) -> Vec<Item> {
+    let c = theme::c();
+    [
+        (icon::BOOKMARK_SIMPLE, c.cyan, "Bookmarks"),
+        (icon::CHECK_SQUARE, c.orange, "TODOs"),
+        (icon::LINK_SIMPLE, c.purple, "Links"),
+    ]
+    .into_iter()
+    .zip(counts)
+    .map(|((glyph, colour, name), n)| Item {
+        icon: Some((glyph, colour)),
+        ..Item::plain(n.to_string(), format!("{name}: {n}")).click(Click::Bookmarks)
+    })
+    .collect()
+}
+
 /// A green spinner while an AI prompt runs, named by its tip.
 pub fn ai_item(title: &str) -> Item {
     Item {
@@ -209,7 +231,14 @@ pub fn show(ui: &mut Ui, items: &[Item]) -> Option<(Click, Rect)> {
                 ui.add_space(6.0);
                 continue;
             }
-            let text = RichText::new(&item.text).small().color(colour);
+            let small = ui.style().text_styles[&egui::TextStyle::Small].clone();
+            let mut text = egui::text::LayoutJob::default();
+            if let Some((glyph, tint)) = item.icon {
+                let format = egui::TextFormat::simple(small.clone(), tint);
+                text.append(&format!("{glyph} "), 0.0, format);
+            }
+            text.append(&item.text, 0.0, egui::TextFormat::simple(small, colour));
+            let text = egui::WidgetText::from(text);
             let response = if item.click == Some(Click::Index) {
                 let button = egui::Button::new(text).frame_when_inactive(false).small();
                 egui::containers::menu::MenuButton::from_button(button)
@@ -224,6 +253,16 @@ pub fn show(ui: &mut Ui, items: &[Item]) -> Option<(Click, Rect)> {
                 ui.add(egui::Spinner::new().size(10.0).color(colour));
             }
             let response = response.on_hover_text(&item.tip);
+            if item.icon.is_some() {
+                // Read out by name, not as the icon's character.
+                let tip = item.tip.clone();
+                let role = if item.click.is_some() {
+                    egui::Role::Button
+                } else {
+                    egui::Role::Label
+                };
+                response.widget_info(|| egui::WidgetInfo::labeled(role, true, &tip));
+            }
             if let Some(click) = item.click
                 && click != Click::Index
                 && response.clicked()

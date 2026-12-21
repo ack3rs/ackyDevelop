@@ -3416,6 +3416,9 @@ fn show_workspace(
             if let Some(title) = ws.editor.docs.iter().find_map(editor::Doc::ai_running) {
                 items.push(status_bar::ai_item(&title));
             }
+            if ws.bookmarks.index.ready {
+                items.extend(status_bar::marker_items(ws.bookmarks.index.counts()));
+            }
             if std::mem::take(&mut ws.editor.edit_prompts) {
                 actions.push(Action::AiPromptsSettings);
             }
@@ -3424,6 +3427,7 @@ fn show_workspace(
                     actions.push(Action::Command(Cmd::GoToLine));
                 }
                 Some((status_bar::Click::Mcp, _)) => actions.push(Action::McpSettings),
+                Some((status_bar::Click::Bookmarks, _)) => ws.layout.side = Some(SideTool::Bookmarks),
                 Some((status_bar::Click::Indent, rect)) => ws.indent_menu = (true, rect),
                 Some((status_bar::Click::Branch, rect)) => {
                     actions.push(Action::Branches(Some((
