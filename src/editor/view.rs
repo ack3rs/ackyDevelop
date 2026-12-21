@@ -998,7 +998,7 @@ pub fn show(
                             // Read out as its title, without the "function" beside it.
                             let enabled = target.is_ok();
                             button.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, &p.title)
+                                egui::WidgetInfo::labeled(egui::Role::Button, enabled, &p.title)
                             });
                             if !p.description.is_empty() {
                                 button = button.on_hover_text(p.description.as_str());

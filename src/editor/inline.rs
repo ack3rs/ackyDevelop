@@ -296,9 +296,12 @@ pub(crate) fn header(text: &ropey::Rope, until: usize, language: &str) -> String
                 in_block = false;
             }
             true
-        } else if t.is_empty() || t.starts_with("//") || t.starts_with("/*") || t.starts_with('*') {
-            false
-        } else if py && t.starts_with('#') {
+        } else if t.is_empty()
+            || t.starts_with("//")
+            || t.starts_with("/*")
+            || t.starts_with('*')
+            || (py && t.starts_with('#'))
+        {
             false
         } else if py && (t.starts_with("import ") || t.starts_with("from ")) {
             in_block = t.ends_with('(');

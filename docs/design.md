@@ -195,6 +195,13 @@ Every page of Settings has the same layout:
 orange warning about what's sent, until it's dismissed. Both stay above the switch that
 turns suggestions on.
 
+### Settings › AI Prompts
+
+`settings-ai-prompts.png`. The prompts on the left, in menu order, AI Comments marked
+built in; the chosen one on the right: title, description, prompt, what it works on, what
+else is sent, and what happens to the answer. Below, what would be sent for the file in
+front of you, then what is never sent.
+
 ### Settings › MCP Server
 
 `settings-mcp-server.png`. The switch and the port; how to connect with a command, then
