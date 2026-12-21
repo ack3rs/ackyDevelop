@@ -160,6 +160,172 @@ pub(super) const ENTRIES: [Entry; 4] = [
     },
 ];
 
+/// The list's width, inside its card.
+const LIST_WIDTH: f32 = 270.0;
+
+/// Whether `p` shows for the search `query`.
+fn matches(p: &Prompt, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty()
+        || p.title.to_lowercase().contains(&query)
+        || p.description.to_lowercase().contains(&query)
+}
+
+/// A prompt's grey line in the list: what it works on and does.
+fn meta(p: &Prompt) -> String {
+    let on = match p.works_on {
+        WorksOn::Function => "Function",
+        WorksOn::Selection => "Selection",
+        WorksOn::File => "Whole file",
+    };
+    let does = match p.reply() {
+        Reply::Panel => "in the AI panel",
+        Reply::Replace => "replaces it",
+        Reply::Insert => "inserts below",
+        Reply::Copy => "copies it",
+        Reply::Comments => "adds comments",
+    };
+    let built_in = if p.builtin { " · built in" } else { "" };
+    format!("{on} · {does}{built_in}")
+}
+
+/// A prompt's tile: its colour from its title, as plugins' are, and what it
+/// works on.
+fn prompt_tile(painter: &egui::Painter, rect: egui::Rect, p: &Prompt) {
+    let c = theme::c();
+    let colour = if p.builtin {
+        c.green
+    } else {
+        let badges = c.badges();
+        badges[p.title.bytes().map(usize::from).sum::<usize>() % badges.len()]
+    };
+    let glyph = match p.works_on {
+        WorksOn::Function => icon::FUNCTION,
+        WorksOn::Selection => icon::SELECTION,
+        WorksOn::File => icon::FILE_TEXT,
+    };
+    crate::panels::plugin_editor::filled_tile(painter, rect, colour, glyph);
+}
+
+/// The list, in the Plugins list's look: search, the prompts as rows (drag
+/// one to reorder), and New, Duplicate, Delete and More below.
+fn prompt_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Prompt], op: &mut Option<ListOp>) {
+    use crate::panels::plugin_editor::{Labelled, group_header, list_row};
+    let c = theme::c();
+    widgets::search_field(
+        ui,
+        &mut state.ai_query,
+        "Search prompts",
+        ui.available_width(),
+    );
+    ui.add_space(6.0);
+    group_header(ui, "Yours", "settings.toml", list.len(), false);
+    let searching = !state.ai_query.trim().is_empty();
+    let mut shown = 0;
+    for (i, p) in list.iter().enumerate() {
+        if !matches(p, &state.ai_query) {
+            continue;
+        }
+        shown += 1;
+        let selected = state.ai_selected == i;
+        let title = if p.title.trim().is_empty() {
+            "Untitled"
+        } else {
+            p.title.as_str()
+        };
+        let ink = if selected { c.text } else { c.label };
+        let draw = |ui: &mut Ui| {
+            list_row(ui, selected, title, &meta(p), ink, |painter, rect| {
+                prompt_tile(painter, rect, p)
+            })
+        };
+        // Drag to reorder, but not while searching: the rows in between
+        // are hidden.
+        let clicked = if searching {
+            draw(ui).clicked()
+        } else {
+            let id = ui.make_persistent_id(("ai_prompt_row", i));
+            let row = ui.dnd_drag_source(id, i, draw);
+            if let Some(from) = row.response.dnd_release_payload::<usize>()
+                && *from != i
+            {
+                *op = Some(ListOp::Move(*from, i));
+            }
+            row.inner.clicked()
+        };
+        if clicked {
+            state.ai_selected = i;
+        }
+    }
+    if list.is_empty() {
+        ui.label(widgets::dim("No prompts: the AI menu offers only Edit AI Prompts…").small());
+    } else if shown == 0 {
+        ui.label(widgets::dim("No prompts match your search").small());
+    }
+    ui.add_space(8.0);
+    let y = ui.cursor().top();
+    ui.painter().hline(
+        ui.max_rect().x_range().expand(10.0),
+        y,
+        Stroke::new(1.0, c.hairline),
+    );
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let any = state.ai_selected < list.len();
+        if ui
+            .button(icon::PLUS)
+            .labelled("New prompt")
+            .on_hover_text("New prompt")
+            .clicked()
+        {
+            *op = Some(ListOp::New);
+            state.ai_query.clear();
+        }
+        if ui
+            .add_enabled(
+                any,
+                egui::Button::new(icon::COPY).frame_when_inactive(false),
+            )
+            .labelled("Duplicate")
+            .on_hover_text("Duplicate")
+            .clicked()
+        {
+            *op = Some(ListOp::Duplicate(state.ai_selected));
+            state.ai_query.clear();
+        }
+        if ui
+            .add_enabled(
+                any,
+                egui::Button::new(icon::TRASH).frame_when_inactive(false),
+            )
+            .labelled("Delete")
+            .on_hover_text("Delete")
+            .clicked()
+        {
+            *op = Some(ListOp::Delete(state.ai_selected));
+        }
+        let more = ui.menu_button(icon::DOTS_THREE, |ui| {
+            if ui
+                .add_enabled(needs_reset(list), egui::Button::new("Reset AI Comments"))
+                .on_disabled_hover_text("AI Comments is as it came")
+                .clicked()
+            {
+                *op = Some(ListOp::Reset);
+                ui.close();
+            }
+            if ui.button("Open settings.toml").clicked() {
+                state.requests.push(Request::EditFile);
+                ui.close();
+            }
+        });
+        more.response.labelled("More").on_hover_text("More");
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let noun = if list.len() == 1 { "prompt" } else { "prompts" };
+            ui.label(widgets::dim(format!("{} {noun}", list.len())).small());
+        });
+    });
+}
+
 fn card() -> Frame {
     let c = theme::c();
     Frame::new()
@@ -184,75 +350,17 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
     let mut op = None;
     let total = ui.available_width();
     ui.horizontal_top(|ui| {
-        card().show(ui, |ui| {
+        card().inner_margin(Margin::same(10)).show(ui, |ui| {
             ui.vertical(|ui| {
-                ui.set_width(250.0);
-                for (i, p) in list.iter().enumerate() {
-                    let id = ui.make_persistent_id(("ai_prompt_row", i));
-                    let row = ui.dnd_drag_source(id, i, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(widgets::dim(icon::DOTS_SIX_VERTICAL));
-                            let pick =
-                                ui.selectable_label(state.ai_selected == i, p.title.as_str());
-                            if p.builtin {
-                                ui.label(widgets::dim("built in").small());
-                            }
-                            pick.clicked()
-                        })
-                        .inner
-                    });
-                    if row.inner {
-                        state.ai_selected = i;
-                    }
-                    if let Some(from) = row.response.dnd_release_payload::<usize>()
-                        && *from != i
-                    {
-                        op = Some(ListOp::Move(*from, i));
-                    }
-                }
-                if list.is_empty() {
-                    ui.label(widgets::dim(
-                        "No prompts: the AI menu offers only Edit AI Prompts…",
-                    ));
-                }
-                ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("+ New").clicked() {
-                        op = Some(ListOp::New);
-                    }
-                    let any = state.ai_selected < list.len();
-                    if ui
-                        .add_enabled(any, egui::Button::new("Duplicate"))
-                        .clicked()
-                    {
-                        op = Some(ListOp::Duplicate(state.ai_selected));
-                    }
-                    if ui
-                        .add_enabled(
-                            any,
-                            egui::Button::new(RichText::new("Delete").color(theme::c().red)),
-                        )
-                        .clicked()
-                    {
-                        op = Some(ListOp::Delete(state.ai_selected));
-                    }
-                    if needs_reset(list)
-                        && ui
-                            .button("Reset")
-                            .on_hover_text("Put AI Comments back as it was")
-                            .clicked()
-                    {
-                        op = Some(ListOp::Reset);
-                    }
-                });
-                ui.label(widgets::dim("Drag to reorder.").small());
+                ui.set_width(LIST_WIDTH);
+                prompt_list(ui, state, list, &mut op);
             });
         });
         if let Some(i) = Some(state.ai_selected).filter(|i| *i < list.len()) {
             card().show(ui, |ui| {
                 ui.vertical(|ui| {
                     // The list's card, the gap, both cards' margins and the scroll bar.
-                    ui.set_width((total - 250.0 - 28.0 - 28.0 - 12.0 - 16.0).max(320.0));
+                    ui.set_width((total - LIST_WIDTH - 20.0 - 28.0 - 12.0 - 16.0).max(320.0));
                     form(
                         ui,
                         &mut list[i],
@@ -463,6 +571,30 @@ mod tests {
         apply(&mut list, ListOp::Reset);
         assert_eq!(list[0], ai_comments());
         assert_eq!(list.len(), 2);
+    }
+
+    #[test]
+    fn the_search_matches_titles_and_descriptions() {
+        let p = Prompt {
+            title: "Explain".into(),
+            description: "Says what the code does".into(),
+            ..Prompt::default()
+        };
+        assert!(matches(&p, ""));
+        assert!(matches(&p, "expl"));
+        assert!(matches(&p, "CODE DOES"));
+        assert!(!matches(&p, "bugs"));
+    }
+
+    #[test]
+    fn a_prompts_line_in_the_list_says_what_it_does() {
+        assert_eq!(meta(&ai_comments()), "Function · adds comments · built in");
+        let p = Prompt {
+            works_on: WorksOn::Selection,
+            answer: Reply::Replace,
+            ..Prompt::default()
+        };
+        assert_eq!(meta(&p), "Selection · replaces it");
     }
 
     #[test]

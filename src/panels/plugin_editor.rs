@@ -373,7 +373,7 @@ fn list(
         });
 }
 
-fn group_header(ui: &mut Ui, name: &str, file: &str, count: usize, review: bool) {
+pub(crate) fn group_header(ui: &mut Ui, name: &str, file: &str, count: usize, review: bool) {
     let c = theme::c();
     ui.horizontal(|ui| {
         ui.add_space(6.0);
@@ -396,7 +396,7 @@ fn group_header(ui: &mut Ui, name: &str, file: &str, count: usize, review: bool)
 }
 
 /// An icon button's name for screen readers (and tests).
-trait Labelled {
+pub(crate) trait Labelled {
     fn labelled(self, label: &str) -> Self;
 }
 
@@ -413,23 +413,11 @@ impl Labelled for egui::Response {
 fn tile(painter: &egui::Painter, rect: egui::Rect, p: &Plugin, approved: bool) {
     let c = theme::c();
     let colour = plugin_colour(p);
-    let radius = (rect.width() / 4.0) as u8;
     let fade = if p.enabled { 1.0 } else { 0.45 };
     let glyph = plugin_icons::glyph(&p.icon);
     let font = FontId::proportional(rect.width() * 0.55);
     if approved {
-        painter.rect_filled(
-            rect,
-            CornerRadius::same(radius),
-            colour.gamma_multiply(fade),
-        );
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            glyph,
-            font,
-            c.window_bg,
-        );
+        filled_tile(painter, rect, colour.gamma_multiply(fade), glyph);
     } else {
         let r = rect.shrink(0.5);
         let corners = [
@@ -455,6 +443,57 @@ fn tile(painter: &egui::Painter, rect: egui::Rect, p: &Plugin, approved: bool) {
     }
 }
 
+/// A coloured tile with a dark glyph on it, as a list row's icon.
+pub(crate) fn filled_tile(painter: &egui::Painter, rect: egui::Rect, colour: Color32, glyph: &str) {
+    let radius = (rect.width() / 4.0) as u8;
+    painter.rect_filled(rect, CornerRadius::same(radius), colour);
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        FontId::proportional(rect.width() * 0.55),
+        theme::c().window_bg,
+    );
+}
+
+/// A row of a Plugins-style list: a tile, the name, and a grey line under
+/// it, highlighted when `selected`. Read out as `name`.
+pub(crate) fn list_row(
+    ui: &mut Ui,
+    selected: bool,
+    name: &str,
+    meta: &str,
+    ink: Color32,
+    tile: impl FnOnce(&egui::Painter, egui::Rect),
+) -> egui::Response {
+    let c = theme::c();
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(rect, CornerRadius::same(8), c.accent_fill);
+    } else if response.hovered() {
+        painter.rect_filled(rect, CornerRadius::same(8), c.hover_bg);
+    }
+    let tile_rect =
+        egui::Rect::from_min_size(rect.left_center() + vec2(8.0, -13.0), vec2(26.0, 26.0));
+    tile(painter, tile_rect);
+    let x = tile_rect.right() + 11.0;
+    let width = rect.right() - x - 8.0;
+    let name_galley = one_line(painter, name, 13.0, ink, width);
+    let meta_galley = one_line(painter, meta, 11.0, c.text_dim, width);
+    let top = rect.center().y - (name_galley.size().y + meta_galley.size().y + 2.0) / 2.0;
+    let name_height = name_galley.size().y;
+    painter.galley(egui::pos2(x, top), name_galley, ink);
+    painter.galley(
+        egui::pos2(x, top + name_height + 2.0),
+        meta_galley,
+        c.text_dim,
+    );
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
+    response
+}
+
 /// `text` on one line, cut with "…" to fit `width`.
 fn one_line(
     painter: &egui::Painter,
@@ -475,17 +514,6 @@ fn one_line(
 fn row(ui: &mut Ui, state: &mut PluginEditor, pick: Pick, p: &Plugin, approved: bool) {
     let c = theme::c();
     let selected = state.selected == Some(pick);
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
-    let painter = ui.painter();
-    if selected {
-        painter.rect_filled(rect, CornerRadius::same(8), c.accent_fill);
-    } else if response.hovered() {
-        painter.rect_filled(rect, CornerRadius::same(8), c.hover_bg);
-    }
-    let tile_rect =
-        egui::Rect::from_min_size(rect.left_center() + vec2(8.0, -13.0), vec2(26.0, 26.0));
-    tile(painter, tile_rect, p, approved);
     let name = if p.name.trim().is_empty() {
         "Untitled"
     } else {
@@ -496,19 +524,9 @@ fn row(ui: &mut Ui, state: &mut PluginEditor, pick: Pick, p: &Plugin, approved: 
         (true, true) => c.text,
         (true, false) => c.label,
     };
-    let x = tile_rect.right() + 11.0;
-    let width = rect.right() - x - 8.0;
-    let name_galley = one_line(painter, name, 13.0, ink, width);
-    let meta_galley = one_line(painter, &summary(p), 11.0, c.text_dim, width);
-    let top = rect.center().y - (name_galley.size().y + meta_galley.size().y + 2.0) / 2.0;
-    let name_height = name_galley.size().y;
-    painter.galley(egui::pos2(x, top), name_galley, ink);
-    painter.galley(
-        egui::pos2(x, top + name_height + 2.0),
-        meta_galley,
-        c.text_dim,
-    );
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
+    let response = list_row(ui, selected, name, &summary(p), ink, |painter, rect| {
+        tile(painter, rect, p, approved);
+    });
     if response.clicked() {
         state.selected = Some(pick);
     }

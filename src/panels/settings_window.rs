@@ -96,6 +96,8 @@ pub struct SettingsUi {
     pub open: bool,
     /// The prompt shown on Settings › AI Prompts (#29).
     ai_selected: usize,
+    /// What's typed in AI Prompts' search.
+    ai_query: String,
     /// The file in front of you, for AI Prompts' "Sent for" line.
     pub ai_preview: Option<ai_prompts::Preview>,
     /// What `ai_preview` was made from, so it's made again only on a change.
@@ -249,6 +251,7 @@ impl Default for SettingsUi {
             logo: None,
             highlight: None,
             ai_selected: 0,
+            ai_query: String::new(),
             ai_preview: None,
             ai_preview_key: None,
             ai_sent: None,

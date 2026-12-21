@@ -7605,3 +7605,30 @@ fn the_ai_prompts_page_reads_the_file_only_when_it_changes() {
     h.frame(vec![]);
     assert_ne!(stamp(&h), Some(first), "an edit is read again");
 }
+
+#[test]
+fn the_ai_prompts_list_works_like_the_plugins_list() {
+    let mut h = Harness::with_files("ai-list", &[("add.go", COMMENT_ME)]);
+    h.app.settings_ui.open = true;
+    h.app
+        .settings_ui
+        .show_pane(settings_window::Pane::AiPrompts);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has_label_text("1 prompt"), "the count, bottom right");
+    assert!(h.has_button("AI Comments"), "a row per prompt");
+    // The toolbar: icon buttons, read out by name.
+    h.click("New prompt");
+    assert_eq!(h.app.settings.ai.prompts.len(), 2);
+    assert!(h.has_label_text("2 prompts"));
+    h.click("Duplicate");
+    assert_eq!(h.app.settings.ai.prompts.len(), 3);
+    h.click("Delete");
+    assert_eq!(h.app.settings.ai.prompts.len(), 2);
+    // Reset is under More once AI Comments has gone.
+    h.click("AI Comments");
+    h.click("Delete");
+    h.click("More");
+    h.click("Reset AI Comments");
+    assert!(h.app.settings.ai.prompts.iter().any(|p| p.builtin));
+}
