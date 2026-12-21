@@ -114,7 +114,6 @@ impl GitTool {
     }
 }
 
-const ROW: f32 = 22.0;
 const LANE: f32 = 12.0;
 
 fn lane_colour(lane: usize, c: &theme::Colours) -> Color32 {
@@ -249,18 +248,19 @@ fn log_tab(
             |ui| {
                 let lanes = t.graph.iter().map(|g| g.width).max().unwrap_or(1).min(12);
                 let graph_w = lanes as f32 * LANE + 8.0;
+                let row_height = theme::panel_row_height(ui);
                 egui::ScrollArea::vertical()
                     .id_salt("log_rows")
                     .auto_shrink([false, false])
-                    .show_rows(ui, ROW, commits.len(), |ui, range| {
+                    .show_rows(ui, row_height, commits.len(), |ui, range| {
                         for i in range {
                             let commit = &commits[i];
                             let row = &t.graph[i];
                             let (rect, response) = ui.allocate_exact_size(
-                                vec2(ui.available_width(), ROW),
+                                vec2(ui.available_width(), row_height),
                                 egui::Sense::click(),
                             );
-                            let painter = ui.painter();
+                            let painter = ui.painter_at(rect);
                             let selected = t.selected.as_deref() == Some(commit.hash.as_str());
                             if selected || response.hovered() {
                                 painter.rect_filled(

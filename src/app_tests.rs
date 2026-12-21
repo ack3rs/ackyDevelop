@@ -5031,6 +5031,55 @@ fn the_log_shows_merges_filters_details_and_diffs() {
 }
 
 #[test]
+fn panel_font_size_is_shared_by_project_structure_and_git() {
+    let mut h = conflict_project("panel-font-size");
+    fs::write(h.dir.join("panel-size-only.txt"), "").unwrap();
+    h.ws().file_tree.refresh();
+    h.ws().layout.side = Some(SideTool::Project);
+    h.app.settings.theme_mut().ui_font_size = 18.0;
+    h.app.settings.theme_mut().editor_font_size = 22.0;
+    h.menu(Cmd::ToggleGit);
+    h.until("the Git log", |h| h.has_button("Main edit"));
+
+    // Inspect the real painted text, not just the settings model. A row
+    // can easily ignore its shiny new setting by using a hard-coded font.
+    let painted_size = |h: &mut Harness, text: &str| {
+        h.time += 0.1;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1200., 800.))),
+            time: Some(h.time),
+            ..Default::default()
+        };
+        let out = h.ctx.run_ui(input, |ui| h.app.frame(ui));
+        let size = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == text => {
+                Some(t.galley.job.sections[0].format.font_id.size)
+            }
+            _ => None,
+        });
+        out.drop_without_applying_deltas();
+        size.unwrap_or_else(|| panic!("No painted text named {text}"))
+    };
+
+    for size in [13.0, 17.0] {
+        h.app.settings.theme_mut().panel_font_size = size;
+        h.frame(vec![]);
+        h.ws().layout.side = Some(SideTool::Project);
+        assert_eq!(painted_size(&mut h, "panel-size-only.txt"), size);
+        assert_eq!(painted_size(&mut h, "Main edit"), size);
+        h.ws().layout.side = Some(SideTool::Structure);
+        let entry = crate::outline::outline(crate::highlight::Lang::Go, &h.doc_text())
+            .into_iter()
+            .find(|entry| entry.what == "function")
+            .unwrap();
+        assert_eq!(painted_size(&mut h, &entry.name), size);
+        let style = h.ctx.global_style();
+        assert_eq!(egui::TextStyle::Body.resolve(&style).size, 18.0);
+        assert_eq!(egui::TextStyle::Monospace.resolve(&style).size, 22.0);
+    }
+}
+
+#[test]
 fn the_log_stays_on_screen_while_it_reloads() {
     let mut h = conflict_project("log-reload");
     h.menu(Cmd::ToggleGit);

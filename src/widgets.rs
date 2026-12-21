@@ -121,7 +121,7 @@ pub fn icon_button_sized(
 
 /// A small rounded tab. The selected one has a tinted fill.
 pub fn pill(ui: &mut Ui, label: &str, selected: bool) -> Response {
-    let font = FontId::proportional(13.0);
+    let font = egui::TextStyle::Button.resolve(ui.style());
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);

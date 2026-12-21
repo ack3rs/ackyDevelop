@@ -5,7 +5,9 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use egui::{Align2, Color32, CornerRadius, FontId, Role, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Role, Sense, TextStyle, Ui, WidgetInfo, pos2, vec2,
+};
 use egui_phosphor::regular as icon;
 
 use crate::bookmarks::{self, Index, Kind, LinkTarget, Marker, Scanner};
@@ -144,7 +146,10 @@ fn section_header(
     open: bool,
 ) -> egui::Response {
     let c = theme::c();
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), theme::panel_row_height(ui) + 2.0),
+        Sense::click(),
+    );
     if response.hovered() {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(4), c.hover_bg);
@@ -164,14 +169,14 @@ fn section_header(
         pos2(rect.left() + 36.0, y),
         Align2::LEFT_CENTER,
         title,
-        FontId::proportional(13.0),
+        TextStyle::Body.resolve(ui.style()),
         c.project_text,
     );
     p.text(
         pos2(rect.right() - 6.0, y),
         Align2::RIGHT_CENTER,
         count.to_string(),
-        FontId::proportional(11.0),
+        TextStyle::Small.resolve(ui.style()),
         c.text_dim,
     );
     let label = format!(
@@ -189,8 +194,10 @@ fn row(ui: &mut Ui, root: &Path, marker: &Marker) -> egui::Response {
     } else {
         2.0
     };
+    let line_height = ui.text_style_height(&TextStyle::Body).max(16.0);
+    let body = TextStyle::Body.resolve(ui.style());
     let (rect, response) = ui.allocate_exact_size(
-        vec2(ui.available_width(), 16.0 * lines + 6.0),
+        vec2(ui.available_width(), line_height * lines + 6.0),
         Sense::click(),
     );
     if response.hovered() {
@@ -202,7 +209,7 @@ fn row(ui: &mut Ui, root: &Path, marker: &Marker) -> egui::Response {
     let mut y = rect.top() + 3.0;
     let (glyph, colour) = kind_icon(marker.kind);
     p.text(
-        pos2(left, y + 8.0),
+        pos2(left, y + line_height / 2.0),
         Align2::CENTER_CENTER,
         glyph,
         FontId::proportional(13.0),
@@ -213,19 +220,19 @@ fn row(ui: &mut Ui, root: &Path, marker: &Marker) -> egui::Response {
         pos2(text_left, y),
         Align2::LEFT_TOP,
         &marker.name,
-        FontId::proportional(13.0),
+        body.clone(),
         c.project_text,
     );
-    y += 16.0;
+    y += line_height;
     if let Some(desc) = &marker.description {
         p.text(
             pos2(text_left, y),
             Align2::LEFT_TOP,
             desc,
-            FontId::proportional(12.0),
+            FontId::new(body.size - 1.0, body.family.clone()),
             c.text_dim,
         );
-        y += 16.0;
+        y += line_height;
     }
     let rel = marker.path.strip_prefix(root).unwrap_or(&marker.path);
     let place = format!("{}:{}", rel.display(), marker.line + 1);
@@ -235,7 +242,7 @@ fn row(ui: &mut Ui, root: &Path, marker: &Marker) -> egui::Response {
         .map_or(String::new(), |n| n.to_string_lossy().into_owned());
     crate::file_icons::paint(
         &p,
-        pos2(text_left + 5.0, y + 7.0),
+        pos2(text_left + 5.0, y + line_height / 2.0),
         10.0,
         crate::file_icons::for_file(&name),
     );
@@ -243,7 +250,7 @@ fn row(ui: &mut Ui, root: &Path, marker: &Marker) -> egui::Response {
         pos2(text_left + 13.0, y),
         Align2::LEFT_TOP,
         &place,
-        FontId::proportional(11.0),
+        TextStyle::Small.resolve(ui.style()),
         c.text_dim,
     );
 
