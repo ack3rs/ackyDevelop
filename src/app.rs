@@ -40,6 +40,8 @@ pub enum Action {
     OpenProject(PathBuf),
     /// Open Settings at the MCP server (#34).
     McpSettings,
+    /// Settings › AI Prompts (#29).
+    AiPromptsSettings,
     CloseProject,
     ForgetProject(PathBuf),
     Reveal(PathBuf),
@@ -1886,6 +1888,10 @@ impl AckyDevelop {
                 self.settings_ui.open = true;
                 self.settings_ui.show_pane(settings_window::Pane::Mcp);
             }
+            Action::AiPromptsSettings => {
+                self.settings_ui.open = true;
+                self.settings_ui.show_pane(settings_window::Pane::AiPrompts);
+            }
             Action::CloseProject => self.leave(ctx, Leave::CloseProject),
             Action::Quit => {
                 self.quitting = true;
@@ -3345,8 +3351,11 @@ fn show_workspace(
             let mut items = status_bar::items(&ws.editor, settings, branch.as_deref(), &tasks);
             items.insert(0, status_bar::index_item(&ws.index));
             items.insert(1, mcp);
-            if ws.editor.docs.iter().any(editor::Doc::ai_running) {
-                items.push(status_bar::ai_item());
+            if let Some(title) = ws.editor.docs.iter().find_map(editor::Doc::ai_running) {
+                items.push(status_bar::ai_item(&title));
+            }
+            if std::mem::take(&mut ws.editor.edit_prompts) {
+                actions.push(Action::AiPromptsSettings);
             }
             match status_bar::show(ui, &items) {
                 Some((status_bar::Click::GoToLine, _)) => {
@@ -3603,13 +3612,19 @@ fn show_workspace(
                 .flat_map(editor::Doc::take_ai_notes)
             {
                 use crate::editor::view::AiNote;
-                ws.toasts.dismiss_title("AI Comments");
                 match note {
-                    AiNote::Started(name) => ws
-                        .toasts
-                        .success("AI Comments", format!("Writing comments for {name}…")),
-                    AiNote::Done(body) => ws.toasts.success("AI Comments", body),
-                    AiNote::Failed(error) => ws.toasts.error("AI Comments", error),
+                    AiNote::Started { title, body } => {
+                        ws.toasts.dismiss_title(&title);
+                        ws.toasts.success(&title, body);
+                    }
+                    AiNote::Done { title, body } => {
+                        ws.toasts.dismiss_title(&title);
+                        ws.toasts.success(&title, body);
+                    }
+                    AiNote::Failed { title, body } => {
+                        ws.toasts.dismiss_title(&title);
+                        ws.toasts.error(&title, body);
+                    }
                 }
             }
             if !settings.suggestions.enabled {

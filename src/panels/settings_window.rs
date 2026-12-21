@@ -23,6 +23,7 @@ pub enum Pane {
     Terminal,
     Languages,
     Suggestions,
+    AiPrompts,
     Mcp,
     Plugins,
     VersionControl,
@@ -30,12 +31,13 @@ pub enum Pane {
 }
 
 impl Pane {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Appearance,
         Self::Editor,
         Self::Terminal,
         Self::Languages,
         Self::Suggestions,
+        Self::AiPrompts,
         Self::Mcp,
         Self::Plugins,
         Self::VersionControl,
@@ -50,6 +52,7 @@ impl Pane {
             Self::Languages => "Go, HTML & HTMX",
             Self::VersionControl => "Version Control",
             Self::Suggestions => "Code Suggestions",
+            Self::AiPrompts => "AI Prompts",
             Self::Mcp => "MCP Server",
             Self::Plugins => "Plugins",
             Self::About => "About",
@@ -64,6 +67,7 @@ impl Pane {
             Self::Languages => icon::BRACKETS_CURLY,
             Self::VersionControl => icon::GIT_BRANCH,
             Self::Suggestions => icon::CODE,
+            Self::AiPrompts => icon::SPARKLE,
             Self::Mcp => icon::PLUGS_CONNECTED,
             Self::Plugins => icon::PUZZLE_PIECE,
             Self::About => icon::INFO,
@@ -79,6 +83,7 @@ impl Pane {
             Self::Languages => c.orange,
             Self::VersionControl => c.pink,
             Self::Suggestions => c.cyan,
+            Self::AiPrompts => c.function,
             Self::Mcp => c.green,
             Self::Plugins => c.orange,
             Self::About => c.text_dim,

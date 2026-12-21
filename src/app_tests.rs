@@ -2356,6 +2356,7 @@ fn ai_comments_is_greyed_out_without_code_suggestions() {
     h.ws().editor.open(&file);
     h.frame(vec![]);
     h.right_click("\treturn", 3);
+    h.click("AI");
     let id = h.button("AI Comments").expect("in the menu");
     assert!(h.nodes.iter().any(|(i, n)| *i == id && n.is_disabled()));
 }
@@ -2370,6 +2371,7 @@ fn ai_comments_adds_comments_to_the_function_as_one_undo_step() {
     h.ws().editor.open(&file);
     h.frame(vec![]);
     h.right_click("\treturn", 3);
+    h.click("AI");
     h.click("AI Comments");
     h.until("the comments", |h| {
         h.doc_text().contains("// Plain addition.")
@@ -2394,17 +2396,18 @@ fn a_green_spinner_shows_while_ai_comments_are_written() {
     let file = h.dir.join("add.go");
     h.ws().editor.open(&file);
     h.frame(vec![]);
-    assert!(!h.has_label_text("Writing AI comments"));
+    assert!(!h.has_label_text("AI Comments: writing…"));
     h.right_click("\treturn", 3);
+    h.click("AI");
     h.click("AI Comments");
     h.frame(vec![]);
     assert!(
-        h.has_label_text("Writing AI comments"),
+        h.has_label_text("AI Comments: writing…"),
         "the spinner while it works"
     );
     h.until("the comments", |h| h.doc_text().contains("// Add adds."));
     h.frame(vec![]);
-    assert!(!h.has_label_text("Writing AI comments"), "gone when done");
+    assert!(!h.has_label_text("AI Comments: writing…"), "gone when done");
     server.join().unwrap();
 }
 
@@ -2418,12 +2421,99 @@ fn ai_comments_that_change_the_code_are_refused() {
     h.ws().editor.open(&file);
     h.frame(vec![]);
     h.right_click("\treturn", 3);
+    h.click("AI");
     h.click("AI Comments");
     h.until("the refusal", |h| {
         h.ws().toasts.list.iter().any(|t| t.title == "AI Comments")
     });
     server.join().unwrap();
     assert_eq!(h.doc_text(), COMMENT_ME);
+}
+
+/// A prompt that works on `works_on` and shows its answer in the panel.
+fn explain(works_on: crate::ai_prompts::WorksOn) -> crate::ai_prompts::Prompt {
+    crate::ai_prompts::Prompt {
+        title: "Explain".into(),
+        description: "Says what it does".into(),
+        prompt: "Explain this.".into(),
+        works_on,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_ai_menu_lists_prompts_in_order() {
+    let mut h = Harness::with_files("menu-ai-list", &[("add.go", COMMENT_ME)]);
+    ai_settings(&mut h, "http://127.0.0.1:9/v1");
+    h.app.settings.ai.prompts = vec![
+        crate::ai_prompts::ai_comments(),
+        explain(crate::ai_prompts::WorksOn::Selection),
+    ];
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("\treturn", 3);
+    h.click("AI");
+    let y = |h: &Harness, label: &str| {
+        let id = h.button(label).unwrap_or_else(|| panic!("{label} in the menu"));
+        h.nodes.iter().find(|(i, _)| *i == id).unwrap().1.bounds().unwrap().y0
+    };
+    let (a, b, c) = (y(&h, "AI Comments"), y(&h, "Explain"), y(&h, "Edit AI Prompts…"));
+    assert!(a < b && b < c, "{a} {b} {c}");
+}
+
+#[test]
+fn a_selection_prompt_is_greyed_without_a_selection() {
+    let mut h = Harness::with_files("menu-ai-sel", &[("add.go", COMMENT_ME)]);
+    ai_settings(&mut h, "http://127.0.0.1:9/v1");
+    h.app.settings.ai.prompts = vec![explain(crate::ai_prompts::WorksOn::Selection)];
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("\treturn", 3);
+    h.click("AI");
+    let id = h.button("Explain").expect("in the menu");
+    assert!(h.nodes.iter().any(|(i, n)| *i == id && n.is_disabled()));
+    h.key(Key::Escape);
+    h.menu(Cmd::SelectAll);
+    h.right_click("\treturn", 3);
+    h.click("AI");
+    let id = h.button("Explain").expect("in the menu");
+    assert!(h.nodes.iter().any(|(i, n)| *i == id && !n.is_disabled()));
+}
+
+#[test]
+fn with_no_prompts_the_ai_menu_still_offers_edit() {
+    let mut h = Harness::with_files("menu-ai-none", &[("add.go", COMMENT_ME)]);
+    h.app.settings.ai.prompts.clear();
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("\treturn", 3);
+    h.click("AI");
+    h.click("Edit AI Prompts…");
+    h.frame(vec![]);
+    assert!(h.app.settings_ui.open);
+    assert_eq!(h.app.settings_ui.pane(), settings_window::Pane::AiPrompts);
+}
+
+#[test]
+fn the_spinner_names_the_running_prompt() {
+    let (endpoint, _wire, server) =
+        crate::suggestions::tests::mock_reply_after(std::time::Duration::from_millis(600), "It adds.");
+    let mut h = Harness::with_files("menu-ai-name", &[("add.go", COMMENT_ME)]);
+    ai_settings(&mut h, &endpoint);
+    h.app.settings.ai.prompts = vec![explain(crate::ai_prompts::WorksOn::Function)];
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("\treturn", 3);
+    h.click("AI");
+    h.click("Explain");
+    h.frame(vec![]);
+    assert!(h.has_label_text("Explain: writing…"));
+    h.until("done", |h| !h.has_label_text("Explain: writing…"));
+    server.join().unwrap();
 }
 
 #[test]

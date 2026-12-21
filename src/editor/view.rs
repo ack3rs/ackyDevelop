@@ -185,10 +185,12 @@ pub struct ViewState {
     pub debugging: bool,
     /// What the right-click menu offers.
     menu: Option<Menu>,
-    /// AI Comments being written.
+    /// An AI prompt at work (#29).
     ai: Option<AiJob>,
-    /// What AI Comments did, for the app to show.
+    /// What AI prompts did, for the app to show.
     pub ai_notes: Vec<AiNote>,
+    /// Your AI prompts, for Right-click › AI (#29).
+    pub prompts: Vec<crate::ai_prompts::Prompt>,
     /// The mouse went down on something in the gutter or on a popup: until
     /// the next press it doesn't select text or open links.
     gutter_press: bool,
@@ -302,21 +304,20 @@ impl Lookup {
     }
 }
 
-/// AI Comments asked for: where, and what was there.
+/// An AI prompt asked: which, and what it was sent.
 struct AiJob {
     answer: std::sync::mpsc::Receiver<Result<String, String>>,
-    range: std::ops::Range<usize>,
-    original: String,
-    prefix: &'static str,
-    name: String,
+    prompt: crate::ai_prompts::Prompt,
+    sent: crate::ai_prompts::Sent,
+    lang: Lang,
 }
 
-/// What AI Comments says, as a toast.
+/// What an AI prompt says, as a toast titled with the prompt's title.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AiNote {
-    Started(String),
-    Done(String),
-    Failed(String),
+    Started { title: String, body: String },
+    Done { title: String, body: String },
+    Failed { title: String, body: String },
 }
 
 /// The right-click menu for char `at`.
@@ -351,18 +352,43 @@ fn menu_at(core: &mut EditorCore, view: &ViewState, lang: Lang, at: usize) -> Me
     }
 }
 
-/// Why AI Comments can't run from this menu, or None when it can.
-fn ai_comments_blocked(view: &ViewState, menu: &Menu) -> Option<&'static str> {
+/// What prompt `p` would work on from this menu, or why it can't run.
+fn prompt_target(
+    view: &ViewState,
+    menu: &Menu,
+    p: &crate::ai_prompts::Prompt,
+    selection: Option<std::ops::Range<usize>>,
+    len: usize,
+) -> Result<std::ops::Range<usize>, &'static str> {
+    use crate::ai_prompts::WorksOn;
     let config = view.inline.config();
     if !config.enabled || config.endpoint.trim().is_empty() || config.model.trim().is_empty() {
-        Some("Turn on Code Suggestions in Settings to use AI")
-    } else if view.ai.is_some() {
-        Some("Already writing comments")
-    } else if menu.function.is_none() {
-        Some("Right-click inside a function")
-    } else {
-        None
+        return Err("Turn on Code Suggestions in Settings to use AI");
     }
+    if view.ai.is_some() {
+        return Err("Already running a prompt in this tab");
+    }
+    match p.works_on {
+        WorksOn::Function => menu.function.clone().ok_or("Right-click inside a function"),
+        WorksOn::Selection => selection.ok_or("Select some code first"),
+        WorksOn::File => Ok(0..len),
+    }
+}
+
+/// Where `original` is now: still at `range`, or found once more after an
+/// edit elsewhere moved it.
+fn find_again(
+    core: &EditorCore,
+    range: &std::ops::Range<usize>,
+    original: &str,
+) -> Option<std::ops::Range<usize>> {
+    if range.end <= core.buffer.len_chars() && core.buffer.slice(range.clone()) == original {
+        return Some(range.clone());
+    }
+    let all = core.buffer.rope().to_string();
+    let byte = all.find(original)?;
+    let start = all[..byte].chars().count();
+    Some(start..start + original.chars().count())
 }
 
 /// A highlight's colour for `name`: a field read (`authController.Login`)
@@ -407,24 +433,20 @@ fn roomy(ui: &mut Ui) {
 }
 
 impl ViewState {
-    /// AI Comments are being written for this tab.
-    pub fn ai_running(&self) -> bool {
-        self.ai.is_some()
+    /// The title of the AI prompt at work in this tab.
+    pub fn ai_running(&self) -> Option<&str> {
+        self.ai.as_ref().map(|j| j.prompt.title.as_str())
     }
 
-    /// Ask the model to comment the function at `function`.
-    fn ask_ai_comments(
+    /// Run prompt `p` on `target` (chars).
+    fn run_prompt(
         &mut self,
         core: &EditorCore,
         lang: Lang,
-        function: std::ops::Range<usize>,
+        p: &crate::ai_prompts::Prompt,
+        target: std::ops::Range<usize>,
         ctx: &egui::Context,
     ) {
-        let Some(prefix) = super::ai_comments::comment_prefix(lang) else {
-            return;
-        };
-        let range = super::ai_comments::with_comment_above(&core.buffer, function.clone(), prefix);
-        let original = core.buffer.slice(range.clone());
         let path = match (&self.path, &self.root) {
             (Some(p), Some(r)) => p
                 .strip_prefix(r)
@@ -434,42 +456,39 @@ impl ViewState {
             (Some(p), None) => p.to_string_lossy().into_owned(),
             _ => String::new(),
         };
-        let header = core.buffer.line_text(core.buffer.line_of(function.start));
-        let name: String = header
-            .trim()
-            .trim_end_matches(['{', ':'])
-            .trim_end()
-            .chars()
-            .take(60)
-            .collect();
-        let user = serde_json::json!({
-            "language": format!("{lang:?}").to_lowercase(),
-            "path": path,
-            "comment_prefix": prefix,
-            "function": original,
-        });
+        let title = p.title.clone();
+        let sent = match crate::ai_prompts::gather(p, &core.buffer, lang, &path, target) {
+            Ok(sent) => sent,
+            Err(body) => {
+                self.ai_notes.push(AiNote::Failed { title, body });
+                return;
+            }
+        };
         let answer = crate::suggestions::ask(
             self.inline.config().clone(),
-            super::ai_comments::SYSTEM_PROMPT.to_owned(),
+            sent.system.clone(),
             path,
-            user,
-            &original,
+            sent.user.clone(),
+            &sent.all_text,
             ctx.clone(),
         );
-        self.ai_notes.push(AiNote::Started(name.clone()));
+        let body = if p.reply() == crate::ai_prompts::Reply::Comments {
+            format!("Writing comments for {}…", sent.name)
+        } else {
+            format!("Working on {}…", sent.name)
+        };
+        self.ai_notes.push(AiNote::Started { title, body });
         self.ai = Some(AiJob {
             answer,
-            range,
-            original,
-            prefix,
-            name,
+            prompt: p.clone(),
+            sent,
+            lang,
         });
     }
 
-    /// Put in the comments the model wrote, if they only add comments and
-    /// the function is still as it was.
+    /// Deal with the answer to the prompt at work, when it has come.
     /// True when the text changed.
-    fn poll_ai_comments(&mut self, core: &mut EditorCore) -> bool {
+    fn poll_prompt(&mut self, core: &mut EditorCore) -> bool {
         let Some(job) = &self.ai else {
             return false;
         };
@@ -477,34 +496,59 @@ impl ViewState {
             return false;
         };
         let job = self.ai.take().expect("checked above");
-        let checked = answer
-            .and_then(|a| super::ai_comments::check(&job.original, &a, job.prefix))
-            .and_then(|text| {
-                let range = if core.buffer.slice(job.range.clone()) == job.original {
-                    job.range.clone()
-                } else {
-                    let all = core.buffer.rope().to_string();
-                    let byte = all.find(&job.original).ok_or(
-                        "The function changed while the comments were written, so nothing was changed",
-                    )?;
-                    let start = all[..byte].chars().count();
-                    start..start + job.original.chars().count()
-                };
-                Ok((range, text))
-            });
+        let title = job.prompt.title.clone();
+        let answer = match answer {
+            Ok(a) => a,
+            Err(body) => {
+                self.ai_notes.push(AiNote::Failed { title, body });
+                return false;
+            }
+        };
+        match job.prompt.reply() {
+            crate::ai_prompts::Reply::Comments => self.put_comments(core, &job, &answer),
+            _ => {
+                self.ai_notes.push(AiNote::Done {
+                    title,
+                    body: answer,
+                });
+                false
+            }
+        }
+    }
+
+    /// Put in the comments the model wrote, if they only add comments and
+    /// the function is still as it was.
+    fn put_comments(&mut self, core: &mut EditorCore, job: &AiJob, answer: &str) -> bool {
+        let title = job.prompt.title.clone();
+        let Some(prefix) = super::ai_comments::comment_prefix(job.lang) else {
+            return false;
+        };
+        let original = &job.sent.code;
+        let checked = super::ai_comments::check(original, answer, prefix).and_then(|text| {
+            let range = find_again(core, &job.sent.range, original).ok_or(
+                "The function changed while the comments were written, so nothing was changed",
+            )?;
+            Ok((range, text))
+        });
         match checked {
             Ok((range, text)) => {
-                let added = text.lines().count() - job.original.lines().count();
+                let added = text.lines().count() - original.lines().count();
                 core.replace_ranges(&[(range, text)], None);
-                self.ai_notes.push(AiNote::Done(format!(
-                    "Added {added} comment line{} to {}. Undo (⌘Z) takes them out.",
-                    if added == 1 { "" } else { "s" },
-                    job.name
-                )));
+                self.ai_notes.push(AiNote::Done {
+                    title,
+                    body: format!(
+                        "Added {added} comment line{} to {}. Undo (⌘Z) takes them out.",
+                        if added == 1 { "" } else { "s" },
+                        job.sent.name
+                    ),
+                });
                 true
             }
-            Err(e) => {
-                self.ai_notes.push(AiNote::Failed(e));
+            Err(body) => {
+                self.ai_notes.push(AiNote::Failed {
+                    title,
+                    body: body.to_string(),
+                });
                 false
             }
         }
@@ -544,6 +588,8 @@ pub struct Output {
     pub open: Option<crate::lsp::Location>,
     /// A click on a `LINK:` comment's destination (#58): its line and text.
     pub link: Option<(usize, String)>,
+    /// Right-click › AI › Edit AI Prompts… (#29).
+    pub edit_prompts: bool,
 }
 
 /// What a key press did.
@@ -616,6 +662,7 @@ pub fn show(
     let mut definition = None;
     let mut breakpoint = None;
     let mut watch = None;
+    let mut edit_prompts = false;
     let mut open = None;
     let mut link = None;
     let now = ui.input(|i| i.time);
@@ -873,7 +920,7 @@ pub fn show(
                     });
                 view.menu = at.map(|at| menu_at(core, view, lang, at));
             }
-            changed |= view.poll_ai_comments(core);
+            changed |= view.poll_prompt(core);
             if let Some(mut menu) = view.menu.take() {
                 if let Some(lookup) = &mut menu.lookup {
                     lookup.poll(core, view.path.as_deref(), view.root.as_deref());
@@ -932,18 +979,48 @@ pub fn show(
                         core.select(range);
                         ui.close();
                     }
-                    let ai = ai_comments_blocked(view, &menu);
-                    let label = if view.ai.is_some() { "AI Comments (writing…)" } else { "AI Comments" };
-                    let mut button = ui.add_enabled(ai.is_none(), egui::Button::new(label));
-                    if let Some(why) = ai {
-                        button = button.on_disabled_hover_text(why);
-                    }
-                    if button.clicked()
-                        && let Some(range) = menu.function.clone()
-                    {
-                        view.ask_ai_comments(core, lang, range, ui.ctx());
-                        ui.close();
-                    }
+                    let selection = core
+                        .selections
+                        .first()
+                        .map(|s| s.range())
+                        .filter(|r| !r.is_empty());
+                    let len = core.buffer.len_chars();
+                    ui.menu_button("AI", |ui| {
+                        roomy(ui);
+                        let prompts = view.prompts.clone();
+                        for p in &prompts {
+                            let target = prompt_target(view, &menu, p, selection.clone(), len);
+                            let mut button = ui.add_enabled(
+                                target.is_ok(),
+                                egui::Button::new(p.title.as_str())
+                                    .right_text(crate::widgets::dim(p.works_on.short()).small()),
+                            );
+                            // Read out as its title, without the "function" beside it.
+                            let enabled = target.is_ok();
+                            button.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, &p.title)
+                            });
+                            if !p.description.is_empty() {
+                                button = button.on_hover_text(p.description.as_str());
+                            }
+                            if let Err(why) = &target {
+                                button = button.on_disabled_hover_text(*why);
+                            }
+                            if button.clicked()
+                                && let Ok(target) = target
+                            {
+                                view.run_prompt(core, lang, p, target, ui.ctx());
+                                ui.close();
+                            }
+                        }
+                        if !prompts.is_empty() {
+                            ui.separator();
+                        }
+                        if ui.button("Edit AI Prompts…").clicked() {
+                            edit_prompts = true;
+                            ui.close();
+                        }
+                    });
                     if let Some(expr) = &menu.watch {
                         ui.separator();
                         if ui.button(format!("Add “{expr}” to Watches")).clicked() {
@@ -1635,6 +1712,7 @@ pub fn show(
         watch,
         open,
         link,
+        edit_prompts,
     }
 }
 

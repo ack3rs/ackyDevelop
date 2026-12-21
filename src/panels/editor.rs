@@ -241,12 +241,12 @@ impl Doc {
         }
     }
 
-    /// AI Comments are being written for this tab.
-    pub fn ai_running(&self) -> bool {
-        self.view.ai_running()
+    /// The title of the AI prompt at work in this tab.
+    pub fn ai_running(&self) -> Option<String> {
+        self.view.ai_running().map(str::to_owned)
     }
 
-    /// What AI Comments did since last asked.
+    /// What AI prompts did since last asked.
     pub fn take_ai_notes(&mut self) -> Vec<crate::editor::view::AiNote> {
         std::mem::take(&mut self.view.ai_notes)
     }
@@ -603,6 +603,8 @@ pub struct EditorState {
     pub link: Option<crate::bookmarks::Marker>,
     /// What the right-click menu asked to watch this frame.
     pub watch: Option<String>,
+    /// Right-click › AI › Edit AI Prompts… was picked this frame (#29).
+    pub edit_prompts: bool,
     /// Breakpoints of tabs closed without saving, back on the saved text.
     closed_breakpoints: Vec<(PathBuf, BTreeSet<usize>)>,
     /// Fold version last saved, per tab id.
@@ -1343,6 +1345,7 @@ pub fn show(ui: &mut Ui, state: &mut EditorState, settings: &Settings) -> Option
     if output.watch.is_some() {
         state.watch = output.watch;
     }
+    state.edit_prompts |= output.edit_prompts;
     if let (Some(line), Some(path)) = (breakpoint, state.docs[state.active].path.clone()) {
         state.breakpoint_toggle = Some((path, line));
     }
@@ -1831,6 +1834,9 @@ fn text_area(ui: &mut Ui, doc: &mut Doc, settings: &Settings) -> view::Output {
         suggestions.enabled = false;
     }
     view_state.inline.configure(&suggestions);
+    if view_state.prompts != settings.ai.prompts {
+        view_state.prompts = settings.ai.prompts.clone();
+    }
     view_state.line_height = settings.editor.line_height;
     view_state.nesting_guides = settings.editor.nesting_guides;
     view_state.markup = crate::editor::markup::Options {

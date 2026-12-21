@@ -127,12 +127,12 @@ pub fn items(
     out
 }
 
-/// A green spinner while AI Comments are being written.
-pub fn ai_item() -> Item {
+/// A green spinner while an AI prompt runs, named by its tip.
+pub fn ai_item(title: &str) -> Item {
     Item {
         busy: true,
         colour: Some(theme::c().green),
-        ..Item::plain("", "Writing AI comments")
+        ..Item::plain("", format!("{title}: writing…"))
     }
 }
 
