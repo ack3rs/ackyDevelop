@@ -274,14 +274,14 @@ pub fn gather(
     let mut imports = 0;
     if whole && p.works_on != WorksOn::File {
         let text = buf.rope().to_string();
-        all_text.push_str(&text);
+        add_part(&mut all_text, &text);
         user["file"] = text.into();
     } else if !whole {
         if let Some(n) = p.before {
             let from = first.saturating_sub(n as usize);
             let text = buf.slice(buf.line_start(from)..buf.line_start(first));
             around += first - from;
-            all_text.push_str(&text);
+            add_part(&mut all_text, &text);
             user["before"] = text.into();
         }
         if let Some(n) = p.after {
@@ -296,7 +296,7 @@ pub fn gather(
             };
             let text = buf.slice(buf.line_start(from).min(end)..end);
             around += to - from;
-            all_text.push_str(&text);
+            add_part(&mut all_text, &text);
             user["after"] = text.into();
         }
     }
@@ -310,7 +310,7 @@ pub fn gather(
                     !l.is_empty() && !l.starts_with("package ") && *l != "import (" && *l != ")"
                 })
                 .count();
-            all_text.push_str(&head);
+            add_part(&mut all_text, &head);
             user["imports"] = head.into();
         }
     }
@@ -324,6 +324,15 @@ pub fn gather(
         summary,
         name,
     })
+}
+
+/// Add `part` to what the secret check reads, on lines of its own: run on
+/// from the end of the code, a key on its first line would hide.
+fn add_part(all: &mut String, part: &str) {
+    if !all.is_empty() && !all.ends_with('\n') {
+        all.push('\n');
+    }
+    all.push_str(part);
 }
 
 fn summary(file: &str, name: &str, code: &str, around: usize, imports: usize, all: &str) -> String {
@@ -561,6 +570,31 @@ mod tests {
             "func Add(a, b int) int {\n\treturn a + b\n}"
         );
         assert_eq!(sent.system, crate::editor::ai_comments::SYSTEM_PROMPT);
+    }
+
+    #[test]
+    fn a_secret_on_any_line_sent_is_seen_by_the_secret_check() {
+        let sh = "export API_TOKEN=ghp_secret\n\ndeploy() {\n  echo hi\n}\n";
+        let buf = Buffer::from_str(sh);
+        let p = Prompt {
+            before: Some(2),
+            ..panel(WorksOn::Function)
+        };
+        let target = buf.line_start(2)..buf.line_end(4);
+        let sent = gather(&p, &buf, Lang::Shell, "deploy.sh", target).unwrap();
+        assert!(
+            sent.all_text.lines().any(crate::project_dir::sets_a_secret),
+            "{:?}",
+            sent.all_text
+        );
+        // The whole file after a function: its first line too.
+        let p = Prompt {
+            whole_file: true,
+            ..panel(WorksOn::Function)
+        };
+        let target = buf.line_start(2)..buf.line_end(4);
+        let sent = gather(&p, &buf, Lang::Shell, "deploy.sh", target).unwrap();
+        assert!(sent.all_text.lines().any(crate::project_dir::sets_a_secret));
     }
 
     #[test]
