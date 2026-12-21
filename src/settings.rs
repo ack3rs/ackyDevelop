@@ -98,7 +98,8 @@ pub struct Theme {
     /// Labels, tabs and buttons. An installed font's name, or a path.
     pub ui_font: String,
     pub ui_font_size: f32,
-    /// Text in the side and bottom tool panels, independent of editor zoom.
+    /// Font and size in the side and bottom tool panels, independent of editor zoom.
+    pub panel_font: String,
     pub panel_font_size: f32,
     /// The editor, diffs and other code.
     pub editor_font: String,
@@ -117,6 +118,7 @@ impl Default for Theme {
         Self {
             ui_font: BUNDLED_FONT.to_owned(),
             ui_font_size: 13.0,
+            panel_font: BUNDLED_FONT.to_owned(),
             panel_font_size: 13.0,
             editor_font: BUNDLED_FONT.to_owned(),
             editor_font_size: 13.0,
@@ -602,7 +604,13 @@ fn theme_from(value: toml::Value, path: &str, problems: &mut Vec<String>) -> The
         return Theme::default();
     };
     let palette = table.remove("palette");
+    let had_panel_font = table.contains_key("panel_font");
     let mut theme: Theme = lenient(toml::Value::Table(table), path, problems);
+    // Older themes drew panels with the interface font. Start them off
+    // with the same family so installing an update doesn't surprise anyone.
+    if !had_panel_font {
+        theme.panel_font = theme.ui_font.clone();
+    }
     if !(10.0..=20.0).contains(&theme.panel_font_size) {
         problems.push(format!(
             "{path}.panel_font_size must be between 10 and 20; using the default"
@@ -680,6 +688,7 @@ mod tests {
         s.duplicate_theme();
         s.theme_mut().editor_font = "Menlo".into();
         s.theme_mut().panel_font_size = 16.0;
+        s.theme_mut().panel_font = "Menlo".into();
         s.theme_mut().item_spacing = [8.0, 6.0];
         let text = toml::to_string_pretty(&s).unwrap();
         assert!(text.contains("strings = \"#FFD866\""), "{text}");
@@ -689,10 +698,12 @@ mod tests {
 
     #[test]
     fn panel_font_size_defaults_for_old_themes_and_validates_edited_values() {
-        let old =
-            Settings::from_toml("[themes.Default]\nui_font_size = 18.0\neditor_font_size = 22.0\n")
-                .unwrap();
+        let old = Settings::from_toml(
+            "[themes.Default]\nui_font = \"Menlo\"\nui_font_size = 18.0\neditor_font_size = 22.0\n",
+        )
+        .unwrap();
         assert_eq!(old.theme().panel_font_size, 13.0);
+        assert_eq!(old.theme().panel_font, "Menlo");
         let invalid = Settings::from_toml("[themes.Default]\npanel_font_size = 100.0\n").unwrap();
         assert_eq!(invalid.theme().panel_font_size, 13.0);
         assert!(

@@ -484,7 +484,9 @@ enum Control<'a> {
 
 impl Row<'_> {
     fn matches(&self, query: &str) -> bool {
-        self.label.to_lowercase().contains(query) || self.help.to_lowercase().contains(query)
+        self.label.to_lowercase().contains(query)
+            || self.help.to_lowercase().contains(query)
+            || (self.label == "Panel font" && "panel font size".contains(query))
     }
 }
 
@@ -1234,50 +1236,80 @@ fn font<'a>(
         } else {
             family.clone()
         };
-        egui::ComboBox::from_id_salt(id)
-            .selected_text(shown)
-            .width(170.0)
-            .height(320.0)
-            .show_ui(ui, |ui| {
-                if ui
-                    .selectable_label(family.eq_ignore_ascii_case(BUNDLED_FONT), bundled)
-                    .clicked()
-                {
-                    *family = BUNDLED_FONT.to_owned();
-                }
-                let Some(families) = crate::fonts::monospace_families() else {
-                    // Keep the list's height, so it isn't stuck small
-                    // when the fonts arrive while it's open.
-                    ui.set_min_height(240.0);
-                    ui.label(widgets::dim("Finding fonts…"));
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(100));
-                    return;
-                };
-                // A font file or a font that's gone stays listed while chosen.
-                let listed = family.eq_ignore_ascii_case(BUNDLED_FONT)
-                    || families.iter().any(|f| f == family);
-                if !listed {
-                    let _ = ui.selectable_label(true, family.as_str());
-                }
-                ui.separator();
-                for name in families {
-                    if name.eq_ignore_ascii_case(BUNDLED_FONT) {
-                        continue;
+        let width = ui.available_width();
+        let family_width = (width * 0.41).clamp(175.0, 220.0);
+        ui.scope(|ui| {
+            ui.set_width(family_width);
+            egui::ComboBox::from_id_salt(id)
+                .selected_text(shown.clone())
+                .width(family_width)
+                .truncate()
+                .height(320.0)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(family.eq_ignore_ascii_case(BUNDLED_FONT), bundled)
+                        .clicked()
+                    {
+                        *family = BUNDLED_FONT.to_owned();
                     }
-                    if ui.selectable_label(family == name, name).clicked() {
-                        family.clone_from(name);
+                    let Some(families) = crate::fonts::monospace_families() else {
+                        // Keep the list's height, so it isn't stuck small
+                        // when the fonts arrive while it's open.
+                        ui.set_min_height(240.0);
+                        ui.label(widgets::dim("Finding fonts…"));
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(100));
+                        return;
+                    };
+                    // A font file or a font that's gone stays listed while chosen.
+                    let listed = family.eq_ignore_ascii_case(BUNDLED_FONT)
+                        || families.iter().any(|f| f == family);
+                    if !listed {
+                        let _ = ui.selectable_label(true, family.as_str());
                     }
-                }
-            });
-        widgets::stepper(ui, size, range, 1.0, |v| format!("{v:.0} pt"));
+                    ui.separator();
+                    for name in families {
+                        if name.eq_ignore_ascii_case(BUNDLED_FONT) {
+                            continue;
+                        }
+                        if ui.selectable_label(family == name, name).clicked() {
+                            family.clone_from(name);
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(shown);
+        });
+        ui.scope(|ui| {
+            Frame::new()
+                .stroke(egui::Stroke::new(1.0, theme::c().control_edge))
+                .corner_radius(egui::CornerRadius::same(5))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        widgets::stepper(ui, size, range, 1.0, |v| format!("{v:.0} pt"));
+                    });
+                });
+        });
         let family = match id {
+            "panel_font" => theme::panel_family(),
             "editor_font" => egui::FontFamily::Monospace,
             "terminal_font" => theme::terminal_font().family,
             _ => egui::FontFamily::Proportional,
         };
+        let (divider, _) =
+            ui.allocate_exact_size(vec2(1.0, design::CONTROL_HEIGHT), Sense::hover());
+        ui.painter().vline(
+            divider.center().x,
+            divider.y_range(),
+            egui::Stroke::new(1.0, theme::c().hairline),
+        );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new("Aa 0O 1lI {}").font(egui::FontId::new(*size, family)));
+            ui.add(
+                egui::Label::new(
+                    RichText::new("Aa 0O 1lI {}").font(egui::FontId::new(*size, family)),
+                )
+                .wrap(),
+            );
         });
     }
 }

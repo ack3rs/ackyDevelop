@@ -173,6 +173,9 @@ pub fn chrome() -> egui::Frame {
 /// Set up the window once at start-up. Fonts come with [`apply`].
 pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
+    // The framework has its own Cmd+/- handler which scales the entire
+    // window. Leave editor magnification to our command registry.
+    ctx.options_mut(|options| options.zoom_with_keyboard = false);
 }
 
 static FONT_PROBLEMS: RwLock<Vec<String>> = RwLock::new(Vec::new());
@@ -191,6 +194,14 @@ pub fn font_problems() -> Vec<String> {
 pub fn terminal_font() -> FontId {
     let size = *TERMINAL_SIZE.read().unwrap_or_else(|e| e.into_inner());
     FontId::new(size, terminal_family())
+}
+
+pub fn panel_family() -> FontFamily {
+    FontFamily::Name("panel".into())
+}
+
+fn panel_bold() -> FontFamily {
+    FontFamily::Name("panel-bold".into())
 }
 
 fn terminal_family() -> FontFamily {
@@ -238,11 +249,12 @@ pub fn apply(ctx: &egui::Context, settings: &Settings) {
     // several).
     let families = [
         theme.ui_font.clone(),
+        theme.panel_font.clone(),
         theme.editor_font.clone(),
         theme.terminal_font.clone(),
     ];
     let id = egui::Id::unique("theme_font_families");
-    if ctx.data(|d| d.get_temp::<[String; 3]>(id)) != Some(families.clone()) {
+    if ctx.data(|d| d.get_temp::<[String; 4]>(id)) != Some(families.clone()) {
         let (definitions, problems) = fonts(theme);
         ctx.set_fonts(definitions);
         *FONT_PROBLEMS.write().unwrap_or_else(|e| e.into_inner()) = problems;
@@ -254,7 +266,13 @@ pub fn apply(ctx: &egui::Context, settings: &Settings) {
     let [ix, iy] = theme.item_spacing;
     let [bx, by] = theme.button_padding;
     ctx.all_styles_mut(|style| {
-        style.text_styles = text_styles(ui_size, code_size);
+        style.text_styles = text_styles(
+            ui_size,
+            code_size,
+            FontFamily::Proportional,
+            FontFamily::Monospace,
+            bold(),
+        );
         style.spacing.item_spacing = egui::vec2(ix, iy);
         style.spacing.button_padding = egui::vec2(bx, by);
         style.spacing.interact_size.y = design::CONTROL_HEIGHT;
@@ -264,24 +282,26 @@ pub fn apply(ctx: &egui::Context, settings: &Settings) {
 
 /// Keep typography's relative sizes in one place. A tool panel borrows
 /// these styles with its own size, so zooming the editor can't enlarge Git.
-fn text_styles(ui_size: f32, code_size: f32) -> std::collections::BTreeMap<TextStyle, FontId> {
-    use FontFamily::Proportional;
+fn text_styles(
+    ui_size: f32,
+    code_size: f32,
+    regular: FontFamily,
+    code: FontFamily,
+    heading: FontFamily,
+) -> std::collections::BTreeMap<TextStyle, FontId> {
     [
         (
             TextStyle::Heading,
-            FontId::new(ui_size + design::TITLE_SIZE, bold()),
+            FontId::new(ui_size + design::TITLE_SIZE, heading),
         ),
         (
             help_style(),
-            FontId::new(ui_size + design::HELP_SIZE, Proportional),
+            FontId::new(ui_size + design::HELP_SIZE, regular.clone()),
         ),
-        (TextStyle::Body, FontId::new(ui_size, Proportional)),
-        (TextStyle::Button, FontId::new(ui_size, Proportional)),
-        (TextStyle::Small, FontId::new(ui_size - 2.0, Proportional)),
-        (
-            TextStyle::Monospace,
-            FontId::new(code_size, FontFamily::Monospace),
-        ),
+        (TextStyle::Body, FontId::new(ui_size, regular.clone())),
+        (TextStyle::Button, FontId::new(ui_size, regular.clone())),
+        (TextStyle::Small, FontId::new(ui_size - 2.0, regular)),
+        (TextStyle::Monospace, FontId::new(code_size, code)),
     ]
     .into()
 }
@@ -289,7 +309,8 @@ fn text_styles(ui_size: f32, code_size: f32) -> std::collections::BTreeMap<TextS
 /// Apply the tool panel size only to its contents. Editor tabs, terminal
 /// buffers and Settings keep their own typography.
 pub fn panel_fonts(ui: &mut egui::Ui, size: f32) {
-    ui.style_mut().text_styles = text_styles(size, size);
+    ui.style_mut().text_styles =
+        text_styles(size, size, panel_family(), panel_family(), panel_bold());
 }
 
 /// At the default size the tree and Git graph keep their familiar 22pt rows.
@@ -329,6 +350,7 @@ fn fonts(theme: &Theme) -> (egui::FontDefinitions, Vec<String>) {
         }
     };
     let ui = font(&theme.ui_font);
+    let panel = font(&theme.panel_font);
     let editor = font(&theme.editor_font);
     let terminal = font(&theme.terminal_font);
     // `first`, then the bundled font (unless that's `first`), then `rest`.
@@ -351,21 +373,40 @@ fn fonts(theme: &Theme) -> (egui::FontDefinitions, Vec<String>) {
     fonts
         .families
         .insert(terminal_family(), family(&terminal, &mono_list));
-    // Titles: the interface font's bold, or the bundled one's.
-    let name = theme.ui_font.trim();
-    let own = if ui == bundled {
-        None
-    } else {
-        crate::fonts::load_bold(name)
-    };
-    let bold_name = "theme:bold".to_owned();
-    let data = own.unwrap_or_else(|| {
-        egui::FontData::from_static(include_bytes!("../assets/fonts/Hack-Bold.ttf"))
-    });
-    fonts.font_data.insert(bold_name.clone(), data.into());
-    let mut list = vec![bold_name];
-    list.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
-    fonts.families.insert(bold(), list);
+    fonts
+        .families
+        .insert(panel_family(), family(&panel, &mono_list));
+    // Titles use the matching bold face, or the bundled Hack Bold when
+    // a family does not supply one. Panel titles follow the panel font too.
+    for (setting, loaded, regular, heading, bold_name) in [
+        (
+            &theme.ui_font,
+            &ui,
+            FontFamily::Proportional,
+            bold(),
+            "theme:bold",
+        ),
+        (
+            &theme.panel_font,
+            &panel,
+            panel_family(),
+            panel_bold(),
+            "theme:panel-bold",
+        ),
+    ] {
+        let own = if *loaded == bundled {
+            None
+        } else {
+            crate::fonts::load_bold(setting.trim())
+        };
+        let data = own.unwrap_or_else(|| {
+            egui::FontData::from_static(include_bytes!("../assets/fonts/Hack-Bold.ttf"))
+        });
+        fonts.font_data.insert(bold_name.to_owned(), data.into());
+        let mut list = vec![bold_name.to_owned()];
+        list.extend(fonts.families[&regular].iter().cloned());
+        fonts.families.insert(heading, list);
+    }
     fonts.families.insert(bundled_mono(), mono_list);
     // Last, for the keys Hack doesn't have: ⌘ ⇧ ⌥ ⋮.
     #[cfg(target_os = "macos")]
@@ -509,8 +550,22 @@ mod tests {
         assert_eq!(first(FontFamily::Proportional), "Hack");
         assert_eq!(first(FontFamily::Monospace), "Hack");
         assert_eq!(first(terminal_family()), "Hack");
+        assert_eq!(first(panel_family()), "Hack");
         // Phosphor icons come straight after the text font.
         assert!(fonts.families[&FontFamily::Proportional][1].contains("phosphor"));
+    }
+
+    #[test]
+    fn panel_font_family_is_independent_of_the_interface_and_editor() {
+        let theme = Theme {
+            panel_font: concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts/Hack-Bold.ttf").into(),
+            ..Theme::default()
+        };
+        let (fonts, problems) = fonts(&theme);
+        assert!(problems.is_empty());
+        assert!(fonts.families[&panel_family()][0].starts_with("theme:"));
+        assert_eq!(fonts.families[&FontFamily::Proportional][0], "Hack");
+        assert_eq!(fonts.families[&FontFamily::Monospace][0], "Hack");
     }
 
     #[test]

@@ -5031,6 +5031,32 @@ fn the_log_shows_merges_filters_details_and_diffs() {
 }
 
 #[test]
+fn editor_zoom_shortcuts_only_change_editor_size() {
+    let mut h = Harness::new("editor-zoom");
+    let theme = h.app.settings.theme_mut();
+    theme.ui_font_size = 16.0;
+    theme.panel_font_size = 12.0;
+    theme.editor_font_size = 16.0;
+    theme.terminal_font_size = 18.0;
+    h.frame(vec![]);
+    for (key, expected) in [(Key::Plus, 17.0), (Key::Equals, 18.0), (Key::Minus, 17.0)] {
+        h.shortcut(key);
+        h.frame(vec![]);
+        let theme = h.app.settings.theme();
+        assert_eq!(theme.editor_font_size, expected);
+        assert_eq!(theme.ui_font_size, 16.0);
+        assert_eq!(theme.panel_font_size, 12.0);
+        assert_eq!(theme.terminal_font_size, 18.0);
+        assert_eq!(h.ctx.zoom_factor(), 1.0);
+    }
+    h.menu(Cmd::ActualSize);
+    assert_eq!(
+        h.app.settings.theme().editor_font_size,
+        crate::settings::Theme::default().editor_font_size
+    );
+}
+
+#[test]
 fn panel_font_size_is_shared_by_project_structure_and_git() {
     let mut h = conflict_project("panel-font-size");
     fs::write(h.dir.join("panel-size-only.txt"), "").unwrap();
