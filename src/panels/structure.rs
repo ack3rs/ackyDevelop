@@ -141,11 +141,47 @@ fn row(ui: &mut Ui, entry: &Entry, current: bool) -> egui::Response {
         Align2::LEFT_CENTER,
         &entry.name,
         FontId::proportional(13.0),
-        c.text,
+        c.project_text,
     );
     response.widget_info(|| {
         let label = format!("{}, {}", entry.name, entry.what);
         egui::WidgetInfo::selected(egui::Role::Button, true, current, label)
     });
     response
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// The colour `text` was painted in by `draw`.
+    pub(crate) fn painted(text: &str, draw: impl FnMut(&mut Ui)) -> Option<egui::Color32> {
+        let ctx = egui::Context::default();
+        let mut draw = draw;
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| draw(ui));
+        let colour = output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == text => {
+                Some(t.galley.job.sections[0].format.color)
+            }
+            _ => None,
+        });
+        output.drop_without_applying_deltas();
+        colour
+    }
+
+    #[test]
+    fn names_are_in_the_project_trees_colour() {
+        let entry = Entry {
+            name: "Shop.list".into(),
+            what: "function",
+            icon: "ƒ",
+            depth: 0,
+            line: 0,
+            end: 1,
+        };
+        let colour = painted("Shop.list", |ui| {
+            row(ui, &entry, false);
+        });
+        assert_eq!(colour, Some(theme::c().project_text));
+    }
 }

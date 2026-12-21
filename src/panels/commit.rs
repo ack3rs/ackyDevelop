@@ -301,7 +301,7 @@ pub fn show(
                             }
                         }
                     }
-                    ui.label(crate::theme::title(title));
+                    ui.label(crate::theme::title(title).color(c.project_text));
                     ui.label(widgets::dim(format!(
                         "{} file{}",
                         files.len(),

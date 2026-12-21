@@ -165,7 +165,7 @@ fn section_header(
         Align2::LEFT_CENTER,
         title,
         FontId::proportional(13.0),
-        c.text,
+        c.project_text,
     );
     p.text(
         pos2(rect.right() - 6.0, y),
@@ -214,7 +214,7 @@ fn row(ui: &mut Ui, root: &Path, marker: &Marker) -> egui::Response {
         Align2::LEFT_TOP,
         &marker.name,
         FontId::proportional(13.0),
-        c.text,
+        c.project_text,
     );
     y += 16.0;
     if let Some(desc) = &marker.description {
@@ -258,4 +258,29 @@ fn row(ui: &mut Ui, root: &Path, marker: &Marker) -> egui::Response {
         Some(d) => format!("{}\n{d}\n{place}", marker.name),
         None => place.clone(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::panels::structure::tests::painted;
+
+    #[test]
+    fn names_are_in_the_project_trees_colour() {
+        let marker = Marker {
+            kind: Kind::Bookmark,
+            name: "where requests come in".into(),
+            description: None,
+            path: "/p/main.go".into(),
+            line: 3,
+        };
+        let colour = painted("where requests come in", |ui| {
+            row(ui, std::path::Path::new("/p"), &marker);
+        });
+        assert_eq!(colour, Some(crate::theme::c().project_text));
+        let colour = painted("Bookmarks", |ui| {
+            section_header(ui, Kind::Bookmark, "Bookmarks", 1, true);
+        });
+        assert_eq!(colour, Some(crate::theme::c().project_text));
+    }
 }
