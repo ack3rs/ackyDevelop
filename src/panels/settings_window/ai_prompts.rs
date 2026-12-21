@@ -162,7 +162,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
         card().show(ui, |ui| {
             ui.set_width(240.0);
             for (i, p) in list.iter().enumerate() {
-                let id = egui::Id::new(("ai_prompt_row", i));
+                let id = ui.make_persistent_id(("ai_prompt_row", i));
                 let row = ui
                     .dnd_drag_source(id, i, |ui| {
                         ui.horizontal(|ui| {
