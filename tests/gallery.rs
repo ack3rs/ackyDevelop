@@ -321,3 +321,57 @@ fn code_suggestions() {
         }
     }
 }
+
+/// The branch popup, with recent branches, folders and a remote.
+#[test]
+#[ignore]
+fn branch_popup() {
+    let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/gallery");
+    std::fs::create_dir_all(&to).unwrap();
+    let mut editor = Editor::start_with("shop", FILES, true, "", |project| {
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            let who = ["-c", "user.name=Sam", "-c", "user.email=sam@example.com"];
+            let done = Command::new("git")
+                .args(who)
+                .args(args)
+                .current_dir(dir)
+                .output();
+            assert!(done.unwrap().status.success(), "git {args:?}");
+        };
+        let remote = project.with_extension("remote.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        git(&remote, &["init", "-q", "--bare", "-b", "main"]);
+        git(project, &["init", "-q", "-b", "main"]);
+        git(project, &["add", "."]);
+        git(project, &["commit", "-q", "-m", "Open the shop"]);
+        git(
+            project,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        for b in ["feat/basket", "feat/search", "fix/prices"] {
+            git(project, &["checkout", "-q", "-b", b, "main"]);
+            git(project, &["commit", "-q", "--allow-empty", "-m", b]);
+        }
+        git(
+            project,
+            &["push", "-q", "-u", "origin", "main", "feat/basket"],
+        );
+        git(project, &["checkout", "-q", "feat/basket"]);
+        git(
+            project,
+            &["commit", "-q", "--allow-empty", "-m", "Total the basket"],
+        );
+        git(project, &["checkout", "-q", "fix/prices"]);
+        git(project, &["checkout", "-q", "main"]);
+    });
+    editor.wait_for("the branch", |s| s.says("main"));
+    editor.run("git.branches");
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    editor.picture(&to.join("branch-popup.png")).unwrap();
+    // Up from the first branch wraps round to the last: the list's end.
+    for _ in 0..7 {
+        editor.press("ArrowUp");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    editor.picture(&to.join("branch-popup-end.png")).unwrap();
+}

@@ -213,6 +213,60 @@ pub fn badge(ui: &mut Ui, initials: &str, colour: Color32, size: f32) -> Respons
     response
 }
 
+/// The frame of a popup list, as the Code Suggestions provider list:
+/// raised, outlined, rounded, with a soft shadow.
+pub fn popup_frame() -> egui::Frame {
+    let c = theme::c();
+    egui::Frame::new()
+        .fill(theme::mix(c.group_bg, c.text, 0.03))
+        .stroke(Stroke::new(1.0, c.control_edge))
+        .corner_radius(10)
+        .inner_margin(egui::Margin::same(8))
+        .shadow(egui::Shadow {
+            offset: [0, 12],
+            blur: 32,
+            spread: 0,
+            color: Color32::from_black_alpha(110),
+        })
+}
+
+/// A popup's group name: small spaced capitals ("LOCAL · STAYS ON THIS MAC").
+pub fn popup_caption(ui: &mut Ui, text: &str, colour: Color32) -> Response {
+    let mut job = egui::text::LayoutJob::default();
+    let mut format = egui::TextFormat::simple(FontId::monospace(11.0), colour);
+    format.extra_letter_spacing = 1.0;
+    job.append(&text.to_uppercase(), 0.0, format);
+    ui.add_space(4.0);
+    let response = ui
+        .horizontal(|ui| {
+            ui.add_space(12.0);
+            ui.add(egui::Label::new(job).selectable(false))
+        })
+        .inner;
+    ui.add_space(2.0);
+    response
+}
+
+/// The height [`popup_caption`] takes.
+pub const POPUP_CAPTION_HEIGHT: f32 = 22.0;
+
+/// A line between a popup's groups.
+pub fn popup_divider(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), POPUP_DIVIDER_HEIGHT),
+        Sense::hover(),
+    );
+    let x = rect.x_range().shrink(4.0);
+    ui.painter().hline(
+        x,
+        rect.center().y,
+        Stroke::new(1.0, theme::c().control_edge),
+    );
+}
+
+/// The height [`popup_divider`] takes, with its space.
+pub const POPUP_DIVIDER_HEIGHT: f32 = 13.0;
+
 /// Dim text in the small size.
 pub fn dim(text: impl Into<String>) -> egui::RichText {
     egui::RichText::new(text.into()).color(theme::c().text_dim)

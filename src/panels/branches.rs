@@ -447,6 +447,39 @@ fn counts(b: &Branch) -> String {
     s.trim().to_owned()
 }
 
+/// The line under a recent branch: where it stands against its upstream.
+fn about(b: &Branch) -> String {
+    let Some(up) = &b.upstream else {
+        return "Not pushed yet".to_owned();
+    };
+    if b.gone {
+        return format!("{up} is gone");
+    }
+    let mut parts = Vec::new();
+    if b.ahead > 0 {
+        parts.push(format!("{} ahead", b.ahead));
+    }
+    if b.behind > 0 {
+        parts.push(format!("{} behind", b.behind));
+    }
+    if parts.is_empty() {
+        format!("{up} · up to date")
+    } else {
+        format!("{up} · {}", parts.join(", "))
+    }
+}
+
+/// How tall a row is: recent branches take two lines, as in the
+/// Code Suggestions provider list.
+fn row_height(row: &Row) -> f32 {
+    match row {
+        Row::Header(_) => widgets::POPUP_CAPTION_HEIGHT,
+        Row::Separator => widgets::POPUP_DIVIDER_HEIGHT,
+        Row::Branch { recent: true, .. } => RECENT_HEIGHT,
+        _ => ROW_HEIGHT,
+    }
+}
+
 /// Draw the popup and any prompt. Returns what to do.
 pub fn show(
     ctx: &egui::Context,
@@ -612,13 +645,28 @@ pub fn show(
         .fixed_pos(anchor)
         .pivot(pivot)
         .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
+            widgets::popup_frame().show(ui, |ui| {
                 ui.set_width(width);
+                ui.spacing_mut().item_spacing.y = 2.0;
                 ui.horizontal(|ui| {
+                    // A dark, outlined field, as on the settings pages.
+                    let v = ui.visuals_mut();
+                    v.extreme_bg_color = c.window_bg;
+                    v.text_edit_bg_color = Some(c.window_bg);
+                    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered] {
+                        w.bg_stroke = egui::Stroke::new(1.0, c.control_edge);
+                        w.corner_radius = egui::CornerRadius::same(6);
+                    }
+                    v.widgets.active.corner_radius = egui::CornerRadius::same(6);
+                    v.selection.stroke = egui::Stroke::new(1.0, c.accent);
                     let field = ui.add(
                         TextEdit::singleline(&mut p.query)
                             .id_salt("branch_search")
-                            .hint_text("Search for branches and actions")
+                            .hint_text(format!(
+                                "{}  Search branches and actions",
+                                icon::MAGNIFYING_GLASS
+                            ))
+                            .margin(egui::Margin::symmetric(10, 7))
                             .desired_width(width - 40.0),
                     );
                     if std::mem::take(&mut p.focus_field) {
@@ -645,15 +693,7 @@ pub fn show(
                 let max = (screen.height() * 0.6).min(520.0);
                 // Claim the rows' height up front: the list arrives after
                 // the popup first sizes itself.
-                let wanted = rows
-                    .iter()
-                    .map(|r| match r {
-                        Row::Header(_) => 22.0,
-                        Row::Separator => SEPARATOR_HEIGHT,
-                        _ => ROW_HEIGHT,
-                    })
-                    .sum::<f32>()
-                    .min(max);
+                let wanted = rows.iter().map(row_height).sum::<f32>().min(max);
                 egui::ScrollArea::vertical()
                     .id_salt("branch_rows")
                     .max_height(max)
@@ -663,11 +703,16 @@ pub fn show(
                         let mut index = 0;
                         for row in &rows {
                             if let Row::Header(text) = row {
-                                ui.label(RichText::new(*text).small().color(c.text_dim));
+                                let colour = match *text {
+                                    "Local" => c.green,
+                                    "Remote" => c.orange,
+                                    _ => c.text_dim,
+                                };
+                                widgets::popup_caption(ui, text, colour);
                                 continue;
                             }
                             if let Row::Separator = row {
-                                separator(ui, &c);
+                                widgets::popup_divider(ui);
                                 continue;
                             }
                             let selected = index == p.selected;
@@ -737,8 +782,12 @@ pub fn show(
             .order(egui::Order::Foreground)
             .fixed_pos(at + egui::vec2(4.0, 0.0))
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                widgets::popup_frame().show(ui, |ui| {
                     ui.set_min_width(240.0);
+                    ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
+                    ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(6);
+                    ui.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::same(6);
+                    ui.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::same(6);
                     for (i, (label, what)) in items.iter().enumerate() {
                         let enabled = what.is_ok();
                         let mut b = ui.add_enabled(
@@ -827,25 +876,9 @@ struct Drawn {
     chevron_clicked: bool,
 }
 
-/// A branch or action row's height, and a line's with its space (#6).
-const ROW_HEIGHT: f32 = 26.0;
-const SEPARATOR_HEIGHT: f32 = 17.0;
-
-/// A thin line between groups, with 8px of space above and below.
-fn separator(ui: &mut egui::Ui, c: &theme::Colours) {
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), SEPARATOR_HEIGHT),
-        egui::Sense::hover(),
-    );
-    let y = rect.center().y;
-    ui.painter().line_segment(
-        [
-            egui::pos2(rect.left() + 8.0, y),
-            egui::pos2(rect.right() - 8.0, y),
-        ],
-        egui::Stroke::new(1.0, c.text_dim.gamma_multiply(0.35)),
-    );
-}
+/// An action or branch row's height, and a recent branch's (two lines).
+const ROW_HEIGHT: f32 = 30.0;
+const RECENT_HEIGHT: f32 = 46.0;
 
 fn draw_row(
     ui: &mut egui::Ui,
@@ -854,7 +887,7 @@ fn draw_row(
     p: &BranchPopup,
     c: &theme::Colours,
 ) -> Drawn {
-    let height = ROW_HEIGHT;
+    let height = row_height(row);
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
         egui::Sense::click(),
@@ -862,7 +895,7 @@ fn draw_row(
     let painter = ui.painter_at(rect);
     let hovered = response.hovered();
     if selected || hovered {
-        painter.rect_filled(rect, 4, if selected { c.accent_fill } else { c.hover_bg });
+        painter.rect_filled(rect, 6, if selected { c.accent_fill } else { c.hover_bg });
     }
     let font = egui::TextStyle::Body.resolve(ui.style());
     let y = rect.center().y;
@@ -879,14 +912,14 @@ fn draw_row(
         } => {
             label = text.to_string();
             painter.text(
-                egui::pos2(rect.left() + 10.0, y),
+                egui::pos2(rect.left() + 12.0, y),
                 Align2::LEFT_CENTER,
                 glyph,
                 font.clone(),
                 c.text_dim,
             );
             painter.text(
-                egui::pos2(rect.left() + 32.0, y),
+                egui::pos2(rect.left() + 36.0, y),
                 Align2::LEFT_CENTER,
                 text,
                 font.clone(),
@@ -894,7 +927,7 @@ fn draw_row(
             );
             if !shortcut.is_empty() {
                 painter.text(
-                    egui::pos2(rect.right() - 8.0, y),
+                    egui::pos2(rect.right() - 12.0, y),
                     Align2::RIGHT_CENTER,
                     shortcut,
                     font.clone(),
@@ -915,13 +948,17 @@ fn draw_row(
                 c.text,
             );
         }
-        Row::Branch { branch, depth, .. } => {
+        Row::Branch {
+            branch,
+            depth,
+            recent,
+        } => {
             label = branch.name.clone();
-            let x = rect.left() + 10.0 + *depth as f32 * 14.0;
+            let x = rect.left() + 12.0 + *depth as f32 * 14.0;
             // ★ for favourites (click to toggle); the current branch is
             // marked with a tag icon instead.
             let star_rect =
-                egui::Rect::from_center_size(egui::pos2(x + 6.0, y), egui::vec2(16.0, 16.0));
+                egui::Rect::from_center_size(egui::pos2(x + 8.0, y), egui::vec2(16.0, 16.0));
             let fav = p.is_favourite(&branch.name);
             let (glyph, colour) = if branch.current {
                 (icon::TAG, c.accent)
@@ -964,73 +1001,100 @@ fn draw_row(
             chevron_clicked = ui
                 .interact(chevron, response.id.with("more"), egui::Sense::click())
                 .clicked();
-            let left = (x + 18.0).min(chevron.left());
-            let available = (chevron.left() - 4.0 - left).max(0.0);
-            let count = counts(branch);
-            let count_width = if count.is_empty() {
-                0.0
-            } else {
-                (painter
-                    .layout_no_wrap(count.clone(), font.clone(), c.cyan)
-                    .size()
-                    .x
-                    + 8.0)
-                    .min(available * 0.25)
-            };
-            let right = left + available - count_width;
-            let upstream = branch.upstream.as_ref().map(|up| {
-                if branch.gone {
-                    format!("{up} (gone)")
-                } else {
-                    up.clone()
-                }
-            });
-            let upstream_width = upstream.as_ref().map_or(0.0, |text| {
-                painter
-                    .layout_no_wrap(text.clone(), font.clone(), c.text_dim)
-                    .size()
-                    .x
-                    .min((right - left) * 0.42)
-            });
-            let upstream_left = right - upstream_width;
-            let name_right = if upstream.is_some() {
-                (upstream_left - 8.0).max(left)
-            } else {
-                right
-            };
-            let column = |from: f32, to: f32| {
-                egui::Rect::from_min_max(
-                    egui::pos2(from, rect.top()),
-                    egui::pos2(to.max(from), rect.bottom()),
-                )
-            };
-            row_text(
-                &painter,
-                shown,
-                column(left, name_right),
-                &font,
-                if branch.current { c.accent } else { c.text },
-                false,
-            );
-            if let Some(upstream) = upstream {
+            let left = (x + 24.0).min(chevron.left());
+            if *recent {
+                // Two lines, as the provider list: the name, then where it stands.
+                let lines = |top: f32, bottom: f32| {
+                    egui::Rect::from_min_max(
+                        egui::pos2(left, top),
+                        egui::pos2(chevron.left() - 4.0, bottom),
+                    )
+                };
                 row_text(
                     &painter,
-                    &upstream,
-                    column(upstream_left, right),
+                    shown,
+                    lines(rect.top() + 4.0, rect.center().y + 1.0),
                     &font,
+                    if branch.current { c.accent } else { c.text },
+                    false,
+                );
+                let small = egui::FontId::new(font.size * 0.86, font.family.clone());
+                row_text(
+                    &painter,
+                    &about(branch),
+                    lines(rect.center().y + 1.0, rect.bottom() - 4.0),
+                    &small,
                     if branch.gone { c.red } else { c.text_dim },
-                    true,
+                    false,
                 );
-            }
-            if !count.is_empty() {
+            } else {
+                let available = (chevron.left() - 4.0 - left).max(0.0);
+                let count = counts(branch);
+                let count_width = if count.is_empty() {
+                    0.0
+                } else {
+                    (painter
+                        .layout_no_wrap(count.clone(), font.clone(), c.cyan)
+                        .size()
+                        .x
+                        + 8.0)
+                        .min(available * 0.25)
+                };
+                let right = left + available - count_width;
+                let upstream = branch.upstream.as_ref().map(|up| {
+                    if branch.gone {
+                        format!("{up} (gone)")
+                    } else {
+                        up.clone()
+                    }
+                });
+                let upstream_width = upstream.as_ref().map_or(0.0, |text| {
+                    painter
+                        .layout_no_wrap(text.clone(), font.clone(), c.text_dim)
+                        .size()
+                        .x
+                        .min((right - left) * 0.42)
+                });
+                let upstream_left = right - upstream_width;
+                let name_right = if upstream.is_some() {
+                    (upstream_left - 8.0).max(left)
+                } else {
+                    right
+                };
+                let column = |from: f32, to: f32| {
+                    egui::Rect::from_min_max(
+                        egui::pos2(from, rect.top()),
+                        egui::pos2(to.max(from), rect.bottom()),
+                    )
+                };
                 row_text(
                     &painter,
-                    &count,
-                    column(right + 4.0, left + available),
+                    shown,
+                    column(left, name_right),
                     &font,
-                    c.cyan,
-                    true,
+                    if branch.current { c.accent } else { c.text },
+                    false,
                 );
+                if let Some(upstream) = upstream {
+                    row_text(
+                        &painter,
+                        &upstream,
+                        column(upstream_left, right),
+                        &font,
+                        if branch.gone { c.red } else { c.text_dim },
+                        true,
+                    );
+                }
+                if !count.is_empty() {
+                    row_text(
+                        &painter,
+                        &count,
+                        column(right + 4.0, left + available),
+                        &font,
+                        c.cyan,
+                        true,
+                    );
+                }
             }
         }
     }
@@ -1264,6 +1328,30 @@ mod tests {
                 "  main",
             ]
         );
+    }
+
+    #[test]
+    fn recent_branches_say_where_they_stand() {
+        let mut main = b("main", false, true);
+        main.upstream = Some("origin/main".into());
+        assert_eq!(about(&main), "origin/main · up to date");
+        main.ahead = 2;
+        main.behind = 1;
+        assert_eq!(about(&main), "origin/main · 2 ahead, 1 behind");
+        main.gone = true;
+        assert_eq!(about(&main), "origin/main is gone");
+        assert_eq!(about(&b("fix/typo", false, false)), "Not pushed yet");
+        let recent = Row::Branch {
+            branch: main.clone(),
+            depth: 0,
+            recent: true,
+        };
+        let local = Row::Branch {
+            branch: main,
+            depth: 0,
+            recent: false,
+        };
+        assert!(row_height(&recent) > row_height(&local), "two lines");
     }
 
     #[test]

@@ -888,33 +888,13 @@ fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind
         info.current_text_value = Some(text.clone());
         info
     });
-    let frame = Frame::new()
-        .fill(theme::mix(c.group_bg, c.text, 0.03))
-        .stroke(Stroke::new(1.0, c.control_edge))
-        .corner_radius(10)
-        .inner_margin(Margin::same(8))
-        .shadow(egui::Shadow {
-            offset: [0, 12],
-            blur: 32,
-            spread: 0,
-            color: Color32::from_black_alpha(110),
-        });
+    let frame = widgets::popup_frame();
     egui::Popup::menu(&response)
         .frame(frame)
         .width(380.0)
         .show(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            let heading = |ui: &mut Ui, text: &str, colour| {
-                ui.add_space(4.0);
-                let mut j = caption_job(text, colour);
-                j.sections[0].format.font_id = mono(11.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.add(egui::Label::new(j).selectable(false));
-                });
-                ui.add_space(2.0);
-            };
-            heading(ui, "LOCAL · STAYS ON THIS MAC", c.green);
+            widgets::popup_caption(ui, "Local · stays on this Mac", c.green);
             for k in [
                 ProviderKind::Local,
                 ProviderKind::Apple,
@@ -922,12 +902,8 @@ fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind
             ] {
                 choice(ui, k, kind, picked);
             }
-            ui.add_space(6.0);
-            let x = ui.max_rect().x_range().shrink(4.0);
-            let y = ui.cursor().top();
-            ui.painter().hline(x, y, Stroke::new(1.0, c.control_edge));
-            ui.add_space(7.0);
-            heading(ui, "CLOUD · SENDS YOUR CODE", c.orange);
+            widgets::popup_divider(ui);
+            widgets::popup_caption(ui, "Cloud · sends your code", c.orange);
             for k in [
                 ProviderKind::Chat,
                 ProviderKind::Fim,
