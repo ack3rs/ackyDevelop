@@ -43,6 +43,7 @@ yaml-rust2 = "0.10"
 rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+llama-cpp-2 = { version = "0.1.161", features = ["metal"] }
 block2 = "0.6"
 muda = "0.22"
 objc2 = "0.6"

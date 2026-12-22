@@ -7995,3 +7995,17 @@ fn on_this_mac_lists_its_models_and_a_file_of_your_own() {
     assert!(h.has_button("Choose File…"));
     assert!(h.has_button("Show in Finder"));
 }
+
+#[test]
+fn on_this_mac_says_when_it_is_ready() {
+    let gguf = tempfile::NamedTempFile::new().unwrap();
+    let mut h = Harness::new("provider-local-ready");
+    h.app.settings.suggestions.local.model = "custom".into();
+    h.app.settings.suggestions.local.custom_path = "/nowhere/model.gguf".into();
+    suggestions_page(&mut h);
+    assert!(h.has_text("● Choose a GGUF file"));
+    h.app.settings.suggestions.local.custom_path = gguf.path().display().to_string();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has_text("● Ready · runs on Metal"));
+}

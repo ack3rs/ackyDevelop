@@ -120,5 +120,21 @@ others also ask for their full text and copyright line to ship with the app.
 | reqwest 0.12 | HTTP client | MIT OR Apache-2.0 |
 | tokio 1 | Background async runtime and cancellation | MIT |
 | rustls 0.23 | TLS for suggestion endpoints | Apache-2.0 OR ISC OR MIT |
+| `llama-cpp-2` / `llama-cpp-sys-2` 0.1.161 (#18) | Rust bindings to llama.cpp, macOS only | MIT OR Apache-2.0 |
+| llama.cpp and ggml (inside `llama-cpp-sys-2`) | Runs On this Mac's models on Metal, statically linked | MIT (© the ggml authors; `licences/LICENSE-LLAMA-CPP`) |
+| `sha2` 0.11 (#19) | Checks downloaded models against their SHA-256 | MIT OR Apache-2.0 |
 
-These versions were checked against local crate manifests on 2026-12-14.
+These versions were checked against local crate manifests on 2026-12-14;
+the llama.cpp and sha2 rows on 2026-12-22.
+
+### Models On this Mac downloads (#19)
+
+They aren't shipped in the app: Settings › Code Suggestions downloads
+one only when you click Download, from Hugging Face at a pinned revision,
+and checks its SHA-256.
+
+| Model | Repository | Licence |
+| --- | --- | --- |
+| Qwen2.5-Coder 0.5B (Q8_0) | `ggml-org/Qwen2.5-Coder-0.5B-Q8_0-GGUF` | Apache-2.0 |
+| Qwen2.5-Coder 1.5B (Q8_0) | `ggml-org/Qwen2.5-Coder-1.5B-Q8_0-GGUF` | Apache-2.0 |
+| Mellum 4B base (Q8_0) | `JetBrains/Mellum-4b-base-gguf` | Apache-2.0 |

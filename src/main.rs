@@ -69,7 +69,7 @@ fn main() -> eframe::Result {
         viewport: app::window_builder(),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "ackyDevelop",
         options,
         Box::new(|cc| {
@@ -77,7 +77,9 @@ fn main() -> eframe::Result {
             menu::remember_root(cc);
             Ok(Box::new(app::AckyDevelop::new(&cc.egui_ctx, folder)))
         }),
-    )
+    );
+    suggestions::local::shutdown();
+    result
 }
 
 /// Holding a key repeats it, as in other editors and terminals. With input

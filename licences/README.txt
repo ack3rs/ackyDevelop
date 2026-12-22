@@ -14,3 +14,7 @@ Ghostty's shell integration scripts for zsh and bash
 Hack Bold (https://github.com/source-foundry/Hack)
   The font for titles, version 3.003, unmodified: MIT and the Bitstream Vera
   licence, see LICENSE-HACK.
+
+llama.cpp and ggml (https://github.com/ggml-org/llama.cpp)
+  The engine that runs On this Mac's code suggestion models, built in from
+  the llama-cpp-sys-2 crate, version 0.1.161: MIT, see LICENSE-LLAMA-CPP.

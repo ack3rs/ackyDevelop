@@ -1,0 +1,587 @@
+//! On this Mac (#18): llama.cpp with Metal, built in. One worker thread
+//! owns the model; it loads on the first request, keeps the prompt's
+//! evaluated start between requests (most of a file doesn't change while
+//! you type), and unloads after five idle minutes.
+use super::fim::Template;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+/// Tokens of code around the caret the model reads.
+const BUDGET: usize = 2048;
+/// Of those, at most this many come from after the caret.
+const SUFFIX: usize = 256;
+/// The longest suggestion, in tokens.
+const MAX_OUT: usize = 64;
+const IDLE: Duration = Duration::from_secs(5 * 60);
+
+/// A model that runs here. The real one is llama.cpp; tests use a fake.
+pub trait Generator: Send {
+    fn load(&mut self, path: &Path) -> Result<(), String>;
+    fn unload(&mut self);
+    /// `special`: read the template's markers as the model's own tokens
+    /// (never for code, which may contain them as text).
+    fn tokenize(&self, text: &str, special: bool) -> Vec<i32>;
+    /// Keep the first `keep` evaluated tokens, then evaluate `tokens`.
+    fn eval(&mut self, keep: usize, tokens: &[i32]) -> Result<(), String>;
+    /// The next token and its bytes, evaluated so the one after can
+    /// follow; None at the model's end.
+    fn next(&mut self) -> Option<(i32, Vec<u8>)>;
+}
+
+/// One suggestion to make.
+#[derive(Clone, Debug)]
+pub struct Job {
+    pub model: PathBuf,
+    pub template: Template,
+    /// The file, relative to the project.
+    pub path: String,
+    pub prefix: String,
+    pub suffix: String,
+}
+
+type Answer = tokio::sync::oneshot::Sender<Result<String, String>>;
+
+enum Message {
+    Job(u64, Job, Answer),
+    /// Unload, say so, and stop.
+    Stop(mpsc::Sender<()>),
+}
+
+/// The worker's address. Each request supersedes the one before.
+#[derive(Clone)]
+pub struct Handle {
+    jobs: mpsc::Sender<Message>,
+    newest: Arc<AtomicU64>,
+}
+
+impl Handle {
+    pub fn new(generator: Box<dyn Generator>, idle: Duration) -> Self {
+        let (jobs, inbox) = mpsc::channel();
+        let newest = Arc::new(AtomicU64::new(0));
+        let latest = newest.clone();
+        std::thread::Builder::new()
+            .name("suggestions-local".into())
+            .spawn(move || work(generator, inbox, latest, idle))
+            .expect("couldn't start the local model's thread");
+        Self { jobs, newest }
+    }
+
+    pub fn complete(&self, job: Job) -> tokio::sync::oneshot::Receiver<Result<String, String>> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let generation = self.newest.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = self.jobs.send(Message::Job(generation, job, send));
+        receive
+    }
+
+    /// Unload the model and stop the worker, waiting up to two seconds.
+    pub fn shutdown(&self) {
+        let (done, wait) = mpsc::channel();
+        self.newest.fetch_add(1, Ordering::SeqCst);
+        if self.jobs.send(Message::Stop(done)).is_ok() {
+            let _ = wait.recv_timeout(Duration::from_secs(2));
+        }
+    }
+}
+
+/// The one engine the app uses.
+pub fn engine() -> &'static Handle {
+    ENGINE.get_or_init(|| Handle::new(real(), IDLE))
+}
+
+static ENGINE: OnceLock<Handle> = OnceLock::new();
+
+/// Before the app exits: llama.cpp's Metal backend aborts at exit while a
+/// model is still loaded.
+pub fn shutdown() {
+    if let Some(engine) = ENGINE.get() {
+        engine.shutdown();
+    }
+}
+
+/// How many leading tokens two lists share.
+pub fn common_prefix(a: &[i32], b: &[i32]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+/// Trim the code to the budget: the suffix to its first 256 tokens, then
+/// the prefix from the front, so what's nearest the caret stays.
+pub fn budget(mut prefix: Vec<i32>, mut suffix: Vec<i32>) -> (Vec<i32>, Vec<i32>) {
+    suffix.truncate(SUFFIX);
+    let room = BUDGET - suffix.len();
+    if prefix.len() > room {
+        prefix.drain(..prefix.len() - room);
+    }
+    (prefix, suffix)
+}
+
+/// The template's frame around the code, as (text, is-code) pieces.
+fn prompt(g: &dyn Generator, job: &Job) -> Vec<i32> {
+    let (prefix, suffix) = budget(g.tokenize(&job.prefix, false), g.tokenize(&job.suffix, false));
+    let mark = |text: &str| g.tokenize(text, true);
+    let path = |text: String| g.tokenize(&text, false);
+    let mut out = Vec::with_capacity(prefix.len() + suffix.len() + 32);
+    match job.template {
+        Template::Mellum => {
+            out.extend(mark("<filename>"));
+            out.extend(path(format!("{}\n", job.path)));
+            out.extend(mark("<fim_suffix>"));
+            out.extend(suffix);
+            out.extend(mark("<fim_prefix>"));
+            out.extend(prefix);
+            out.extend(mark("<fim_middle>"));
+        }
+        _ => {
+            if !job.path.is_empty() {
+                out.extend(mark("<|file_sep|>"));
+                out.extend(path(format!("{}\n", job.path)));
+            }
+            out.extend(mark("<|fim_prefix|>"));
+            out.extend(prefix);
+            out.extend(mark("<|fim_suffix|>"));
+            out.extend(suffix);
+            out.extend(mark("<|fim_middle|>"));
+        }
+    }
+    out
+}
+
+fn work(
+    mut g: Box<dyn Generator>,
+    inbox: mpsc::Receiver<Message>,
+    newest: Arc<AtomicU64>,
+    idle: Duration,
+) {
+    let mut loaded: Option<PathBuf> = None;
+    // The tokens the model has evaluated, in order.
+    let mut cache: Vec<i32> = Vec::new();
+    loop {
+        let (generation, job, answer) = match inbox.recv_timeout(idle) {
+            Ok(Message::Job(generation, job, answer)) => (generation, job, answer),
+            Ok(Message::Stop(done)) => {
+                if loaded.take().is_some() {
+                    g.unload();
+                }
+                let _ = done.send(());
+                return;
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if loaded.take().is_some() {
+                    g.unload();
+                    cache.clear();
+                    eprintln!("suggestions: unloaded the local model after idling");
+                }
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                if loaded.is_some() {
+                    g.unload();
+                }
+                return;
+            }
+        };
+        let stale = || newest.load(Ordering::SeqCst) != generation;
+        if stale() {
+            let _ = answer.send(Err("Cancelled".into()));
+            continue;
+        }
+        if loaded.as_ref() != Some(&job.model) {
+            if loaded.take().is_some() {
+                g.unload();
+            }
+            cache.clear();
+            let started = std::time::Instant::now();
+            if let Err(e) = g.load(&job.model) {
+                let _ = answer.send(Err(e));
+                continue;
+            }
+            eprintln!(
+                "suggestions: loaded the local model in {} ms",
+                started.elapsed().as_millis()
+            );
+            loaded = Some(job.model.clone());
+        }
+        let tokens = prompt(g.as_ref(), &job);
+        // One token at least is evaluated, for the logits to sample from.
+        let keep = common_prefix(&cache, &tokens).min(tokens.len().saturating_sub(1));
+        if let Err(e) = g.eval(keep, &tokens[keep..]) {
+            cache.clear();
+            let _ = answer.send(Err(e));
+            continue;
+        }
+        cache = tokens;
+        let mut bytes = Vec::new();
+        let mut cancelled = false;
+        for _ in 0..MAX_OUT {
+            if stale() {
+                cancelled = true;
+                break;
+            }
+            let Some((token, piece)) = g.next() else { break };
+            cache.push(token);
+            if let Some(end) = piece.iter().position(|b| *b == b'\n') {
+                bytes.extend_from_slice(&piece[..end]);
+                break;
+            }
+            bytes.extend_from_slice(&piece);
+        }
+        let reply = if cancelled {
+            Err("Cancelled".into())
+        } else {
+            Ok(super::fim::strip(&String::from_utf8_lossy(&bytes)))
+        };
+        let _ = answer.send(reply);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn real() -> Box<dyn Generator> {
+    struct Unsupported;
+    impl Generator for Unsupported {
+        fn load(&mut self, _: &Path) -> Result<(), String> {
+            Err("On this Mac needs macOS".into())
+        }
+        fn unload(&mut self) {}
+        fn tokenize(&self, _: &str, _: bool) -> Vec<i32> {
+            Vec::new()
+        }
+        fn eval(&mut self, _: usize, _: &[i32]) -> Result<(), String> {
+            Err("On this Mac needs macOS".into())
+        }
+        fn next(&mut self) -> Option<(i32, Vec<u8>)> {
+            None
+        }
+    }
+    Box::new(Unsupported)
+}
+
+#[cfg(target_os = "macos")]
+pub fn real() -> Box<dyn Generator> {
+    Box::new(llama::Llama::default())
+}
+
+#[cfg(target_os = "macos")]
+mod llama {
+    use super::Generator;
+    use llama_cpp_2::context::LlamaContext;
+    use llama_cpp_2::context::params::LlamaContextParams;
+    use llama_cpp_2::llama_backend::LlamaBackend;
+    use llama_cpp_2::llama_batch::LlamaBatch;
+    use llama_cpp_2::model::LlamaModel;
+    use llama_cpp_2::model::params::LlamaModelParams;
+    use llama_cpp_2::sampling::LlamaSampler;
+    use llama_cpp_2::token::LlamaToken;
+    use std::num::NonZeroU32;
+    use std::path::Path;
+    use std::sync::OnceLock;
+
+    /// llama.cpp is set up once per process.
+    fn backend() -> Result<&'static LlamaBackend, String> {
+        static BACKEND: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
+        BACKEND
+            .get_or_init(|| {
+                let mut b = LlamaBackend::init().map_err(|e| format!("Couldn't start llama.cpp: {e}"))?;
+                b.void_logs();
+                Ok(b)
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// The context borrows the model: it's declared first so it's dropped
+    /// first, and the model is boxed so it doesn't move.
+    struct Loaded {
+        ctx: LlamaContext<'static>,
+        sampler: LlamaSampler,
+        /// The next position to evaluate.
+        at: i32,
+        model: Box<LlamaModel>,
+    }
+
+    #[derive(Default)]
+    pub struct Llama {
+        loaded: Option<Loaded>,
+    }
+
+    impl Generator for Llama {
+        fn load(&mut self, path: &Path) -> Result<(), String> {
+            self.unload();
+            let backend = backend()?;
+            let params = LlamaModelParams::default().with_n_gpu_layers(999);
+            let model = LlamaModel::load_from_file(backend, path, &params)
+                .map_err(|e| format!("Couldn't load the model: {e}"))?;
+            let model = Box::new(model);
+            // SAFETY: the box outlives the context: Loaded drops ctx first.
+            let model_ref: &'static LlamaModel = unsafe { &*(model.as_ref() as *const LlamaModel) };
+            let ctx = model_ref
+                .new_context(
+                    backend,
+                    LlamaContextParams::default()
+                        .with_n_ctx(NonZeroU32::new(super::BUDGET as u32 + 256))
+                        .with_n_batch(512),
+                )
+                .map_err(|e| format!("Couldn't start the model: {e}"))?;
+            self.loaded = Some(Loaded {
+                ctx,
+                sampler: LlamaSampler::greedy(),
+                at: 0,
+                model,
+            });
+            Ok(())
+        }
+
+        fn unload(&mut self) {
+            self.loaded = None;
+        }
+
+        fn tokenize(&self, text: &str, special: bool) -> Vec<i32> {
+            let Some(l) = &self.loaded else { return Vec::new() };
+            l.model
+                .vocab()
+                .tokenize(text.as_bytes(), false, special)
+                .into_iter()
+                .map(|t| t.0)
+                .collect()
+        }
+
+        fn eval(&mut self, keep: usize, tokens: &[i32]) -> Result<(), String> {
+            let l = self.loaded.as_mut().ok_or("The model isn't loaded")?;
+            l.ctx
+                .clear_kv_cache_seq(Some(0), Some(keep as u32), None)
+                .map_err(|e| format!("The model's cache: {e}"))?;
+            l.at = keep as i32;
+            let mut batch = LlamaBatch::new(512, 1);
+            let chunks = tokens.chunks(512).count();
+            for (n, chunk) in tokens.chunks(512).enumerate() {
+                batch.clear();
+                for (i, t) in chunk.iter().enumerate() {
+                    let last = n + 1 == chunks && i + 1 == chunk.len();
+                    batch
+                        .add(LlamaToken(*t), l.at, &[0], last)
+                        .map_err(|e| format!("The model's batch: {e}"))?;
+                    l.at += 1;
+                }
+                l.ctx
+                    .decode(&mut batch)
+                    .map_err(|e| format!("The model couldn't read the code: {e}"))?;
+            }
+            l.sampler = LlamaSampler::greedy();
+            Ok(())
+        }
+
+        fn next(&mut self) -> Option<(i32, Vec<u8>)> {
+            let l = self.loaded.as_mut()?;
+            let token = l.sampler.sample(&l.ctx, -1);
+            let vocab = l.model.vocab();
+            if vocab.is_eog(token) {
+                return None;
+            }
+            let piece = vocab.token_to_piece(token, false, None);
+            let mut batch = LlamaBatch::new(1, 1);
+            batch.add(token, l.at, &[0], true).ok()?;
+            l.ctx.decode(&mut batch).ok()?;
+            l.at += 1;
+            Some((token.0, piece))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    /// A model whose tokens are characters, answering with `output`.
+    #[derive(Clone, Default)]
+    struct Fake {
+        output: String,
+        /// Each eval: how many cached tokens stayed, and how many were added.
+        evals: Arc<Mutex<Vec<(usize, usize)>>>,
+        produced: Arc<Mutex<usize>>,
+        loads: Arc<Mutex<usize>>,
+        unloads: Arc<Mutex<usize>>,
+        per_token: Duration,
+        at: usize,
+    }
+    impl Generator for Fake {
+        fn load(&mut self, _: &Path) -> Result<(), String> {
+            *self.loads.lock().unwrap() += 1;
+            Ok(())
+        }
+        fn unload(&mut self) {
+            *self.unloads.lock().unwrap() += 1;
+        }
+        fn tokenize(&self, text: &str, _special: bool) -> Vec<i32> {
+            text.chars().map(|c| c as i32).collect()
+        }
+        fn eval(&mut self, keep: usize, tokens: &[i32]) -> Result<(), String> {
+            self.evals.lock().unwrap().push((keep, tokens.len()));
+            self.at = 0;
+            Ok(())
+        }
+        fn next(&mut self) -> Option<(i32, Vec<u8>)> {
+            std::thread::sleep(self.per_token);
+            let c = self.output.chars().nth(self.at)?;
+            self.at += 1;
+            *self.produced.lock().unwrap() += 1;
+            Some((c as i32, c.to_string().into_bytes()))
+        }
+    }
+
+    fn job(prefix: &str) -> Job {
+        Job {
+            model: "/models/qwen.gguf".into(),
+            template: Template::Qwen,
+            path: "main.go".into(),
+            prefix: prefix.into(),
+            suffix: "\n}".into(),
+        }
+    }
+
+    fn answer(h: &Handle, j: Job) -> Result<String, String> {
+        futures_lite(h.complete(j))
+    }
+
+    /// Waits on a oneshot without a runtime.
+    fn futures_lite(rx: tokio::sync::oneshot::Receiver<Result<String, String>>) -> Result<String, String> {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(rx)
+            .unwrap_or_else(|_| Err("Gone".into()))
+    }
+
+    #[test]
+    fn the_kv_cache_is_reused_for_the_same_start() {
+        let fake = Fake {
+            output: "x()\n".into(),
+            ..Default::default()
+        };
+        let h = Handle::new(Box::new(fake.clone()), Duration::from_secs(60));
+        assert_eq!(answer(&h, job("func main() {\n\tfm")).unwrap(), "x()");
+        assert_eq!(answer(&h, job("func main() {\n\tfmt")).unwrap(), "x()");
+        let evals = fake.evals.lock().unwrap().clone();
+        assert_eq!(evals.len(), 2);
+        assert_eq!(evals[0].0, 0, "nothing cached at first");
+        // The frame, then "func main() {\n\tfm": all kept the second time.
+        let start = "<|file_sep|>main.go\n<|fim_prefix|>func main() {\n\tfm"
+            .chars()
+            .count();
+        assert_eq!(evals[1].0, start);
+        assert_eq!(evals[1].1, "t<|fim_suffix|>\n}<|fim_middle|>".chars().count());
+        assert_eq!(*fake.loads.lock().unwrap(), 1, "loaded once");
+    }
+
+    #[test]
+    fn a_newer_request_stops_decoding() {
+        let fake = Fake {
+            output: "a".repeat(60),
+            per_token: Duration::from_millis(10),
+            ..Default::default()
+        };
+        let h = Handle::new(Box::new(fake.clone()), Duration::from_secs(60));
+        let first = h.complete(job("a"));
+        std::thread::sleep(Duration::from_millis(60));
+        let second = h.complete(job("ab"));
+        assert_eq!(futures_lite(first), Err("Cancelled".into()));
+        assert_eq!(futures_lite(second).unwrap(), "a".repeat(60));
+        assert!(*fake.produced.lock().unwrap() < 120, "the first stopped early");
+    }
+
+    #[test]
+    fn it_stops_at_the_end_of_the_line_or_64_tokens() {
+        let fake = Fake {
+            output: "Println(\"hi\")\n\treturn".into(),
+            ..Default::default()
+        };
+        let h = Handle::new(Box::new(fake.clone()), Duration::from_secs(60));
+        assert_eq!(answer(&h, job("fmt.")).unwrap(), "Println(\"hi\")");
+        let long = Fake {
+            output: "b".repeat(100),
+            ..Default::default()
+        };
+        let h = Handle::new(Box::new(long), Duration::from_secs(60));
+        assert_eq!(answer(&h, job("x")).unwrap(), "b".repeat(64));
+    }
+
+    #[test]
+    fn the_prompt_fits_the_context() {
+        let prefix: Vec<i32> = (0..5000).collect();
+        let suffix: Vec<i32> = (0..1000).map(|n| -n).collect();
+        let (p, s) = budget(prefix.clone(), suffix.clone());
+        assert_eq!(p.len() + s.len(), 2048);
+        assert_eq!(s, suffix[..256]);
+        assert_eq!(p, prefix[5000 - 1792..]);
+        // Short ones are left alone, and a short suffix gives room back.
+        let (p, s) = budget((0..3000).collect(), vec![7; 10]);
+        assert_eq!((p.len(), s.len()), (2038, 10));
+        assert_eq!(budget(vec![1, 2], vec![3]), (vec![1, 2], vec![3]));
+    }
+
+    #[test]
+    fn it_unloads_after_idle() {
+        let fake = Fake {
+            output: "y\n".into(),
+            ..Default::default()
+        };
+        let h = Handle::new(Box::new(fake.clone()), Duration::from_millis(50));
+        answer(&h, job("a")).unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(*fake.unloads.lock().unwrap(), 1);
+        answer(&h, job("a")).unwrap();
+        assert_eq!(*fake.loads.lock().unwrap(), 2, "loaded again when asked");
+        let evals = fake.evals.lock().unwrap().clone();
+        assert_eq!(evals[1].0, 0, "the cache went with the model");
+    }
+
+    /// llama.cpp's Metal backend aborts at exit while a model is loaded.
+    #[test]
+    fn shutdown_unloads_the_model() {
+        let fake = Fake {
+            output: "y\n".into(),
+            ..Default::default()
+        };
+        let h = Handle::new(Box::new(fake.clone()), Duration::from_secs(60));
+        answer(&h, job("a")).unwrap();
+        h.shutdown();
+        assert_eq!(*fake.unloads.lock().unwrap(), 1);
+        assert!(
+            futures_lite(h.complete(job("a"))).is_err(),
+            "nothing answers after shutdown"
+        );
+    }
+
+    #[test]
+    fn common_prefix_counts_matching_tokens() {
+        assert_eq!(common_prefix(&[1, 2, 3], &[1, 2, 4]), 2);
+        assert_eq!(common_prefix(&[], &[1]), 0);
+        assert_eq!(common_prefix(&[1, 2], &[1, 2, 3]), 2);
+    }
+
+    /// Needs the 0.5B model downloaded in Settings: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_model_completes_a_go_line() {
+        let p = crate::suggestions::catalog::find("qwen2.5-coder-0.5b").unwrap();
+        let model = crate::suggestions::catalog::path(p).unwrap();
+        assert!(model.exists(), "download the 0.5B model first");
+        let h = Handle::new(real(), Duration::from_secs(60));
+        let started = std::time::Instant::now();
+        let text = answer(
+            &h,
+            Job {
+                model,
+                template: Template::Qwen,
+                path: "main.go".into(),
+                prefix: "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Print".into(),
+                suffix: "\n}\n".into(),
+            },
+        )
+        .unwrap();
+        eprintln!("{text:?} in {} ms", started.elapsed().as_millis());
+        h.shutdown();
+        assert!(text.starts_with("ln(") || text.starts_with("f("), "{text:?}");
+    }
+}

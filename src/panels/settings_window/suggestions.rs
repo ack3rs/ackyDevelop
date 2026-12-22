@@ -43,6 +43,10 @@ pub(super) fn groups<'a>(
     let anthropic_query = query(s, ProviderKind::Anthropic);
     let google_query = query(s, ProviderKind::Google);
     let server_now = s.server.clone();
+    // What On this Mac still needs, or None when it can run.
+    let local_status = s.missing().map(|m| {
+        m.trim_end_matches(" in Settings › Code Suggestions").to_owned()
+    });
     let Suggestions {
         enabled,
         automatic,
@@ -184,6 +188,19 @@ pub(super) fn groups<'a>(
                 "Runs here on the GPU, with no account and no network. Downloaded from \
                  Hugging Face only when you click, and checked against its SHA-256",
                 move |ui: &mut Ui| local_models(ui, local),
+            ));
+            rows.push(row(
+                "Status",
+                "Loads when a suggestion is first asked for, and unloads after five idle minutes",
+                move |ui: &mut Ui| {
+                    let c = theme::c();
+                    match &local_status {
+                        None => ui.label(
+                            RichText::new("● Ready · runs on Metal").color(c.green),
+                        ),
+                        Some(need) => ui.label(RichText::new(format!("● {need}")).color(c.orange)),
+                    };
+                },
             ));
             rows.push(row(
                 "Storage",

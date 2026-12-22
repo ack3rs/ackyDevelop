@@ -74,7 +74,24 @@ impl Provider {
             Self::Google(remote) => {
                 google::chat(client, remote, SYSTEM_PROMPT, &user_json(r), 256, 64 * 1024).await?
             }
-            _ => return Err(self.not_ready()),
+            Self::Local(local) => {
+                let job = super::local::Job {
+                    model: local_model(local)?,
+                    template: if local.model.starts_with("mellum") {
+                        fim::Template::Mellum
+                    } else {
+                        fim::Template::Qwen
+                    },
+                    path: r.path.clone(),
+                    prefix: fim::prefix(r),
+                    suffix: r.after.clone(),
+                };
+                super::local::engine()
+                    .complete(job)
+                    .await
+                    .map_err(|_| "The local model stopped".to_owned())??
+            }
+            Self::Apple => return Err(self.not_ready()),
         };
         Ok(clean(&text))
     }
@@ -165,4 +182,23 @@ pub(crate) async fn send_json(
         bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes).map_err(|_| "Suggestion endpoint returned invalid JSON".into())
+}
+
+/// The GGUF file On this Mac runs: a downloaded model, or your own.
+fn local_model(local: &Local) -> Result<std::path::PathBuf, String> {
+    const WHERE: &str = "in Settings › Code Suggestions";
+    if local.model == "custom" {
+        let path = std::path::PathBuf::from(local.custom_path.trim());
+        return if path.is_file() {
+            Ok(path)
+        } else {
+            Err(format!("Choose a GGUF file {WHERE}"))
+        };
+    }
+    let catalog = super::catalog::find(&local.model)
+        .ok_or_else(|| format!("Choose a model {WHERE}"))?;
+    match super::catalog::path(catalog) {
+        Some(path) if super::catalog::is_installed(catalog) => Ok(path),
+        _ => Err(format!("Download the model {WHERE}")),
+    }
 }

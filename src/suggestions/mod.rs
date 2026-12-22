@@ -9,6 +9,7 @@ pub mod anthropic;
 pub mod catalog;
 mod chat;
 pub mod fim;
+pub mod local;
 mod google;
 pub mod server;
 pub mod provider;
@@ -322,6 +323,26 @@ pub mod tests {
         let answer = ask(config, "s".into(), ".env".into(), json!({}), "A=1", ctx);
         let error = answer.recv().unwrap().unwrap_err();
         assert!(error.contains("secrets"), "{error}");
+    }
+
+    #[test]
+    fn on_this_mac_says_what_it_still_needs() {
+        let mut config = Suggestions {
+            enabled: true,
+            provider: Some(crate::settings::ProviderKind::Local),
+            ..Default::default()
+        };
+        config.local.model = "custom".into();
+        config.local.custom_path = "/nowhere/model.gguf".into();
+        assert_eq!(
+            suggest(&config, request("main.go", "x := ", "")),
+            Err("Choose a GGUF file in Settings › Code Suggestions".into())
+        );
+        config.local.model = "gone".into();
+        assert_eq!(
+            suggest(&config, request("main.go", "x := ", "")),
+            Err("Choose a model in Settings › Code Suggestions".into())
+        );
     }
 
     #[test]
