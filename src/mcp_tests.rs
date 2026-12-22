@@ -28,6 +28,7 @@ impl Harness {
             args,
             reply,
             gone: gone.clone(),
+            to: crate::mcp::route::Target::Name(String::new()),
         };
         self.app.win.mcp.sender().send(call).unwrap();
         self.frame(vec![]);

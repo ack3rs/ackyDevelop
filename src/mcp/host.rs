@@ -156,7 +156,9 @@ impl Host {
             };
         }
         if let Some(server) = &mut self.server {
-            server.set_project(project);
+            let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+            let open = project.and_then(|p| Some((name(p)?, p.to_owned())));
+            server.set_projects(open.into_iter().collect());
             if server.http.is_err() {
                 if self.tried.elapsed() >= RETRY {
                     self.tried = Instant::now();

@@ -16,6 +16,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::protocol::{self, Answer};
+use super::route::{self, Target};
 
 /// A tool call waiting for the app.
 pub struct Call {
@@ -26,7 +27,15 @@ pub struct Call {
     pub reply: Sender<Answer>,
     /// Nobody is waiting any more: the client cancelled or went away.
     pub gone: Arc<AtomicBool>,
+    /// The project it's for (#28).
+    pub to: Target,
 }
+
+/// Told to an HTTP client that didn't name its project.
+const NO_PROJECT: &str =
+    "Name the project in the URL: add ?project=<project name>, the name of its folder";
+/// Told to a bridge from before #28, which doesn't send its folder.
+const OLD_BRIDGE: &str = "Restart your MCP client: it's using an older ackyDevelop";
 
 /// Takes calls to the app.
 pub type Sink = Arc<dyn Fn(Call) + Send + Sync>;
@@ -51,8 +60,9 @@ pub struct Server {
 struct Shared {
     stop: AtomicBool,
     token: String,
-    /// The open project, for the bridge to choose between windows.
-    project: Mutex<Option<PathBuf>>,
+    /// The open projects, by name, for the bridge to choose between copies
+    /// of the app.
+    projects: Mutex<Vec<(String, PathBuf)>>,
     /// HTTP clients' names, by the session id given when they said hello.
     sessions: Mutex<HashMap<String, String>>,
     /// HTTP calls waiting, by session and request, for cancelling.
@@ -85,7 +95,7 @@ impl Server {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             token: token.to_owned(),
-            project: Mutex::default(),
+            projects: Mutex::default(),
             sessions: Mutex::default(),
             waiting: Mutex::default(),
             sink,
@@ -123,15 +133,16 @@ impl Server {
                 Ok(at)
             }
             Err(e) if e.kind() == io::ErrorKind::AddrInUse => Err(format!(
-                "Port {} is in use, perhaps by another ackyDevelop window",
+                "Port {} is in use, perhaps by another app",
                 self.port
             )),
             Err(e) => Err(format!("Couldn't listen on port {}: {e}", self.port)),
         };
     }
 
-    pub fn set_project(&self, project: Option<&Path>) {
-        *lock(&self.shared.project) = project.map(Path::to_owned);
+    /// The projects open in the app's windows, by name.
+    pub fn set_projects(&self, open: Vec<(String, PathBuf)>) {
+        *lock(&self.shared.projects) = open;
     }
 
     /// Whether it was started with these.
@@ -211,6 +222,7 @@ impl Shared {
         client: &str,
         tool: &str,
         args: Value,
+        to: Target,
         gone: Arc<AtomicBool>,
         there: impl Fn() -> bool,
     ) -> Answer {
@@ -221,6 +233,7 @@ impl Shared {
             args,
             reply,
             gone: gone.clone(),
+            to,
         });
         loop {
             match answer.recv_timeout(CHECK) {
@@ -272,7 +285,15 @@ fn bridged(shared: &Shared, stream: UnixStream) {
         let Ok(ask) = serde_json::from_slice::<Value>(&line) else {
             return;
         };
+        let folder = ask["folder"].as_str().map(PathBuf::from);
         let reply = if let Some(tool) = ask["tool"].as_str() {
+            let Some(folder) = folder else {
+                let reply = json!({"error": OLD_BRIDGE});
+                if writeln!(out, "{reply}").is_err() {
+                    return;
+                }
+                continue;
+            };
             let client = ask["client"].as_str().unwrap_or_default();
             let socket = lines.get_ref();
             let there = || {
@@ -284,12 +305,22 @@ fn bridged(shared: &Shared, stream: UnixStream) {
                     },
                 )
             };
-            match shared.call(client, tool, ask["args"].clone(), Arc::default(), there) {
+            let (args, to) = (ask["args"].clone(), Target::Folder(folder));
+            match shared.call(client, tool, args, to, Arc::default(), there) {
                 Ok(text) => json!({"ok": text}),
                 Err(text) => json!({"error": text}),
             }
+        } else if let Some(folder) = folder {
+            // How well this app's projects fit the bridge's folder.
+            let projects = lock(&shared.projects);
+            let depth = projects.iter().map(|(_, p)| route::depth(p, &folder));
+            let mut names: Vec<&str> = projects.iter().map(|(n, _)| n.as_str()).collect();
+            names.sort_unstable();
+            names.dedup();
+            json!({"depth": depth.max().unwrap_or(0), "names": names})
         } else {
-            json!({"project": *lock(&shared.project)})
+            // An older bridge's question: nothing it can choose by.
+            json!({"project": null})
         };
         if writeln!(out, "{reply}").is_err() {
             return;
@@ -394,9 +425,15 @@ fn answer(shared: &Shared, stream: &TcpStream) -> Result<Reply, Option<u16>> {
     let mut first = first.split(' ');
     let method = first.next().unwrap_or_default();
     let path = first.next().unwrap_or_default();
-    if path.split('?').next() != Some("/mcp") {
+    let (page, query) = path.split_once('?').unwrap_or((path, ""));
+    if page != "/mcp" {
         return Err(Some(404));
     }
+    let project = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("project="))
+        .map(decode)
+        .filter(|name| !name.is_empty());
     let session = header("mcp-session-id").unwrap_or_default().to_owned();
     match method {
         "POST" => {}
@@ -449,8 +486,11 @@ fn answer(shared: &Shared, stream: &TcpStream) -> Result<Reply, Option<u16>> {
     let reply = protocol::handle(&message, &|tool, args| {
         let gone = Arc::<AtomicBool>::default();
         let key = (session.clone(), message["id"].to_string());
+        let Some(project) = project.clone() else {
+            return Err(NO_PROJECT.to_owned());
+        };
         lock(&shared.waiting).insert(key.clone(), gone.clone());
-        let answer = shared.call(&client, tool, args, gone, there);
+        let answer = shared.call(&client, tool, args, Target::Name(project), gone, there);
         lock(&shared.waiting).remove(&key);
         answer
     });
@@ -458,6 +498,27 @@ fn answer(shared: &Shared, stream: &TcpStream) -> Result<Reply, Option<u16>> {
         Some(reply) => (200, headers, reply.to_string()),
         None => (202, headers, String::new()),
     })
+}
+
+/// `%XX` decoded, and `+` as a space, as in a URL's query.
+fn decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = || std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok();
+        match bytes[i] {
+            b'%' if let Some(n) = hex().and_then(|h| u8::from_str_radix(h, 16).ok()) => {
+                out.push(n);
+                i += 3;
+                continue;
+            }
+            b'+' => out.push(b' '),
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A header that decides whether, or how, a request is read.
@@ -521,6 +582,7 @@ pub fn random() -> io::Result<String> {
 #[cfg(test)]
 pub mod tests {
     use super::super::bridge;
+    use super::super::route::Target;
     use super::*;
     use std::time::Instant;
 
@@ -564,9 +626,118 @@ pub mod tests {
     }
 
     fn post(at: SocketAddr, headers: &str, body: &str) -> (u16, String) {
+        post_to(at, "/mcp?project=p", headers, body)
+    }
+
+    fn post_to(at: SocketAddr, path: &str, headers: &str, body: &str) -> (u16, String) {
         let len = body.len();
-        let head = format!("POST /mcp HTTP/1.1\r\nHost: {at}\r\nContent-Length: {len}");
+        let head = format!("POST {path} HTTP/1.1\r\nHost: {at}\r\nContent-Length: {len}");
         send(at, &format!("{head}\r\n{headers}\r\n{body}"))
+    }
+
+    /// Tell `server` which projects are open, named after their folders.
+    pub fn open(server: &Server, paths: &[&str]) {
+        let open = paths.iter().map(|p| {
+            let name = Path::new(p)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            (name, PathBuf::from(p))
+        });
+        server.set_projects(open.collect());
+    }
+
+    const NO_PROJECT: &str =
+        "Name the project in the URL: add ?project=<project name>, the name of its folder";
+
+    #[test]
+    fn http_calls_need_a_project_in_the_url() {
+        let dir = folder();
+        let (server, rx) = server(dir.path());
+        let at = server.http.clone().unwrap();
+        let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                           "params": {"clientInfo": {"name": "Tester"}}});
+        let (status, body) = post_to(at, "/mcp", KEY, &hello.to_string());
+        assert_eq!(status, 200);
+        assert!(body.contains("serverInfo"), "hello is answered: {body}");
+        let (status, body) = post_to(at, "/mcp", KEY, &read(2, "wait").to_string());
+        assert_eq!(status, 200);
+        assert!(body.contains(NO_PROJECT), "{body}");
+        assert!(rx.try_recv().is_err(), "never reaches the app");
+    }
+
+    /// The call a request to `path` makes, as the app gets it.
+    fn call_for(path: &str) -> Option<Target> {
+        let dir = folder();
+        let (server, rx) = server(dir.path());
+        let at = server.http.clone().unwrap();
+        let path = path.to_owned();
+        let thread =
+            std::thread::spawn(move || post_to(at, &path, KEY, &read(1, "wait").to_string()));
+        let to = rx.recv_timeout(Duration::from_secs(2)).ok().map(|call| {
+            let _ = call.reply.send(Ok("done".into()));
+            call.to
+        });
+        thread.join().unwrap();
+        to
+    }
+
+    #[test]
+    fn http_calls_carry_the_projects_name() {
+        assert_eq!(
+            call_for("/mcp?project=scansan-api"),
+            Some(Target::Name("scansan-api".into()))
+        );
+    }
+
+    #[test]
+    fn the_project_in_the_url_is_decoded() {
+        assert_eq!(
+            call_for("/mcp?project=my%20api"),
+            Some(Target::Name("my api".into()))
+        );
+        assert_eq!(
+            call_for("/mcp?x=1&project=a%2Fb"),
+            Some(Target::Name("a/b".into()))
+        );
+        assert_eq!(call_for("/mcp?project="), None, "empty is no project");
+    }
+
+    /// One line to the server's socket, and its answer.
+    fn probe(server: &Server, line: &Value) -> Value {
+        let mut s = BufReader::new(UnixStream::connect(&server.socket).unwrap());
+        writeln!(s.get_mut(), "{line}").unwrap();
+        let mut answer = String::new();
+        s.read_line(&mut answer).unwrap();
+        serde_json::from_str(&answer).unwrap()
+    }
+
+    #[test]
+    fn the_bridge_probe_answers_how_deep_the_folder_is() {
+        let dir = folder();
+        let (server, _rx) = server(dir.path());
+        open(&server, &["/p/one", "/q/two"]);
+        assert_eq!(
+            probe(&server, &json!({"folder": "/p/one/src"})),
+            json!({"depth": 3, "names": ["one", "two"]})
+        );
+        assert_eq!(probe(&server, &json!({"folder": "/elsewhere"}))["depth"], 0);
+        // What an older bridge asks: it learns nothing to choose by.
+        assert_eq!(probe(&server, &json!({})), json!({"project": null}));
+    }
+
+    #[test]
+    fn an_old_bridge_is_told_to_restart() {
+        let dir = folder();
+        let (server, rx) = server(dir.path());
+        open(&server, &["/p/one"]);
+        let old = json!({"client": "Old", "tool": "read_file", "args": {"path": "wait"}});
+        assert_eq!(
+            probe(&server, &old),
+            json!({"error": "Restart your MCP client: it's using an older ackyDevelop"})
+        );
+        assert!(rx.try_recv().is_err(), "never reaches the app");
     }
 
     const KEY: &str = "Authorization: Bearer sesame\r\n";
@@ -653,7 +824,7 @@ pub mod tests {
         let len = body.len();
         write!(
             s,
-            "POST /mcp HTTP/1.1\r\nHost: {at}\r\n{KEY}Content-Length: {len}\r\n\r\n{body}"
+            "POST /mcp?project=p HTTP/1.1\r\nHost: {at}\r\n{KEY}Content-Length: {len}\r\n\r\n{body}"
         )
         .unwrap();
         let call = rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -740,56 +911,77 @@ pub mod tests {
             .collect()
     }
 
+    fn hello() -> Value {
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+               "params": {"clientInfo": {"name": "Tester"}}})
+    }
+
+    /// What a bridge in `folder` is told when it reads a file.
+    fn ask(dir: &Path, folder: &str) -> String {
+        let replies = bridge(dir, Path::new(folder), &[hello(), read(2, "a")]);
+        assert!(
+            replies[0]["result"]["serverInfo"].is_object(),
+            "always answers hello"
+        );
+        replies[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
     #[test]
-    fn the_bridge_finds_the_window_with_the_clients_project() {
+    fn the_bridge_finds_the_app_with_the_clients_project() {
         let dir = folder();
-        let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                           "params": {"clientInfo": {"name": "Tester"}}});
-        let ask = |folder: &str| {
-            let replies = bridge(
-                dir.path(),
-                Path::new(folder),
-                &[hello.clone(), read(2, "a")],
-            );
-            assert!(
-                replies[0]["result"]["serverInfo"].is_object(),
-                "always answers hello"
-            );
-            replies[1]["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        };
-        assert!(ask("/p/one").contains("isn't running"));
+        assert!(ask(dir.path(), "/p/one").contains("isn't running"));
         let (one, _a) = server(dir.path());
-        one.set_project(Some(Path::new("/p/one")));
-        // The only one there is.
-        assert_eq!(ask("/elsewhere"), "Tester read_file \"a\"");
+        open(&one, &["/p/one"]);
+        assert_eq!(ask(dir.path(), "/p/one"), "Tester read_file \"a\"");
+        // A second copy of the app, with a project inside the first's.
         let sink: Sink = Arc::new(|call| {
             let _ = call.reply.send(Ok("from two".into()));
         });
         let two = Server::start(dir.path(), 0, "x", sink).unwrap();
-        two.set_project(Some(Path::new("/p/one/two")));
-        assert_eq!(ask("/p/one/two/src"), "from two");
-        assert_eq!(ask("/p/one/src"), "Tester read_file \"a\"");
-        let e = ask("/elsewhere");
-        assert!(
-            e.contains("/p/one, /p/one/two") || e.contains("/p/one/two, /p/one"),
-            "{e}"
-        );
+        open(&two, &["/p/one/two"]);
+        assert_eq!(ask(dir.path(), "/p/one/two/src"), "from two");
+        assert_eq!(ask(dir.path(), "/p/one/src"), "Tester read_file \"a\"");
         // One that crashed left its socket: it's passed over, then cleared.
         drop(two);
         let stale = dir.path().join("1.sock");
         drop(UnixListener::bind(&stale).unwrap());
-        assert_eq!(ask("/elsewhere"), "Tester read_file \"a\"");
+        assert_eq!(ask(dir.path(), "/p/one"), "Tester read_file \"a\"");
         let (_three, _b) = server(dir.path());
         assert!(!stale.exists());
     }
 
     #[test]
+    fn a_folder_in_no_open_project_is_refused_even_with_one_copy() {
+        let dir = folder();
+        let (one, _a) = server(dir.path());
+        open(&one, &["/p/one", "/q/two"]);
+        assert_eq!(
+            ask(dir.path(), "/x/elsewhere"),
+            "elsewhere isn't in a project open in ackyDevelop. Open projects: one, two"
+        );
+    }
+
+    #[test]
+    fn two_copies_with_the_same_project_are_refused() {
+        let dir = folder();
+        let (one, _a) = server(dir.path());
+        let (two, _b) = server(dir.path());
+        open(&one, &["/p/one"]);
+        open(&two, &["/p/one"]);
+        assert_eq!(
+            ask(dir.path(), "/p/one/src"),
+            "Two copies of ackyDevelop have this project open"
+        );
+    }
+
+    #[test]
     fn cancelling_through_the_bridge_reaches_the_app() {
         let dir = folder();
-        let (_server, rx) = server(dir.path());
+        let (server, rx) = server(dir.path());
+        open(&server, &["/x"]);
         let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
                             "params": {"requestId": 5}});
         // Pings are answered while a call waits.
@@ -803,6 +995,7 @@ pub mod tests {
         });
         writeln!(client, "{}\n{ping}", read(5, "wait")).unwrap();
         let call = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(call.to, Target::Folder("/x".into()), "the bridge's folder");
         until(|| !out.lock().unwrap().is_empty());
         writeln!(client, "{cancel}").unwrap();
         until(|| call.gone.load(Ordering::Relaxed));

@@ -108,8 +108,9 @@ fn write(output: &Mutex<impl Write>, reply: &Value) {
     let _ = out.flush();
 }
 
-/// A running editor: its project, and a connection.
-type Editor = (Option<PathBuf>, BufReader<UnixStream>);
+/// A running copy of the app: how deep its project around the folder is
+/// (0: none has it), the names of its open projects, and a connection.
+type Editor = (usize, Vec<String>, BufReader<UnixStream>);
 
 /// Have the right editor do it.
 fn ask(
@@ -120,9 +121,9 @@ fn ask(
     args: Value,
     gone: &AtomicBool,
 ) -> Answer {
-    let (_, mut editor) = choose(editors(dir), folder)?;
+    let (_, _, mut editor) = choose(editors(dir, folder), folder)?;
     let lost = |_| "Lost the connection to ackyDevelop".to_owned();
-    let call = json!({"client": client, "tool": tool, "args": args});
+    let call = json!({"client": client, "tool": tool, "args": args, "folder": folder});
     writeln!(editor.get_mut(), "{call}").map_err(lost)?;
     let _ = editor
         .get_ref()
@@ -148,47 +149,57 @@ fn ask(
     }
 }
 
-/// Every editor that's running with its server on.
-fn editors(dir: &Path) -> Vec<Editor> {
+/// Every copy of the app that's running with its server on, and how well
+/// its projects fit `folder`.
+fn editors(dir: &Path, folder: &Path) -> Vec<Editor> {
     let reach = |path: PathBuf| -> Option<Editor> {
         let mut stream = BufReader::new(UnixStream::connect(path).ok()?);
         let wait = Some(Duration::from_secs(2));
         stream.get_ref().set_read_timeout(wait).ok()?;
-        writeln!(stream.get_mut(), "{{}}").ok()?;
+        writeln!(stream.get_mut(), "{}", json!({"folder": folder})).ok()?;
         let mut line = String::new();
         stream.read_line(&mut line).ok()?;
         let reply: Value = serde_json::from_str(&line).ok()?;
-        Some((reply["project"].as_str().map(PathBuf::from), stream))
+        let depth = reply["depth"].as_u64().unwrap_or(0) as usize;
+        let names = reply["names"].as_array().into_iter().flatten();
+        let names = names.filter_map(|n| Some(n.as_str()?.to_owned())).collect();
+        Some((depth, names, stream))
     };
     let found = super::server::sockets(dir).into_iter();
     found.filter_map(reach).collect()
 }
 
-/// The editor whose project `folder` is in (the innermost), or the only one.
+/// The copy of the app whose project `folder` is in (the innermost). Never
+/// a guess: none, or two with the same project, is refused (#28).
 fn choose(mut editors: Vec<Editor>, folder: &Path) -> Result<Editor, String> {
-    let depth = |e: &Editor| {
-        let project = e.0.as_deref().filter(|p| folder.starts_with(p));
-        project.map_or(0, |p| p.components().count())
-    };
-    editors.sort_by_key(depth);
-    let Some(best) = editors.pop() else {
+    if editors.is_empty() {
         return Err(
             "ackyDevelop isn't running, or its MCP server is off. Open the project and turn the \
              server on in Settings, under MCP Server."
                 .into(),
         );
-    };
-    if depth(&best) == 0 && !editors.is_empty() {
-        editors.push(best);
-        let open: Vec<String> = editors
-            .iter()
-            .filter_map(|e| Some(e.0.as_ref()?.display().to_string()))
+    }
+    editors.sort_by_key(|e| e.0);
+    let best = editors.pop().expect("not empty");
+    if best.0 == 0 {
+        let mut names: Vec<String> = std::iter::once(&best)
+            .chain(&editors)
+            .flat_map(|e| e.1.clone())
             .collect();
+        names.sort_unstable();
+        names.dedup();
+        if names.is_empty() {
+            return Err("No project is open in ackyDevelop".into());
+        }
+        let shown = folder.file_name().unwrap_or(folder.as_os_str());
         return Err(format!(
-            "Several ackyDevelop windows are open, and none has {}. Their projects: {}",
-            folder.display(),
-            open.join(", ")
+            "{} isn't in a project open in ackyDevelop. Open projects: {}",
+            shown.to_string_lossy(),
+            names.join(", ")
         ));
+    }
+    if editors.last().is_some_and(|e| e.0 == best.0) {
+        return Err("Two copies of ackyDevelop have this project open".into());
     }
     Ok(best)
 }
