@@ -5,6 +5,13 @@ use serde_json::{Value, json};
 use std::sync::mpsc::{self, Receiver};
 use tokio::sync::watch;
 
+mod chat;
+pub mod provider;
+pub use chat::endpoint;
+#[cfg(test)]
+use chat::count_usage;
+use provider::Provider;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Key {
     pub version: u64,
@@ -45,6 +52,7 @@ impl Service {
                     .connect_timeout(std::time::Duration::from_secs(5))
                     .timeout(std::time::Duration::from_secs(20)).build();
                 let Ok(client) = client else { return };
+                let provider = Provider::from_settings(&config);
                 let mut pending = None;
                 loop {
                     if pending.is_none() {
@@ -60,7 +68,7 @@ impl Service {
                             pending = input.borrow_and_update().clone();
                             eprintln!("suggestions: request cancelled after {} ms",started.elapsed().as_millis());
                         }
-                        result = complete(&client, &config, &request) => {
+                        result = complete(&client, &provider, &request) => {
                             eprintln!("suggestions: request {} after {} ms",if result.is_ok(){"completed"}else{"failed"},started.elapsed().as_millis());
                             if out.send(Reply {key:request.key,result}).is_err() { break; }
                             ctx.request_repaint();
@@ -123,28 +131,6 @@ fn refuse(r: &Request) -> Result<(), String> {
     Ok(())
 }
 
-pub fn endpoint(value: &str) -> Result<reqwest::Url, String> {
-    let mut url =
-        reqwest::Url::parse(value.trim()).map_err(|_| "Enter a valid endpoint URL".to_owned())?;
-    if !matches!(url.scheme(), "https" | "http")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-    {
-        return Err(
-            "Use an HTTP or HTTPS endpoint without embedded credentials or a fragment".into(),
-        );
-    }
-    let base = url.path().trim_end_matches('/');
-    let path = if base.ends_with("/chat/completions") {
-        base.to_owned()
-    } else {
-        format!("{base}/chat/completions")
-    };
-    url.set_path(&path);
-    Ok(url)
-}
 /// What the model is told. No concrete example: models copy examples into
 /// their answers (an "after `environment.VER`, answer `SION = VERSION`"
 /// example came back as every suggestion).
@@ -173,25 +159,27 @@ pub fn take_usage() -> (u64, u64, u64) {
     )
 }
 
-/// Count a reply's `usage` (OpenAI's shape). Counted even when the answer
-/// arrives too late to show: it was still paid for.
-fn count_usage(value: &Value) {
+/// Count one reply's tokens, as its provider reported them.
+pub(crate) fn count(prompt: u64, completion: u64) {
     use std::sync::atomic::Ordering::Relaxed;
-    let n = |key: &str| value.pointer(key).and_then(Value::as_u64).unwrap_or(0);
-    USAGE[0].fetch_add(n("/usage/prompt_tokens"), Relaxed);
-    USAGE[1].fetch_add(n("/usage/completion_tokens"), Relaxed);
+    USAGE[0].fetch_add(prompt, Relaxed);
+    USAGE[1].fetch_add(completion, Relaxed);
     USAGE[2].fetch_add(1, Relaxed);
+}
+
+/// What a suggestion request sends, as the user message (chat-style
+/// providers).
+pub(crate) fn user_json(r: &Request) -> Value {
+    json!({"language":r.language,"path":r.path,"file_header":r.header,"before_caret":r.before,"after_caret":r.after})
 }
 
 async fn complete(
     client: &reqwest::Client,
-    config: &Suggestions,
+    provider: &Provider,
     r: &Request,
 ) -> Result<String, String> {
     refuse(r)?;
-    let user = json!({"language":r.language,"path":r.path,"file_header":r.header,"before_caret":r.before,"after_caret":r.after});
-    let content = post(client, config, SYSTEM_PROMPT, &user, 64 * 1024).await?;
-    Ok(clean(&content))
+    provider.complete(client, r).await
 }
 
 /// Ask once, off the UI thread, with `system` and `user` (sent as JSON), for
@@ -230,7 +218,9 @@ pub fn ask(
                     .timeout(std::time::Duration::from_secs(90))
                     .build()
                     .map_err(|_| "Could not start the request".to_owned())?;
-                post(&client, &config, &system, &user, 512 * 1024).await
+                Provider::from_settings(&config)
+                    .chat(&client, &system, &user, 512 * 1024)
+                    .await
             })
         });
         let _ = out.send(result);
@@ -239,59 +229,6 @@ pub fn ask(
     answer
 }
 
-/// POST one chat request and return the answer's text.
-async fn post(
-    client: &reqwest::Client,
-    config: &Suggestions,
-    system: &str,
-    user: &Value,
-    limit: usize,
-) -> Result<String, String> {
-    let url = endpoint(&config.endpoint)?;
-    let body = json!({"model":config.model.trim(),"stream":false,"messages":[
-        {"role":"system","content":system},
-        {"role":"user","content":serde_json::to_string(user).unwrap()}
-    ]});
-    let mut response = client
-        .post(url)
-        .bearer_auth(&config.api_key)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| {
-            if e.is_timeout() {
-                "Suggestion request timed out"
-            } else {
-                "Could not reach the suggestion endpoint"
-            }
-            .to_owned()
-        })?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "Suggestion endpoint returned HTTP {}",
-            response.status().as_u16()
-        ));
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "Could not read the suggestion response")?
-    {
-        if bytes.len() + chunk.len() > limit {
-            return Err(format!("The response exceeds {} KB", limit / 1024));
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    let value: Value =
-        serde_json::from_slice(&bytes).map_err(|_| "Suggestion endpoint returned invalid JSON")?;
-    count_usage(&value);
-    let content = value
-        .pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .ok_or("Suggestion endpoint returned no text")?;
-    Ok(content.to_owned())
-}
 fn clean(text: &str) -> String {
     let text = if text.trim_start().starts_with("```") {
         text.split_once('\n').map_or("", |(_, rest)| rest)
@@ -425,6 +362,33 @@ pub mod tests {
         let answer = ask(config, "s".into(), ".env".into(), json!({}), "A=1", ctx);
         let error = answer.recv().unwrap().unwrap_err();
         assert!(error.contains("secrets"), "{error}");
+    }
+
+    #[test]
+    fn ask_with_a_provider_that_cannot_chat_says_so() {
+        for kind in [crate::settings::ProviderKind::Fim, crate::settings::ProviderKind::Local] {
+            let config = Suggestions {
+                enabled: true,
+                provider: Some(kind),
+                ..Default::default()
+            };
+            let answer = ask(
+                config,
+                "s".into(),
+                "main.go".into(),
+                json!({}),
+                "x := 1",
+                egui::Context::default(),
+            );
+            let error = answer.recv().unwrap().unwrap_err();
+            assert_eq!(
+                error,
+                format!(
+                    "AI Prompts need a chat provider: Code Suggestions is set to {}",
+                    kind.title()
+                )
+            );
+        }
     }
 
     /// A real HTTP endpoint that records the wire request without printing it.
