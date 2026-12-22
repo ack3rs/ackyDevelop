@@ -1,10 +1,11 @@
-//! The MCP server's place in the app (#34): keeps it running while it's
-//! switched on, hands each call to `tools`, and asks the user before
-//! anything changes.
+//! The MCP server's place in the app (#34): keeps one server running for
+//! the whole app while it's switched on (#28), and in each window hands the
+//! calls for its project to `tools`, asking the user before anything
+//! changes.
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -30,6 +31,8 @@ const RETRY: Duration = Duration::from_secs(5);
 /// is out of sight to the right.
 const WIDTH: usize = 84;
 
+/// The app's one server (#28): runs while MCP is on, with or without
+/// windows. Its calls go to the windows by project.
 pub struct Host {
     tx: Sender<Call>,
     rx: Receiver<Call>,
@@ -39,7 +42,18 @@ pub struct Host {
     /// Why it isn't running, and what it was tried with.
     failed: Option<(u16, String, String)>,
     tried: Instant,
+}
+
+/// One window's calls: those for its project, the questions they ask, and
+/// what the user allowed. None of it outlives the project.
+#[derive(Default)]
+pub struct WindowCalls {
+    /// Routed here, not yet looked at.
+    inbox: Vec<Call>,
     asks: Vec<Ask>,
+    /// A new question wants the window in front: what to say if the app
+    /// isn't.
+    front: Option<String>,
     /// "Always for this session".
     always: HashSet<Kind>,
     jobs: Vec<Job>,
@@ -72,16 +86,12 @@ impl Default for Host {
             server: None,
             failed: None,
             tried: Instant::now(),
-            asks: Vec::new(),
-            always: HashSet::new(),
-            jobs: Vec::new(),
-            started: HashSet::new(),
         }
     }
 }
 
 /// Every answer goes through here, whatever it's made of.
-fn answer(call: &Call, answer: Answer) {
+pub(crate) fn answer(call: &Call, answer: Answer) {
     let hide = |text: String| secrets::hide(&text);
     let _ = call.reply.send(answer.map(hide).map_err(hide));
 }
@@ -111,28 +121,28 @@ impl Host {
     }
 
     /// Start or stop the server to match Settings.
+    /// Start or stop the server to match Settings, and tell it which
+    /// projects are open, by name. True when it was just turned off: the
+    /// windows forget what was asked and allowed.
     pub fn sync(
         &mut self,
         ctx: &egui::Context,
         settings: &mut crate::settings::Mcp,
-        project: Option<&Path>,
-    ) {
+        open: Vec<(String, PathBuf)>,
+    ) -> bool {
         let Some(dir) = self.dir.clone() else {
-            return;
+            return false;
         };
         if !settings.enabled {
-            if self.server.take().is_some() {
-                self.reset("The MCP server was turned off");
-            }
             self.failed = None;
-            return;
+            return self.server.take().is_some();
         }
         if settings.token.is_empty() {
             match random() {
                 Ok(token) => settings.token = token,
                 Err(e) => {
                     self.failed = Some((settings.port, String::new(), e.to_string()));
-                    return;
+                    return false;
                 }
             }
         }
@@ -156,9 +166,7 @@ impl Host {
             };
         }
         if let Some(server) = &mut self.server {
-            let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
-            let open = project.and_then(|p| Some((name(p)?, p.to_owned())));
-            server.set_projects(open.into_iter().collect());
+            server.set_projects(open);
             if server.http.is_err() {
                 if self.tried.elapsed() >= RETRY {
                     self.tried = Instant::now();
@@ -167,10 +175,32 @@ impl Host {
                 ctx.request_repaint_after(RETRY);
             }
         }
+        false
+    }
+
+    /// The calls that came in, for the app to route.
+    pub fn take_calls(&self) -> Vec<Call> {
+        self.rx.try_iter().collect()
+    }
+}
+
+impl WindowCalls {
+    /// A call for this window's project.
+    pub fn take(&mut self, call: Call) {
+        self.inbox.push(call);
+    }
+
+    /// A question that wants the window in front, once: what to tell the
+    /// user if the app isn't in front either.
+    pub fn take_front(&mut self) -> Option<String> {
+        self.front.take()
     }
 
     /// Forget everything asked and allowed: the project or server has gone.
     pub fn reset(&mut self, why: &str) {
+        for call in self.inbox.drain(..) {
+            answer(&call, Err(why.to_owned()));
+        }
         for ask in self.asks.drain(..) {
             answer(&ask.call, Err(why.to_owned()));
         }
@@ -191,13 +221,12 @@ impl Host {
         state: &State,
     ) -> Vec<Cmd> {
         let mut commands = Vec::new();
-        let calls: Vec<Call> = self.rx.try_iter().collect();
-        for call in calls {
+        for call in std::mem::take(&mut self.inbox) {
             if call.gone.load(Ordering::Relaxed) {
                 continue;
             }
             let Some(ws) = ws.as_deref_mut() else {
-                answer(&call, Err("No project is open in ackyDevelop".into()));
+                answer(&call, Err("The project was closed".into()));
                 continue;
             };
             if call.tool == "command_output" {
@@ -220,10 +249,8 @@ impl Host {
                     std::thread::spawn(move || answer(&call, work()));
                 }
                 Ok(Step::Ask(question)) => {
-                    let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
-                    if !focused && !self.always.contains(&question.kind) {
-                        let text = format!("{} {}", call.client, question.title);
-                        crate::notify::post("ackyDevelop", &text);
+                    if !self.always.contains(&question.kind) {
+                        self.front = Some(format!("{} {}", call.client, question.title));
                     }
                     self.asks.push(Ask {
                         call,

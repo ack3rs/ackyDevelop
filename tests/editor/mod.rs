@@ -396,14 +396,15 @@ impl Drop for Client {
     }
 }
 
-/// POST to an editor's `/mcp`: the status, headers and body.
+/// POST to an editor's `/mcp`, for its project: the status, headers and
+/// body.
 pub fn post(at: &str, headers: &str, body: &str) -> (u16, String, String) {
     let mut stream = TcpStream::connect(at).unwrap();
     stream.set_read_timeout(Some(PATIENCE)).unwrap();
     let len = body.len();
     write!(
         stream,
-        "POST /mcp HTTP/1.1\r\nHost: {at}\r\nContent-Length: {len}\r\n{headers}\r\n{body}"
+        "POST /mcp?project=shop HTTP/1.1\r\nHost: {at}\r\nContent-Length: {len}\r\n{headers}\r\n{body}"
     )
     .unwrap();
     let mut text = String::new();

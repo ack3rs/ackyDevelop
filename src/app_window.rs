@@ -1,5 +1,5 @@
 //! One window's own state (#28): its screen, its dialogs and prompts, its
-//! palette and its MCP host. Settings, recent projects and the menu bar
+//! palette and the MCP calls for its project. Settings, recent projects and the menu bar
 //! are the app's, shared by every window.
 
 use std::path::PathBuf;
@@ -18,8 +18,8 @@ pub struct WindowState {
     pub palette: crate::panels::palette::Palette,
     /// Commands to run at the start of the next frame (palette, tests).
     pub queued: Vec<Cmd>,
-    /// What MCP clients ask for (#34).
-    pub mcp: crate::mcp::host::Host,
+    /// What MCP clients ask of this window's project (#34, #28).
+    pub mcp: crate::mcp::host::WindowCalls,
     /// The egui viewport this window is drawn in.
     pub viewport: egui::ViewportId,
     /// For its next frame: what the menu or another window asked of it.
@@ -31,19 +31,15 @@ pub struct WindowState {
 }
 
 impl WindowState {
-    /// A Welcome window. `sockets`: the MCP host may listen (not in tests).
-    pub fn welcome(viewport: egui::ViewportId, sockets: bool) -> Self {
-        let mut mcp = crate::mcp::host::Host::default();
-        if sockets && let Some(dir) = crate::mcp::socket_dir() {
-            mcp.set_dir(dir);
-        }
+    /// A Welcome window.
+    pub fn welcome(viewport: egui::ViewportId) -> Self {
         Self {
             screen: Screen::Welcome(Default::default()),
             dialog: None,
             leaving: None,
             palette: Default::default(),
             queued: Vec::new(),
-            mcp,
+            mcp: Default::default(),
             viewport,
             actions: Vec::new(),
             place: None,

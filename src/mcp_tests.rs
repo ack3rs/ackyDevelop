@@ -9,17 +9,24 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::mcp::protocol::Answer;
+use crate::mcp::route::Target;
 use crate::mcp::server::Call;
 
-struct Pending {
-    answer: Receiver<Answer>,
-    gone: Arc<AtomicBool>,
+pub(super) struct Pending {
+    pub(super) answer: Receiver<Answer>,
+    pub(super) gone: Arc<AtomicBool>,
 }
 
 static NOT_A_REAL_KEY: LazyLock<String> = LazyLock::new(|| ["hunter", "2"].concat());
 
 impl Harness {
     fn send(&mut self, tool: &str, args: Value) -> Pending {
+        let project = self.ws().project.name.clone();
+        self.send_to(Target::Name(project), tool, args)
+    }
+
+    /// A call for the project `to` names.
+    pub(super) fn send_to(&mut self, to: Target, tool: &str, args: Value) -> Pending {
         let (reply, answer) = channel();
         let gone = Arc::<AtomicBool>::default();
         let call = Call {
@@ -28,15 +35,15 @@ impl Harness {
             args,
             reply,
             gone: gone.clone(),
-            to: crate::mcp::route::Target::Name(String::new()),
+            to,
         };
-        self.app.win.mcp.sender().send(call).unwrap();
+        self.app.mcp.sender().send(call).unwrap();
         self.frame(vec![]);
         self.frame(vec![]);
         Pending { answer, gone }
     }
 
-    fn answer(&mut self, pending: &Pending) -> Answer {
+    pub(super) fn answer(&mut self, pending: &Pending) -> Answer {
         let start = std::time::Instant::now();
         loop {
             if let Ok(answer) = pending.answer.try_recv() {
@@ -84,6 +91,30 @@ fn reading_gives_the_text_in_the_editor_without_asking() {
         "main.go:1: // hi package main"
     );
     assert!(!h.has_button("Allow"));
+}
+
+#[test]
+fn a_call_for_a_project_not_open_is_refused() {
+    let mut h = Harness::with_files("mcp_not_open", &[("a.go", "package a\n")]);
+    let name = h.ws().project.name.clone();
+    let pending = h.send_to(
+        Target::Name("other".into()),
+        "read_file",
+        json!({"path": "a.go"}),
+    );
+    assert_eq!(
+        h.answer(&pending),
+        Err(format!(
+            "other isn't open in ackyDevelop. Open projects: {name}"
+        ))
+    );
+    let pending = h.send_to(
+        Target::Folder("/x/y".into()),
+        "read_file",
+        json!({"path": "a.go"}),
+    );
+    let why = h.answer(&pending).unwrap_err();
+    assert!(why.starts_with("y isn't in a project open"), "{why}");
 }
 
 #[test]
@@ -301,6 +332,7 @@ fn what_is_asked_is_shown_for_what_it_is() {
 #[test]
 fn a_question_goes_when_its_client_does() {
     let mut h = Harness::new("mcp-gone");
+    let name = h.ws().project.name.clone();
     let one = h.send("run_command", json!({"command": "echo one"}));
     let _two = h.send("run_command", json!({"command": "echo two"}));
     assert!(h.mentions("echo one") && h.mentions("1 more waiting"));
@@ -313,8 +345,9 @@ fn a_question_goes_when_its_client_does() {
     h.frame(vec![]);
     h.frame(vec![]);
     assert!(!h.has_button("Allow"));
-    let e = h.tool("list_files", json!({})).unwrap_err();
-    assert!(e.contains("No project"), "{e}");
+    let pending = h.send_to(Target::Name(name), "list_files", json!({}));
+    let e = h.answer(&pending).unwrap_err();
+    assert_eq!(e, "No project is open in ackyDevelop");
 }
 
 #[test]
@@ -351,15 +384,15 @@ fn settings_turn_it_on_and_show_how_to_connect() {
         .prefix("am")
         .tempdir_in("/tmp")
         .unwrap();
-    h.app.win.mcp.set_dir(place.path().join("mcp"));
+    h.app.mcp.set_dir(place.path().join("mcp"));
     h.app.settings.mcp.port = 0;
     h.frame(vec![]);
-    assert!(h.app.win.mcp.http().is_none(), "nothing listens until it's on");
+    assert!(h.app.mcp.http().is_none(), "nothing listens until it's on");
     assert!(h.app.settings.mcp.token.is_empty());
     h.app.settings.mcp.enabled = true;
     h.frame(vec![]);
     h.frame(vec![]);
-    let at = h.app.win.mcp.http().unwrap().unwrap();
+    let at = h.app.mcp.http().unwrap().unwrap();
     let token = h.app.settings.mcp.token.clone();
     assert_eq!(token.len(), 64);
     assert!(!format!("{:?}", h.app.settings).contains(&token));
@@ -379,7 +412,7 @@ fn settings_turn_it_on_and_show_how_to_connect() {
     h.app.settings.mcp.enabled = false;
     h.frame(vec![]);
     h.frame(vec![]);
-    assert!(h.app.win.mcp.http().is_none());
+    assert!(h.app.mcp.http().is_none());
     assert!(std::net::TcpStream::connect(at).is_err());
 }
 
@@ -402,7 +435,7 @@ fn the_status_bar_says_whether_it_is_on_and_opens_its_settings() {
         .prefix("am")
         .tempdir_in("/tmp")
         .unwrap();
-    h.app.win.mcp.set_dir(place.path().join("mcp"));
+    h.app.mcp.set_dir(place.path().join("mcp"));
     h.app.settings.mcp.port = 0;
     h.frame(vec![]);
     assert!(h.has_button("MCP off"));

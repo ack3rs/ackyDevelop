@@ -1551,8 +1551,13 @@ pub struct AckyDevelop {
     focused: egui::ViewportId,
     /// Numbers new windows' viewports.
     next_window: u64,
-    /// New windows' MCP hosts may listen (not in tests).
-    sockets: bool,
+    /// The one MCP server, for every window (#28).
+    pub mcp: crate::mcp::host::Host,
+    /// One of the app's windows had focus last frame: a question can bring
+    /// its window forward without taking focus from another app.
+    app_active: bool,
+    /// A window had focus this frame.
+    seen_focus: bool,
     /// The focused window's state, for the menu bar.
     menu_state: Option<(commands::State, menu::Checks)>,
     /// New windows, made between windows' frames (#28).
@@ -1613,11 +1618,19 @@ impl AckyDevelop {
             settings_ui: SettingsUi::default(),
             #[cfg(test)]
             opened_urls: Vec::new(),
-            win: WindowState::welcome(egui::ViewportId::ROOT, true),
+            win: WindowState::welcome(egui::ViewportId::ROOT),
             others: Vec::new(),
             focused: egui::ViewportId::ROOT,
             next_window: 0,
-            sockets: true,
+            mcp: {
+                let mut mcp = crate::mcp::host::Host::default();
+                if let Some(dir) = crate::mcp::socket_dir() {
+                    mcp.set_dir(dir);
+                }
+                mcp
+            },
+            app_active: true,
+            seen_focus: false,
             menu_state: None,
             opening: Vec::new(),
             root_open: true,
@@ -1661,11 +1674,13 @@ impl AckyDevelop {
             settings_ui: SettingsUi::default(),
             #[cfg(test)]
             opened_urls: Vec::new(),
-            win: WindowState::welcome(egui::ViewportId::ROOT, false),
+            win: WindowState::welcome(egui::ViewportId::ROOT),
             others: Vec::new(),
             focused: egui::ViewportId::ROOT,
             next_window: 0,
-            sockets: false,
+            mcp: Default::default(),
+            app_active: true,
+            seen_focus: false,
             menu_state: None,
             opening: Vec::new(),
             root_open: true,
@@ -2185,7 +2200,7 @@ impl AckyDevelop {
     fn open_window(&mut self, ctx: &egui::Context, project: Option<PathBuf>) {
         let id = egui::ViewportId::from_hash_of(("window", self.next_window));
         self.next_window += 1;
-        let mut win = WindowState::welcome(id, self.sockets);
+        let mut win = WindowState::welcome(id);
         // A little down and right of this one, the same size.
         win.place = ctx.input(|i| {
             let v = i.viewport();
@@ -2202,6 +2217,9 @@ impl AckyDevelop {
     /// After every window's frame: drop closed windows, show new ones.
     /// Runs in the root pass, where `self.win` is the root's.
     fn arrange_windows(&mut self, ctx: &egui::Context) {
+        for win in self.others.iter_mut().filter(|w| w.closed) {
+            win.mcp.reset("The project was closed");
+        }
         self.others.retain(|w| !w.closed);
         if self.win.closed
             && self.others.is_empty()
@@ -2216,7 +2234,8 @@ impl AckyDevelop {
         }
         if self.win.closed {
             // The root window can't go without ending the app: hide it.
-            self.win = WindowState::welcome(egui::ViewportId::ROOT, self.sockets);
+            self.win.mcp.reset("The project was closed");
+            self.win = WindowState::welcome(egui::ViewportId::ROOT);
             self.root_open = false;
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Visible(false));
         }
@@ -2376,12 +2395,61 @@ impl AckyDevelop {
             Screen::Workspace(ws) => Some(&mut **ws),
             Screen::Welcome(_) => None,
         };
-        let project = ws.as_ref().map(|ws| ws.project.path.clone());
-        self.win
-            .mcp
-            .sync(ctx, &mut self.settings.mcp, project.as_deref());
         let commands = self.win.mcp.poll(ctx, ws, &self.settings, &state);
         self.win.queued.extend(commands);
+        // A question: this window comes forward to ask, if the app is in
+        // front; if it isn't, a notification, never the Dock icon.
+        if let Some(text) = self.win.mcp.take_front() {
+            if !self.app_active {
+                crate::notify::post("ackyDevelop", &text);
+            } else if self.focused != self.win.viewport {
+                ctx.send_viewport_cmd_to(self.win.viewport, ViewportCommand::Focus);
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    /// The open projects, by window, for the MCP server.
+    fn open_projects(&self) -> Vec<crate::mcp::route::Open<egui::ViewportId>> {
+        std::iter::once(&self.win)
+            .chain(&self.others)
+            .filter(|w| !w.closed)
+            .filter_map(|w| match &w.screen {
+                Screen::Workspace(ws) => Some(crate::mcp::route::Open {
+                    key: w.viewport,
+                    name: ws.project.name.clone(),
+                    path: ws.project.path.clone(),
+                }),
+                Screen::Welcome(_) => None,
+            })
+            .collect()
+    }
+
+    /// Keep the one MCP server in step with Settings, and give each call to
+    /// the window with its project open (#28). Runs between windows' frames,
+    /// with `self.win` the root's.
+    fn route_mcp(&mut self, ctx: &egui::Context) {
+        let open = self.open_projects();
+        let named = open.iter().map(|o| (o.name.clone(), o.path.clone()));
+        if self.mcp.sync(ctx, &mut self.settings.mcp, named.collect()) {
+            for win in std::iter::once(&mut self.win).chain(&mut self.others) {
+                win.mcp.reset("The MCP server was turned off");
+            }
+        }
+        for call in self.mcp.take_calls() {
+            match crate::mcp::route::route(&open, &call.to) {
+                Ok(id) => {
+                    let win = std::iter::once(&mut self.win)
+                        .chain(&mut self.others)
+                        .find(|w| w.viewport == id);
+                    if let Some(win) = win {
+                        win.mcp.take(call);
+                    }
+                    ctx.request_repaint();
+                }
+                Err(why) => crate::mcp::host::answer(&call, Err(why)),
+            }
+        }
     }
 
     /// What the app looks like, for command availability.
@@ -2851,6 +2919,7 @@ impl eframe::App for AckyDevelop {
     /// Also called while the window is hidden, when `ui` isn't: an MCP
     /// client's reading and commands carry on.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.route_mcp(ctx);
         let ids: Vec<egui::ViewportId> = self.others.iter().map(|w| w.viewport).collect();
         for id in std::iter::once(self.win.viewport).chain(ids) {
             self.in_window(id, |app| {
@@ -2899,6 +2968,7 @@ impl AckyDevelop {
                 }
             }
         }
+        self.route_mcp(&ctx);
         // Picks with no window to go to run here, in the hidden root.
         for cmd in std::mem::take(&mut self.hidden_picks) {
             let mut actions = Vec::new();
@@ -2924,6 +2994,8 @@ impl AckyDevelop {
             menu.set_nothing_shown(nothing);
         }
         self.app_frame(&ctx);
+        let any = ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true)));
+        self.app_active = std::mem::take(&mut self.seen_focus) || any;
     }
 
     /// One frame of the window in `self.win`, inside its own viewport.
@@ -2935,6 +3007,7 @@ impl AckyDevelop {
             .rect_filled(ui.max_rect(), 0.0, theme::c().window_bg);
         if ctx.input(|i| i.viewport().focused) == Some(true) {
             self.focused = self.win.viewport;
+            self.seen_focus = true;
         }
         self.poll_dialog(&ctx);
         self.poll_mcp(&ctx);
@@ -3076,7 +3149,7 @@ impl AckyDevelop {
                     .pump(&ctx, shown, self.settings.terminal.notifications);
                 ws.watch_for_delve(&ctx, &self.settings);
                 ws.sync_bookmarks();
-                let mcp = crate::panels::status_bar::mcp_item(&self.win.mcp);
+                let mcp = crate::panels::status_bar::mcp_item(&self.mcp);
                 show_workspace(ui, ws, &self.settings, mcp, &mut actions);
                 ws.editor.save_folds();
                 ws.window = ctx
@@ -3139,7 +3212,7 @@ impl AckyDevelop {
     /// Once a frame, after every window: what the whole app shares.
     fn app_frame(&mut self, ctx: &egui::Context) {
         let ctx = ctx.clone();
-        self.settings_ui.mcp = self.focused_window().mcp.http();
+        self.settings_ui.mcp = self.mcp.http();
         if self.settings_ui.open && self.settings_ui.pane() == settings_window::Pane::AiPrompts {
             // Made again only when the tab, its text or its caret change:
             // copying a big file every frame would slow Settings down.
@@ -3427,7 +3500,9 @@ fn show_workspace(
                     actions.push(Action::Command(Cmd::GoToLine));
                 }
                 Some((status_bar::Click::Mcp, _)) => actions.push(Action::McpSettings),
-                Some((status_bar::Click::Bookmarks, _)) => ws.layout.side = Some(SideTool::Bookmarks),
+                Some((status_bar::Click::Bookmarks, _)) => {
+                    ws.layout.side = Some(SideTool::Bookmarks)
+                }
                 Some((status_bar::Click::Indent, rect)) => ws.indent_menu = (true, rect),
                 Some((status_bar::Click::Branch, rect)) => {
                     actions.push(Action::Branches(Some((

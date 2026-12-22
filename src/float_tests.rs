@@ -984,3 +984,143 @@ fn a_window_that_reuses_the_root_slot_takes_its_own_title() {
 fn only_a_platform_with_a_menu_bar_runs_on_with_no_windows() {
     assert_eq!(crate::menu::runs_without_windows(), cfg!(target_os = "macos"));
 }
+
+// ---- one MCP server for every window (#28) ----------------------------------
+
+use crate::mcp::route::Target;
+use serde_json::json;
+
+fn named(dir: &Path) -> Target {
+    Target::Name(dir.file_name().unwrap().to_string_lossy().into_owned())
+}
+
+/// A button whose label is `label` in the window called `title`.
+fn window_has(title: &str, label: &str) -> bool {
+    with_window(title, |w| {
+        w.nodes
+            .iter()
+            .any(|(_, n)| n.role() == accesskit::Role::Button && n.label() == Some(label))
+    })
+}
+
+impl Harness {
+    /// The MCP server on for real, its sockets somewhere short-lived.
+    fn mcp_on(&mut self) -> tempfile::TempDir {
+        let place = tempfile::Builder::new()
+            .prefix("am")
+            .tempdir_in("/tmp")
+            .unwrap();
+        self.app.mcp.set_dir(place.path().join("mcp"));
+        self.app.settings.mcp.port = 0;
+        self.app.settings.mcp.enabled = true;
+        self.frame(vec![]);
+        assert!(self.app.mcp.is_on());
+        place
+    }
+}
+
+#[test]
+fn calls_go_to_the_window_with_their_project() {
+    let mut h = Harness::windowed("mw-mcp-route", &[("only_a.txt", "from a\n")]);
+    let other = second_project("mw-mcp-route-b");
+    fs::write(other.join("only_b.txt"), "from b\n").unwrap();
+    h.open_project(&other);
+    let here = named(&h.dir.clone());
+    let read = |path: &str| json!({"path": path});
+    let pending = h.send_to(here.clone(), "read_file", read("only_a.txt"));
+    assert!(h.answer(&pending).unwrap().contains("from a"));
+    let pending = h.send_to(named(&other), "read_file", read("only_b.txt"));
+    assert!(h.answer(&pending).unwrap().contains("from b"));
+    // Each answers for its own project only.
+    let pending = h.send_to(here, "read_file", read("only_b.txt"));
+    assert!(h.answer(&pending).is_err());
+}
+
+#[test]
+fn a_question_for_a_background_window_brings_it_forward_and_shows_there() {
+    let mut h = Harness::windowed("mw-mcp-ask", &[]);
+    let other = second_project("mw-mcp-ask-b");
+    h.open_project(&other);
+    h.focus(None);
+    let title = title_of(&other);
+    assert!(!is_focused(&title));
+    let command = json!({"command": "echo hi"});
+    let _pending = h.send_to(named(&other), "run_command", command);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(is_focused(&title), "its window comes to the front to ask");
+    assert!(window_has(&title, "Allow"), "asked in that window");
+    assert!(!h.has_button("Allow"), "not in the main window");
+}
+
+#[test]
+fn always_in_one_window_allows_nothing_in_another() {
+    let mut h = Harness::windowed("mw-mcp-always", &[]);
+    let other = second_project("mw-mcp-always-b");
+    h.open_project(&other);
+    h.focus(None);
+    let here = named(&h.dir.clone());
+    let pending = h.send_to(here, "run_command", json!({"command": "echo one"}));
+    h.wait(1.0);
+    h.click("Always for this session");
+    assert!(h.answer(&pending).is_ok());
+    let command = json!({"command": "echo two"});
+    let pending = h.send_to(named(&other), "run_command", command);
+    for _ in 0..4 {
+        h.frame(vec![]);
+    }
+    assert!(pending.answer.try_recv().is_err(), "still asking");
+    assert!(window_has(&title_of(&other), "Allow"));
+}
+
+#[test]
+fn closing_a_window_answers_its_waiting_calls() {
+    let mut h = Harness::windowed("mw-mcp-close", &[]);
+    let other = second_project("mw-mcp-close-b");
+    h.open_project(&other);
+    let command = json!({"command": "echo hi"});
+    let pending = h.send_to(named(&other), "run_command", command);
+    with_window(&title_of(&other), |w| w.close = true);
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    assert!(h.app.others.is_empty());
+    assert_eq!(h.answer(&pending), Err("The project was closed".into()));
+}
+
+#[test]
+fn with_no_windows_the_server_runs_and_refuses_then_works_again() {
+    let mut h = Harness::windowed("mw-mcp-none", &[("a.txt", "hello\n")]);
+    let _place = h.mcp_on();
+    let dir = h.dir.clone();
+    h.run(vec![], true);
+    h.frame(vec![]);
+    assert!(!h.app.root_open);
+    assert!(h.app.mcp.is_on(), "still running with no windows");
+    let pending = h.send_to(named(&dir), "read_file", json!({"path": "a.txt"}));
+    assert_eq!(
+        h.answer(&pending),
+        Err("No project is open in ackyDevelop".into())
+    );
+    h.open_project(&dir);
+    let pending = h.send_to(named(&dir), "read_file", json!({"path": "a.txt"}));
+    assert!(h.answer(&pending).unwrap().contains("hello"));
+}
+
+#[test]
+fn turning_it_off_answers_every_window() {
+    let mut h = Harness::windowed("mw-mcp-off", &[]);
+    let _place = h.mcp_on();
+    let other = second_project("mw-mcp-off-b");
+    h.open_project(&other);
+    let here = named(&h.dir.clone());
+    let one = h.send_to(here, "run_command", json!({"command": "echo one"}));
+    let command = json!({"command": "echo two"});
+    let two = h.send_to(named(&other), "run_command", command);
+    h.app.settings.mcp.enabled = false;
+    h.frame(vec![]);
+    assert!(!h.app.mcp.is_on());
+    let off = Err("The MCP server was turned off".to_owned());
+    assert_eq!(h.answer(&one), off);
+    assert_eq!(h.answer(&two), off);
+}

@@ -53,7 +53,7 @@ pub fn run(project: Option<PathBuf>) {
     for _ in 0..3 {
         this.frame(Vec::new());
     }
-    let http = this.app.win.mcp.http().and_then(Result::ok);
+    let http = this.app.mcp.http().and_then(Result::ok);
     say(&json!({"ready": true, "http": http.map(|at| at.to_string())}));
     let (tx, lines) = channel();
     std::thread::spawn(move || {
