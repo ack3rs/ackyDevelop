@@ -57,7 +57,7 @@ pub(super) fn groups<'a>(
         anthropic,
         google,
         server,
-        local: _,
+        local,
         ..
     } = s;
     let State {
@@ -181,10 +181,14 @@ pub(super) fn groups<'a>(
         ProviderKind::Local => {
             rows.push(row(
                 "Model",
-                "A small coding model that runs here on the GPU, with no account and no network",
-                |ui: &mut Ui| {
-                    ui.label(widgets::dim("Qwen2.5-Coder 0.5B"));
-                },
+                "Runs here on the GPU, with no account and no network. Downloaded from \
+                 Hugging Face only when you click, and checked against its SHA-256",
+                move |ui: &mut Ui| local_models(ui, local),
+            ));
+            rows.push(row(
+                "Storage",
+                "",
+                |ui: &mut Ui| storage(ui),
             ));
             "Model on this Mac"
         }
@@ -471,6 +475,104 @@ fn server_models(ui: &mut Ui, st: &mut ServerState, server: &Server, model: &mut
         st.asked = Some(wanted.clone());
         st.found = None;
         st.pending = Some(crate::suggestions::server::detect(wanted, ui.ctx().clone()));
+    }
+}
+
+/// The models On this Mac can run, each with its download.
+fn local_models(ui: &mut Ui, local: &mut crate::settings::Local) {
+    use crate::suggestions::catalog;
+    let c = theme::c();
+    ui.vertical(|ui| {
+        for p in &catalog::CATALOG {
+            ui.horizontal(|ui| {
+                let label = format!("{} · {}", p.tier, p.title);
+                if ui.radio(local.model == p.id, label).clicked() {
+                    local.model = p.id.to_owned();
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let going = catalog::progress(p.id);
+                    if catalog::is_installed(p) {
+                        if ui.small_button("Remove").clicked() {
+                            let _ = catalog::remove(p);
+                            catalog::forget(p.id);
+                        }
+                        ui.label(RichText::new(format!("{} Downloaded", icon::CHECK)).color(c.green));
+                    } else if let Some(d) = going.as_ref().filter(|d| !d.finished) {
+                        if ui.small_button("Cancel").clicked() {
+                            catalog::cancel(p.id);
+                        }
+                        let share = d.done as f32 / d.total.max(1) as f32;
+                        ui.add(egui::ProgressBar::new(share).desired_width(140.0).text(format!(
+                            "{} of {}",
+                            gigabytes(d.done),
+                            gigabytes(d.total)
+                        )));
+                    } else if ui.small_button("Download").clicked() {
+                        local.model = p.id.to_owned();
+                        catalog::start(p, ui.ctx().clone());
+                    }
+                });
+            });
+            let mut about = format!(
+                "{} · {} on disk · about {} memory · Apache 2.0",
+                p.about,
+                gigabytes(p.size),
+                gigabytes(p.memory)
+            );
+            if let Some(error) = catalog::progress(p.id).and_then(|d| d.error) {
+                about = error;
+            }
+            ui.label(theme::help(&about));
+            ui.add_space(4.0);
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .radio(local.model == "custom", "Custom · a GGUF file on disk")
+                .clicked()
+            {
+                local.model = "custom".into();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Choose File…").clicked()
+                    && let Some(file) = rfd::FileDialog::new()
+                        .add_filter("GGUF model", &["gguf"])
+                        .pick_file()
+                {
+                    local.custom_path = file.display().to_string();
+                    local.model = "custom".into();
+                }
+            });
+        });
+        let custom = if local.custom_path.is_empty() {
+            "Not checked against a known hash: use one you trust".to_owned()
+        } else {
+            format!(
+                "{} · not checked against a known hash: use one you trust",
+                local.custom_path
+            )
+        };
+        ui.label(theme::help(&custom));
+    });
+}
+
+/// Space the models take, and where.
+fn storage(ui: &mut Ui) {
+    use crate::suggestions::catalog;
+    let Some(dir) = catalog::dir() else { return };
+    let shown = match std::env::var_os("HOME") {
+        Some(home) => dir
+            .strip_prefix(&home)
+            .map_or(dir.display().to_string(), |rest| format!("~/{}", rest.display())),
+        None => dir.display().to_string(),
+    };
+    ui.label(widgets::dim(format!(
+        "{} in {shown}",
+        gigabytes(catalog::used_bytes())
+    )));
+    widgets::plain(ui);
+    if ui.small_button("Show in Finder").clicked() {
+        let _ = std::fs::create_dir_all(&dir);
+        crate::app::reveal(&dir);
     }
 }
 

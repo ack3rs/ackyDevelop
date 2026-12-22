@@ -362,7 +362,15 @@ impl Suggestions {
         let blank = |s: &str| s.trim().is_empty();
         let configure = || Some(format!("Configure an endpoint and model {WHERE}"));
         match self.provider() {
-            ProviderKind::Local => None,
+            ProviderKind::Local if self.local.model == "custom" => {
+                let path = std::path::Path::new(self.local.custom_path.trim());
+                (!path.is_file()).then(|| format!("Choose a GGUF file {WHERE}"))
+            }
+            ProviderKind::Local => match crate::suggestions::catalog::find(&self.local.model) {
+                Some(p) if crate::suggestions::catalog::is_installed(p) => None,
+                Some(_) => Some(format!("Download the model {WHERE}")),
+                None => Some(format!("Choose a model {WHERE}")),
+            },
             ProviderKind::Apple => Some("Apple Intelligence isn't available yet".into()),
             ProviderKind::Chat if blank(&self.endpoint) || blank(&self.model) => configure(),
             ProviderKind::Fim if blank(&self.fim.endpoint) || blank(&self.fim.model) => configure(),
@@ -920,7 +928,15 @@ mod tests {
             enabled: true,
             ..Default::default()
         };
-        assert_eq!(s.missing(), None, "on this Mac needs nothing typed");
+        let gguf = tempfile::NamedTempFile::new().unwrap();
+        s.local.model = "custom".into();
+        s.local.custom_path = gguf.path().display().to_string();
+        assert_eq!(s.missing(), None, "a file of your own");
+        s.local.custom_path = "/nowhere/model.gguf".into();
+        assert_eq!(
+            s.missing().as_deref(),
+            Some("Choose a GGUF file in Settings › Code Suggestions")
+        );
         let configure = Some("Configure an endpoint and model in Settings › Code Suggestions".to_owned());
         s.choose(ProviderKind::Chat);
         assert_eq!(s.missing(), configure);

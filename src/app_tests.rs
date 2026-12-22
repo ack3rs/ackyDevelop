@@ -7979,3 +7979,19 @@ fn ai_prompts_work_with_a_provider_that_needs_no_endpoint() {
     let id = h.button("AI Comments").expect("in the menu");
     assert!(!h.nodes.iter().any(|(i, n)| *i == id && n.is_disabled()));
 }
+
+#[test]
+fn on_this_mac_lists_its_models_and_a_file_of_your_own() {
+    let mut h = Harness::new("provider-local");
+    suggestions_page(&mut h);
+    for t in [
+        "Ultra-lightweight · Qwen2.5-Coder 0.5B",
+        "Balanced · Qwen2.5-Coder 1.5B",
+        "Higher quality · Mellum 4B",
+        "Custom · a GGUF file on disk",
+    ] {
+        assert!(h.has_text(t), "{t}");
+    }
+    assert!(h.has_button("Choose File…"));
+    assert!(h.has_button("Show in Finder"));
+}
