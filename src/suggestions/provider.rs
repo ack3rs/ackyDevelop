@@ -1,6 +1,6 @@
 //! One way in for every place suggestions come from (#14). `refuse` has
 //! already run by the time a request gets here.
-use super::{Request, SYSTEM_PROMPT, chat, clean, fim, user_json};
+use super::{Request, SYSTEM_PROMPT, anthropic, chat, clean, fim, google, user_json};
 use crate::settings::{Local, ProviderKind, Remote, Server, Suggestions};
 use serde_json::Value;
 
@@ -76,6 +76,13 @@ impl Provider {
                 )
                 .await?
             }
+            Self::Anthropic(remote) => {
+                anthropic::chat(client, remote, SYSTEM_PROMPT, &user_json(r), 256, 64 * 1024)
+                    .await?
+            }
+            Self::Google(remote) => {
+                google::chat(client, remote, SYSTEM_PROMPT, &user_json(r), 256, 64 * 1024).await?
+            }
             _ => return Err(self.not_ready()),
         };
         Ok(clean(&text))
@@ -98,8 +105,41 @@ impl Provider {
         match self {
             Self::Chat(remote) => chat::chat(client, remote, system, user, limit).await,
             Self::Server(server) => chat::chat(client, &server_chat(server), system, user, limit).await,
+            Self::Anthropic(remote) => anthropic::chat(client, remote, system, user, 8192, limit).await,
+            Self::Google(remote) => google::chat(client, remote, system, user, 8192, limit).await,
             _ => Err(self.not_ready()),
         }
+    }
+
+    /// The models this provider offers, best for suggestions first.
+    pub async fn models(&self, client: &reqwest::Client) -> Result<Vec<String>, String> {
+        let mut models = match self {
+            Self::Chat(remote) => chat::models(client, remote).await?,
+            Self::Anthropic(remote) => anthropic::models(client, remote).await?,
+            Self::Google(remote) => google::models(client, remote).await?,
+            Self::Fim(remote) => {
+                let mut r = remote.clone();
+                r.endpoint = fim::endpoint(&remote.endpoint)?
+                    .as_str()
+                    .trim_end_matches("/completions")
+                    .trim_end_matches("/fim")
+                    .to_owned();
+                chat::models(client, &r).await?
+            }
+            _ => return Err(self.not_ready()),
+        };
+        models.retain(|id| {
+            let lower = id.to_ascii_lowercase();
+            !["image", "video", "embed", "tts", "whisper", "audio"]
+                .iter()
+                .any(|word| lower.contains(word))
+        });
+        models.sort_by(|a, b| super::model_score(b).cmp(&super::model_score(a)).then(a.cmp(b)));
+        models.dedup();
+        if models.is_empty() {
+            return Err("No text models were listed; enter a model ID".into());
+        }
+        Ok(models)
     }
 }
 

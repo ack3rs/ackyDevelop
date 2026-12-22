@@ -58,3 +58,24 @@ pub fn count_usage(value: &Value) {
     let n = |key: &str| value.pointer(key).and_then(Value::as_u64).unwrap_or(0);
     super::count(n("/usage/prompt_tokens"), n("/usage/completion_tokens"));
 }
+
+/// The model IDs an OpenAI-style endpoint lists at /models.
+pub async fn models(client: &reqwest::Client, remote: &Remote) -> Result<Vec<String>, String> {
+    let mut url = endpoint(&remote.endpoint)?;
+    let base = url.path().trim_end_matches("/chat/completions").to_owned();
+    url.set_path(&format!("{base}/models"));
+    let mut request = client.get(url);
+    if !remote.api_key.is_empty() {
+        request = request.bearer_auth(&remote.api_key);
+    }
+    let value = send_json(request, 1024 * 1024).await?;
+    let items = value
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or("Endpoint returned no model list")?;
+    Ok(items
+        .iter()
+        .filter_map(|m| m.get("id")?.as_str())
+        .map(str::to_owned)
+        .collect())
+}

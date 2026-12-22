@@ -5,8 +5,10 @@ use serde_json::{Value, json};
 use std::sync::mpsc::{self, Receiver};
 use tokio::sync::watch;
 
+mod anthropic;
 mod chat;
 mod fim;
+mod google;
 pub mod provider;
 pub use chat::endpoint;
 #[cfg(test)]
@@ -245,73 +247,24 @@ fn clean(text: &str) -> String {
         .collect()
 }
 
-/// Discover model IDs using the same authentication and endpoint base.
+/// The models the chosen provider offers, off the UI thread.
 pub fn models(config: Suggestions, ctx: egui::Context) -> Receiver<Result<Vec<String>, String>> {
     let (send, recv) = mpsc::channel();
     std::thread::spawn(move || {
-        let result = (|| {
-            let mut url = endpoint(&config.endpoint)?;
-            let base = url.path().trim_end_matches("/chat/completions");
-            let path = format!("{base}/models");
-            url.set_path(&path);
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|_| "Could not start model discovery")?;
-            runtime.block_on(async {
-                let client = reqwest::Client::builder()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .timeout(std::time::Duration::from_secs(15))
-                    .build()
-                    .map_err(|_| "Could not start model discovery")?;
-                let mut response = client
-                    .get(url)
-                    .bearer_auth(&config.api_key)
-                    .send()
-                    .await
-                    .map_err(|_| "Could not load models from the endpoint")?;
-                if !response.status().is_success() {
-                    return Err(format!(
-                        "Model discovery returned HTTP {}",
-                        response.status().as_u16()
-                    ));
-                }
-                let mut bytes = Vec::new();
-                while let Some(chunk) = response
-                    .chunk()
-                    .await
-                    .map_err(|_| "Could not read model list")?
-                {
-                    if bytes.len() + chunk.len() > 1024 * 1024 {
-                        return Err("Model list exceeds 1 MB".into());
-                    }
-                    bytes.extend_from_slice(&chunk);
-                }
-                let value: Value = serde_json::from_slice(&bytes)
-                    .map_err(|_| "Endpoint returned an invalid model list")?;
-                let items = value
-                    .get("data")
-                    .and_then(Value::as_array)
-                    .ok_or("Endpoint returned no model list")?;
-                let mut models: Vec<String> = items
-                    .iter()
-                    .filter_map(|m| m.get("id")?.as_str())
-                    .filter(|id| {
-                        let lower = id.to_ascii_lowercase();
-                        !["image", "video", "embed", "tts", "whisper", "audio"]
-                            .iter()
-                            .any(|word| lower.contains(word))
-                    })
-                    .map(str::to_owned)
-                    .collect();
-                models.sort_by(|a, b| model_score(b).cmp(&model_score(a)).then(a.cmp(b)));
-                models.dedup();
-                if models.is_empty() {
-                    return Err("Endpoint returned no text models; enter a custom model ID".into());
-                }
-                Ok(models)
-            })
-        })();
+        let result = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| "Could not start model discovery".to_owned())
+            .and_then(|runtime| {
+                runtime.block_on(async {
+                    let client = reqwest::Client::builder()
+                        .redirect(reqwest::redirect::Policy::none())
+                        .timeout(std::time::Duration::from_secs(15))
+                        .build()
+                        .map_err(|_| "Could not start model discovery".to_owned())?;
+                    Provider::from_settings(&config).models(&client).await
+                })
+            });
         let _ = send.send(result);
         ctx.request_repaint();
     });
@@ -323,7 +276,11 @@ fn model_score(id: &str) -> i32 {
         100
     } else if id.contains("non-reasoning") {
         90
-    } else if id.contains("fast") || id.contains("mini") || id.contains("flash") {
+    } else if id.contains("fast")
+        || id.contains("mini")
+        || id.contains("flash")
+        || id.contains("haiku")
+    {
         80
     } else if id.contains("reasoning") || id.contains("multi-agent") {
         10
