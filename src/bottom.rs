@@ -188,21 +188,25 @@ impl Workspace {
                 self.editor.focus_active();
             }
             _ => {
-                let in_place = matches!(
-                    cmd,
-                    Cmd::Settings
-                        | Cmd::Help
-                        | Cmd::ReportIssue
-                        | Cmd::ClearRecent
-                        | Cmd::Save
-                        | Cmd::SaveAll
-                        | Cmd::Stop
-                        | Cmd::Fetch
-                        | Cmd::WrapLines
-                        | Cmd::ZoomIn
-                        | Cmd::ZoomOut
-                        | Cmd::ActualSize
-                );
+                // Window commands act on this tab's window from here (#28);
+                // Close Window comes forward only to ask about edits.
+                let in_place = matches!(cmd, Cmd::NewWindow | Cmd::Quit)
+                    || (cmd == Cmd::CloseWindow && !self.editor.any_dirty())
+                    || matches!(
+                        cmd,
+                        Cmd::Settings
+                            | Cmd::Help
+                            | Cmd::ReportIssue
+                            | Cmd::ClearRecent
+                            | Cmd::Save
+                            | Cmd::SaveAll
+                            | Cmd::Stop
+                            | Cmd::Fetch
+                            | Cmd::WrapLines
+                            | Cmd::ZoomIn
+                            | Cmd::ZoomOut
+                            | Cmd::ActualSize
+                    );
                 self.layout.raise_main |= !in_place;
                 return false;
             }

@@ -1187,3 +1187,36 @@ fn a_cancelled_quit_keeps_the_tabs_of_windows_that_said_dont_save() {
     h.settle();
     assert!(h.has_button("Don’t Save"), "asked again");
 }
+
+/// Focus sent to window `id` over a few frames.
+fn raised(h: &mut Harness, id: ViewportId) -> bool {
+    let mut seen = false;
+    for _ in 0..3 {
+        seen |= COMMANDS.with_borrow(|all| {
+            all.iter()
+                .any(|(to, c)| *to == id && *c == ViewportCommand::Focus)
+        });
+        h.frame(vec![]);
+    }
+    seen
+}
+
+#[test]
+fn window_commands_in_a_floated_tab_leave_its_main_window_behind() {
+    let mut h = Harness::windowed("mw-float-window", &[]);
+    let other = second_project("mw-float-window-b");
+    h.open_project(&other);
+    h.other_ws(0).layout.show_bottom(BottomTool::Find);
+    h.other_ws(0).float(Tab::Tool(BottomTool::Find));
+    for _ in 0..4 {
+        h.frame(vec![]);
+    }
+    let main = h.app.others[0].viewport;
+    h.focus(Some("Find in Files"));
+    h.app.queue(Cmd::NewWindow);
+    assert!(!raised(&mut h, main), "New Window doesn't raise it first");
+    h.focus(Some("Find in Files"));
+    h.app.queue(Cmd::CloseWindow);
+    assert!(!raised(&mut h, main), "nor does Close Window");
+    assert_eq!(h.app.others.len(), 1, "it closed; the new one is open");
+}
