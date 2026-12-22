@@ -49,7 +49,7 @@ pub fn runs_without_windows() -> bool {
 }
 
 /// Titles for the Dock menu's Recent Projects: the first ten, by folder name;
-/// names that clash get their parent folder (`api — work`).
+/// names that clash, case aside, get their parent folder (`api — work`).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn dock_titles(paths: &[&Path]) -> Vec<String> {
     let paths = &paths[..paths.len().min(10)];
@@ -61,7 +61,7 @@ pub fn dock_titles(paths: &[&Path]) -> Vec<String> {
             Some(n) => {
                 let clashes = paths
                     .iter()
-                    .filter(|q| name(q).as_ref() == Some(&n))
+                    .filter(|q| name(q).is_some_and(|m| m.to_lowercase() == n.to_lowercase()))
                     .count()
                     > 1;
                 match p.parent().and_then(name) {
@@ -648,10 +648,19 @@ mod tests {
             Path::new("/a/home/api"),
             Path::new("/a/web"),
             Path::new("/"),
+            Path::new("/a/ops/Infra"),
+            Path::new("/b/dev/infra"),
         ];
         assert_eq!(
             dock_titles(&paths),
-            ["api — work", "api — home", "web", "/"]
+            [
+                "api — work",
+                "api — home",
+                "web",
+                "/",
+                "Infra — ops",
+                "infra — dev"
+            ]
         );
         let many: Vec<PathBuf> = (0..12).map(|i| PathBuf::from(format!("/p/{i}"))).collect();
         let many: Vec<&Path> = many.iter().map(PathBuf::as_path).collect();
