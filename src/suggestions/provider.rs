@@ -74,23 +74,10 @@ impl Provider {
             Self::Google(remote) => {
                 google::chat(client, remote, SYSTEM_PROMPT, &user_json(r), 256, 64 * 1024).await?
             }
-            Self::Local(local) => {
-                let job = super::local::Job {
-                    model: local_model(local)?,
-                    template: if local.model.starts_with("mellum") {
-                        fim::Template::Mellum
-                    } else {
-                        fim::Template::Qwen
-                    },
-                    path: r.path.clone(),
-                    prefix: fim::prefix(r),
-                    suffix: r.after.clone(),
-                };
-                super::local::engine()
-                    .complete(job)
-                    .await
-                    .map_err(|_| "The local model stopped".to_owned())??
-            }
+            Self::Local(local) => super::local::engine()
+                .complete(local_job(local, r)?)
+                .await
+                .map_err(|_| "The local model stopped".to_owned())??,
             Self::Apple => super::apple::complete(client, r).await?,
         };
         Ok(clean(&text))
@@ -191,6 +178,21 @@ pub(crate) async fn send_json(
         bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes).map_err(|_| "Suggestion endpoint returned invalid JSON".into())
+}
+
+/// What On this Mac's engine is asked for one suggestion.
+pub(crate) fn local_job(local: &Local, r: &Request) -> Result<super::local::Job, String> {
+    Ok(super::local::Job {
+        model: local_model(local)?,
+        template: if local.model.starts_with("mellum") {
+            fim::Template::Mellum
+        } else {
+            fim::Template::Qwen
+        },
+        path: r.path.clone(),
+        prefix: fim::prefix(r),
+        suffix: r.after.clone(),
+    })
 }
 
 /// The GGUF file On this Mac runs: a downloaded model, or your own.

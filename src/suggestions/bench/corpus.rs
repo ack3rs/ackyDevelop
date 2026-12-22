@@ -11,8 +11,6 @@ pub enum Lang {
 }
 
 impl Lang {
-    pub const ALL: [Lang; 3] = [Lang::Go, Lang::Rust, Lang::TypeScript];
-
     pub fn name(self) -> &'static str {
         match self {
             Lang::Go => "Go",
