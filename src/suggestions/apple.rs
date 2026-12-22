@@ -193,11 +193,10 @@ pub async fn complete(client: &reqwest::Client, r: &super::Request) -> Result<St
     }
     drop(response);
     let line = r.before.rsplit('\n').next().unwrap_or("");
-    Ok(trim_repeat(
+    Ok(tidy(
         line,
         &super::clean(lines.text.trim_start_matches(['\n', '\r'])),
-    )
-    .to_owned())
+    ))
 }
 
 /// A streamed chat answer, read until its first line is whole.
@@ -257,13 +256,30 @@ fn prompt(r: &super::Request) -> String {
     )
 }
 
-/// The answer, less the caret's line when the model repeated it.
+/// The answer as it goes in: after any `<CURSOR>` the model echoed, and
+/// without what the line already has.
+fn tidy(line: &str, text: &str) -> String {
+    let text = text
+        .rsplit_once("<CURSOR>")
+        .map_or(text, |(_, after)| after);
+    trim_repeat(line, text).to_owned()
+}
+
+/// The answer, less the end of the caret's line when the model repeated
+/// it: the whole line, or its last words, from the start of a word.
 fn trim_repeat<'a>(line: &str, text: &'a str) -> &'a str {
     let typed = line.trim_start();
-    match text.strip_prefix(typed) {
-        Some(rest) if !typed.is_empty() => rest,
-        _ => text,
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    for (at, c) in typed.char_indices() {
+        let starts_word = typed[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|before| !word(before) || !word(c));
+        if starts_word && let Some(rest) = text.strip_prefix(&typed[at..]) {
+            return rest;
+        }
     }
+    text
 }
 
 /// Stop `fm serve`, at quit.
@@ -454,7 +470,36 @@ mod tests {
         );
         assert_eq!(trim_repeat("\treturn u.", "Age >= 18"), "Age >= 18");
         assert_eq!(trim_repeat("\t\t", "total += n"), "total += n");
-        assert_eq!(trim_repeat("x := ma", "max(a, b)"), "max(a, b)");
+        // The word being typed, repeated: only the rest goes in.
+        assert_eq!(trim_repeat("x := ma", "max(a, b)"), "x(a, b)");
+        assert_eq!(
+            trim_repeat("\treturn c", "c.helpTemplate.fn"),
+            ".helpTemplate.fn"
+        );
+        assert_eq!(trim_repeat("\tfmt.Sprintf(", "Sprintf(x)"), "x)");
+        // Not a repeat: nothing in common at a word's start.
+        assert_eq!(
+            trim_repeat("\treturn c", ".helpTemplate.fn"),
+            ".helpTemplate.fn"
+        );
+        assert_eq!(trim_repeat("\tvalue", "ue + 1"), "ue + 1");
+    }
+
+    #[test]
+    fn the_caret_marker_never_goes_in() {
+        assert_eq!(
+            tidy("\tsort.Strings(", "<CURSOR>cmd.ArgAliases))"),
+            "cmd.ArgAliases))"
+        );
+        assert_eq!(
+            tidy(
+                "\tc.PrintErr(fmt.Sprintf(",
+                "fmt.Sprintf(<CURSOR>format, i...))"
+            ),
+            "format, i...))"
+        );
+        assert_eq!(tidy("\tx := ", "<CURSOR>"), "");
+        assert_eq!(tidy("\tx := ", "y + 1"), "y + 1");
     }
 
     fn event(text: &str) -> String {

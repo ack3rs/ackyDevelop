@@ -34,6 +34,29 @@ pub struct Outcome {
     pub langs: Vec<(Lang, Score)>,
     /// Requests that failed (not counted as answers).
     pub errors: usize,
+    /// A few answers to read: the line so far, wanted, given.
+    pub samples: Vec<(String, String, String)>,
+}
+
+/// The sample answers, for reading by hand.
+pub fn samples(outcomes: &[Outcome]) -> String {
+    let mut out = String::from("# Sample answers\n");
+    for o in outcomes {
+        out.push_str(&format!(
+            "\n## {}\n\n| Line so far | Wanted | Given |\n|---|---|---|\n",
+            o.name
+        ));
+        for (line, wanted, given) in &o.samples {
+            let cell = |s: &str| format!("`{}`", s.replace('|', "\\|").replace('`', "'"));
+            out.push_str(&format!(
+                "| {} | {} | {} |\n",
+                cell(line),
+                cell(wanted),
+                cell(given)
+            ));
+        }
+    }
+    out
 }
 
 /// Nearest-rank percentile, `p` in 0..=1.
@@ -166,6 +189,7 @@ mod tests {
                 ),
             ],
             errors: 0,
+            samples: Vec::new(),
         }
     }
 

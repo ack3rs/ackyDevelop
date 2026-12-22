@@ -108,6 +108,14 @@ fn mark(o: &mut Outcome, p: &Position, answer: Result<String, String>) {
         return;
     };
     let text = crate::suggestions::clean(&text);
+    if o.samples.len() < 12 {
+        let line = p.request.before.rsplit('\n').next().unwrap_or("");
+        o.samples.push((
+            line.trim_start().to_owned(),
+            p.expected.clone(),
+            text.clone(),
+        ));
+    }
     let entry = match o.langs.iter_mut().find(|(l, _)| *l == p.lang) {
         Some(entry) => entry,
         None => {
@@ -176,6 +184,7 @@ pub fn local(id: &str, positions: &[Position]) -> Outcome {
         let (Ok(first), Ok(second)) = (job(a), job(b)) else {
             continue;
         };
+        *log.lock().unwrap() = Log::default();
         let pending = engine.complete(first);
         // Into the answer, past reading the prompt.
         let started = Instant::now();
@@ -254,4 +263,24 @@ pub fn langs(positions: &[Position]) -> Vec<Lang> {
         }
     }
     out
+}
+
+/// Set up Metal once, so each model's cold start is its own: the first
+/// load in a process also prepares the GPU. Returns how long that took.
+pub fn warm_up(p: &Position) -> Option<f64> {
+    let pinned = crate::suggestions::catalog::find("qwen2.5-coder-0.5b")?;
+    if !crate::suggestions::catalog::is_installed(pinned) {
+        return None;
+    }
+    let settings = crate::settings::Local {
+        model: pinned.id.into(),
+        custom_path: String::new(),
+    };
+    let job = crate::suggestions::provider::local_job(&settings, &p.request).ok()?;
+    let engine = Handle::new(crate::suggestions::local::real(), Duration::from_secs(600));
+    let started = Instant::now();
+    let _ = engine.complete(job).blocking_recv();
+    let took = started.elapsed().as_secs_f64() * 1000.0;
+    engine.shutdown();
+    Some(took)
 }

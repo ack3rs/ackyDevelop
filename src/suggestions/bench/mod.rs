@@ -66,6 +66,7 @@ fn bench_completion() {
         .flat_map(|(lang, dir)| corpus::positions(*lang, dir, SEED, n))
         .collect();
     let langs = run::langs(&positions);
+    let metal = positions.first().and_then(run::warm_up);
     let mut outcomes = Vec::new();
     for id in LOCAL {
         eprintln!("bench: {id}, {} positions", positions.len());
@@ -73,7 +74,20 @@ fn bench_completion() {
     }
     eprintln!("bench: Apple Intelligence");
     outcomes.push(run::apple(&positions));
-    let text = report::render(&outcomes, &intro(n), &langs);
+    let mut intro = intro(n);
+    if let Some(ms) = metal {
+        intro.push_str(&format!(
+            "\n- Before these, a first load set up Metal: {ms:.0} ms with the smallest \
+             model, paid once after the app starts. Cold starts below exclude it, \
+             and had the model file in macOS's file cache: the first load after a \
+             restart also reads it from disk (seconds for the larger models)."
+        ));
+    }
+    let text = report::render(&outcomes, &intro, &langs);
+    let _ = std::fs::write(
+        root.join("target/suggestion-benchmark-samples.md"),
+        report::samples(&outcomes),
+    );
     let out = if quick {
         root.join("target/suggestion-benchmark-quick.md")
     } else {
