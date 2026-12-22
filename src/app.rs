@@ -2471,12 +2471,11 @@ impl AckyDevelop {
             }
             match crate::mcp::route::route(&open, &call.to) {
                 Ok(id) => {
-                    let win = std::iter::once(&mut self.win)
-                        .chain(&mut self.others)
-                        .find(|w| w.viewport == id);
-                    if let Some(win) = win {
-                        win.mcp.take(call);
-                    }
+                    hand_over(
+                        std::iter::once(&mut self.win).chain(&mut self.others),
+                        id,
+                        call,
+                    );
                     ctx.request_repaint();
                 }
                 Err(why) => crate::mcp::host::answer(&call, Err(why)),
@@ -3912,3 +3911,17 @@ use plugin_host::PluginState;
 #[cfg(test)]
 #[path = "app_tests.rs"]
 mod tests;
+
+/// Give a routed MCP call to its window. One that has closed since the call
+/// was routed is answered so, not dropped: a dropped call reads to the
+/// client as the server being turned off (#33).
+fn hand_over<'a>(
+    windows: impl IntoIterator<Item = &'a mut WindowState>,
+    id: egui::ViewportId,
+    call: crate::mcp::server::Call,
+) {
+    match windows.into_iter().find(|w| w.viewport == id) {
+        Some(win) => win.mcp.take(call),
+        None => crate::mcp::host::answer(&call, Err("The project was closed".into())),
+    }
+}

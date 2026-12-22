@@ -46,10 +46,11 @@ pub fn route<K: Copy>(open: &[Open<K>], to: &Target) -> Result<K, String> {
             .max_by_key(|(d, _)| *d)
             .map(|(_, o)| o.key)
             .ok_or_else(|| {
-                let shown = folder.file_name().unwrap_or(folder.as_os_str());
+                let folder = resolved(folder);
+                let shown = folder.file_name().map(|n| n.to_string_lossy());
                 format!(
                     "{} isn't in a project open in ackyDevelop. Open projects: {}",
-                    shown.to_string_lossy(),
+                    shown.as_deref().unwrap_or("That folder"),
                     names(open)
                 )
             }),
@@ -57,12 +58,36 @@ pub fn route<K: Copy>(open: &[Open<K>], to: &Target) -> Result<K, String> {
 }
 
 /// How deep `project` is if `folder` is in it (the innermost wins), else 0.
+/// Both are resolved first (#32), so `..` and symlinks don't decide it.
 pub fn depth(project: &Path, folder: &Path) -> usize {
-    if folder.starts_with(project) {
+    let (project, folder) = (resolved(project), resolved(folder));
+    if folder.starts_with(&project) {
         project.components().count()
     } else {
         0
     }
+}
+
+/// The real path, links followed; for a path that isn't there, the path
+/// with its `.` and `..` worked out.
+fn resolved(path: &Path) -> PathBuf {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return real;
+    }
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(part);
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// The open projects' names: sorted, each once.
@@ -163,6 +188,39 @@ mod tests {
             why,
             "elsewhere isn't in a project open in ackyDevelop. Open projects: one"
         );
+    }
+
+    #[test]
+    fn dots_in_the_folder_are_resolved_first() {
+        let open = open(&["/p/one", "/p/one/two"]);
+        // Really /p/one, not inside two.
+        assert_eq!(route(&open, &folder("/p/one/two/..")), Ok(0));
+        assert_eq!(route(&open, &folder("/p/one/./two/src")), Ok(1));
+        assert!(route(&open, &folder("/p/one/../elsewhere")).is_err());
+        // Refused, it names the folder, never its path.
+        let why = route(&open, &folder("/x/y/..")).unwrap_err();
+        assert!(why.starts_with("x isn't in a project"), "{why}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_reached_through_a_symlink_matches_its_real_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir_all(real.join("src")).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let at = |p: &Path| Open {
+            key: 7,
+            name: "real".into(),
+            path: p.to_path_buf(),
+        };
+        // Opened through the link, asked from the real folder…
+        let via_link = [at(&link)];
+        assert_eq!(route(&via_link, &Target::Folder(real.join("src"))), Ok(7));
+        // …and the other way round.
+        let via_real = [at(&real)];
+        assert_eq!(route(&via_real, &Target::Folder(link.join("src"))), Ok(7));
     }
 
     #[test]

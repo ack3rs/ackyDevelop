@@ -488,3 +488,22 @@ fn the_status_bar_says_whether_it_is_on_and_opens_its_settings() {
     h.frame(vec![]);
     assert!(h.has_button("MCP on, no HTTP"));
 }
+
+#[test]
+fn a_call_whose_window_has_gone_is_told_the_project_closed() {
+    let (reply, answer) = channel();
+    let call = Call {
+        client: "Tester".into(),
+        tool: "read_file".into(),
+        args: json!({}),
+        reply,
+        gone: Arc::default(),
+        to: Target::Name("gone".into()),
+    };
+    // Routed to a window that has closed since: none to hand it to.
+    hand_over(std::iter::empty(), egui::ViewportId::ROOT, call);
+    assert_eq!(
+        answer.try_recv().expect("answered, not dropped"),
+        Err("The project was closed".into())
+    );
+}
