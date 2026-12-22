@@ -1,6 +1,6 @@
 //! One way in for every place suggestions come from (#14). `refuse` has
 //! already run by the time a request gets here.
-use super::{Request, SYSTEM_PROMPT, chat, clean, user_json};
+use super::{Request, SYSTEM_PROMPT, chat, clean, fim, user_json};
 use crate::settings::{Local, ProviderKind, Remote, Server, Suggestions};
 use serde_json::Value;
 
@@ -62,6 +62,17 @@ impl Provider {
                     SYSTEM_PROMPT,
                     &user_json(r),
                     64 * 1024,
+                )
+                .await?
+            }
+            Self::Fim(remote) => {
+                fim::complete(
+                    client,
+                    fim::endpoint(&remote.endpoint)?,
+                    &remote.api_key,
+                    &remote.model,
+                    fim::template(remote),
+                    r,
                 )
                 .await?
             }

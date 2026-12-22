@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver};
 use tokio::sync::watch;
 
 mod chat;
+mod fim;
 pub mod provider;
 pub use chat::endpoint;
 #[cfg(test)]
@@ -388,6 +389,121 @@ pub mod tests {
                     kind.title()
                 )
             );
+        }
+    }
+
+    /// One request as a fixture server saw it.
+    pub struct Seen {
+        /// "POST /v1/completions HTTP/1.1"
+        pub line: String,
+        /// Lower-case names.
+        pub headers: Vec<(String, String)>,
+        pub body: Value,
+    }
+    impl Seen {
+        pub fn header(&self, name: &str) -> Option<&str> {
+            self.headers
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.as_str())
+        }
+    }
+
+    /// A real HTTP server on 127.0.0.1 that answers every request with
+    /// `answer(&seen)` = (status, body) and records it. It stops after three
+    /// seconds without a request. Returns its base URL, no trailing slash.
+    pub fn serve(
+        answer: impl Fn(&Seen) -> (u16, String) + Send + 'static,
+    ) -> (String, Receiver<Seen>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (send, recv) = mpsc::channel();
+        std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let mut idle = std::time::Instant::now();
+            loop {
+                let Ok((stream, _)) = listener.accept() else {
+                    if idle.elapsed() > std::time::Duration::from_secs(3) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_err() {
+                    continue;
+                }
+                let mut headers = Vec::new();
+                loop {
+                    let mut h = String::new();
+                    reader.read_line(&mut h).unwrap();
+                    if h == "\r\n" || h.is_empty() {
+                        break;
+                    }
+                    if let Some((n, v)) = h.split_once(':') {
+                        headers.push((n.trim().to_lowercase(), v.trim().to_owned()));
+                    }
+                }
+                let len = headers
+                    .iter()
+                    .find(|(n, _)| n == "content-length")
+                    .map_or(0, |(_, v)| v.parse::<usize>().unwrap());
+                let mut bytes = vec![0; len];
+                reader.read_exact(&mut bytes).unwrap();
+                let seen = Seen {
+                    line: line.trim_end().to_owned(),
+                    headers,
+                    body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+                };
+                let (status, reply) = answer(&seen);
+                let mut stream = &stream;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    reply.len(),
+                    reply
+                );
+                let _ = send.send(seen);
+                idle = std::time::Instant::now();
+            }
+        });
+        (format!("http://{address}"), recv)
+    }
+
+    /// `serve`, answering every request with `reply`.
+    pub fn fixture(reply: Value) -> (String, Receiver<Seen>) {
+        let reply = reply.to_string();
+        serve(move |_| (200, reply.clone()))
+    }
+
+    /// Run one suggestion through `config`'s provider, as the editor would.
+    pub fn suggest(config: &Suggestions, r: Request) -> Result<String, String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let client = reqwest::Client::new();
+            complete(&client, &Provider::from_settings(config), &r).await
+        })
+    }
+
+    pub fn request(path: &str, before: &str, after: &str) -> Request {
+        Request {
+            key: Key {
+                version: 1,
+                caret: 0,
+            },
+            language: "Go".into(),
+            path: path.into(),
+            header: String::new(),
+            before: before.into(),
+            after: after.into(),
         }
     }
 
