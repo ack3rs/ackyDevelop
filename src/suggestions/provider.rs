@@ -4,6 +4,8 @@ use super::{Request, SYSTEM_PROMPT, anthropic, chat, clean, fim, google, server,
 use crate::settings::{Local, ProviderKind, Remote, Server, Suggestions};
 use serde_json::Value;
 
+const NO_PROVIDER: &str = "Choose a provider in Settings › Code Suggestions";
+
 /// The chosen provider, with its own settings.
 pub enum Provider {
     Chat(Remote),
@@ -13,11 +15,16 @@ pub enum Provider {
     Server(Server),
     Local(Local),
     Apple,
+    /// No provider chosen yet: every request says so.
+    Unset,
 }
 
 impl Provider {
     pub fn from_settings(s: &Suggestions) -> Self {
-        match s.provider() {
+        let Some(kind) = s.provider() else {
+            return Self::Unset;
+        };
+        match kind {
             ProviderKind::Chat => Self::Chat(Remote {
                 endpoint: s.endpoint.clone(),
                 api_key: s.api_key.clone(),
@@ -33,8 +40,8 @@ impl Provider {
         }
     }
 
-    pub fn kind(&self) -> ProviderKind {
-        match self {
+    pub fn kind(&self) -> Option<ProviderKind> {
+        Some(match self {
             Self::Chat(_) => ProviderKind::Chat,
             Self::Fim(_) => ProviderKind::Fim,
             Self::Anthropic(_) => ProviderKind::Anthropic,
@@ -42,11 +49,15 @@ impl Provider {
             Self::Server(_) => ProviderKind::LocalServer,
             Self::Local(_) => ProviderKind::Local,
             Self::Apple => ProviderKind::Apple,
-        }
+            Self::Unset => return None,
+        })
     }
 
     fn not_ready(&self) -> String {
-        format!("{} isn't available yet", self.kind().title())
+        match self.kind() {
+            Some(kind) => format!("{} isn't available yet", kind.title()),
+            None => NO_PROVIDER.to_owned(),
+        }
     }
 
     /// One suggestion: the text to insert at the caret, on one line.
@@ -79,6 +90,7 @@ impl Provider {
                 .await
                 .map_err(|_| "The local model stopped".to_owned())??,
             Self::Apple => super::apple::complete(client, r).await?,
+            Self::Unset => return Err(self.not_ready()),
         };
         Ok(clean(&text))
     }
@@ -91,11 +103,15 @@ impl Provider {
         user: &Value,
         limit: usize,
     ) -> Result<String, String> {
-        if !self.kind().can_chat() {
-            return Err(format!(
-                "AI Prompts need a chat provider: Code Suggestions is set to {}",
-                self.kind().title()
-            ));
+        match self.kind() {
+            None => return Err(self.not_ready()),
+            Some(kind) if !kind.can_chat() => {
+                return Err(format!(
+                    "AI Prompts need a chat provider: Code Suggestions is set to {}",
+                    kind.title()
+                ));
+            }
+            Some(_) => {}
         }
         match self {
             Self::Chat(remote) => chat::chat(client, remote, system, user, limit).await,
