@@ -51,3 +51,8 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-foundation = { version = "0.3", features = ["NSBundle", "NSString", "NSError", "NSDictionary", "NSUserDefaults", "NSValue"] }
 raw-window-handle = "0.6"
 objc2-user-notifications = { version = "0.3", features = ["UNUserNotificationCenter", "UNNotificationRequest", "UNNotificationContent", "UNNotificationTrigger", "UNNotificationSettings", "block2"] }
+
+[dev-dependencies]
+# The completion benchmark (#21) only: Rust and TypeScript test positions.
+tree-sitter-rust = "0.24.2"
+tree-sitter-typescript = "0.23.2"
