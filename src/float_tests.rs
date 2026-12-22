@@ -1242,3 +1242,57 @@ fn waking_from_no_windows_shows_the_window_once_its_project_is_drawn() {
     }
     assert_eq!(shown_with, Some(true), "shown, with its project drawn");
 }
+
+// ---- final review fixes ------------------------------------------------------
+
+#[test]
+fn a_call_in_flight_when_mcp_is_turned_off_never_runs() {
+    let mut h = Harness::windowed("mw-mcp-flight", &[]);
+    let _place = h.mcp_on();
+    let (reply, answer) = std::sync::mpsc::channel();
+    let call = crate::mcp::server::Call {
+        client: "Tester".into(),
+        tool: "run_command".into(),
+        args: json!({"command": "echo late"}),
+        reply,
+        gone: Default::default(),
+        to: named(&h.dir.clone()),
+    };
+    h.app.mcp.sender().send(call).unwrap();
+    h.app.settings.mcp.enabled = false;
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(!h.has_button("Allow"), "no question once it's off");
+    assert_eq!(
+        answer.try_recv(),
+        Ok(Err("The MCP server was turned off".into()))
+    );
+}
+
+#[test]
+fn a_quit_that_stops_without_cancel_still_asks_before_closing() {
+    let mut h = Harness::windowed("mw-quit-stuck", &[]);
+    let other = second_project("mw-quit-stuck-b");
+    h.open_project(&other);
+    h.other_ws(0).editor.open(&other.join("main.go"));
+    edit_active(h.ws());
+    edit_active(h.other_ws(0));
+    h.menu(Cmd::Quit);
+    h.frame(vec![]);
+    h.settle();
+    h.click("Don’t Save");
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    // The quit ends some other way than Cancel.
+    h.app.quitting = false;
+    h.app.others[0].leaving = None;
+    for _ in 0..2 {
+        h.frame(vec![]);
+    }
+    h.focus(None);
+    h.menu(Cmd::CloseWindow);
+    h.frame(vec![]);
+    h.settle();
+    assert!(h.has_button("Don’t Save"), "its edits are asked about");
+}

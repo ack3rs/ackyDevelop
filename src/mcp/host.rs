@@ -120,6 +120,12 @@ impl Host {
         self.server.is_some()
     }
 
+    /// It has somewhere to listen but isn't running: off, or it failed.
+    /// (Without anywhere, as in most tests, calls are only sent by hand.)
+    pub fn is_off(&self) -> bool {
+        self.dir.is_some() && self.server.is_none()
+    }
+
     /// Start or stop the server to match Settings.
     /// Start or stop the server to match Settings, and tell it which
     /// projects are open, by name. True when it was just turned off: the

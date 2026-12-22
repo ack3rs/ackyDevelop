@@ -1633,7 +1633,7 @@ impl AckyDevelop {
                 }
                 mcp
             },
-            app_active: true,
+            app_active: false,
             seen_focus: false,
             root_reveal: None,
             menu_state: None,
@@ -1684,7 +1684,7 @@ impl AckyDevelop {
             focused: egui::ViewportId::ROOT,
             next_window: 0,
             mcp: Default::default(),
-            app_active: true,
+            app_active: false,
             seen_focus: false,
             root_reveal: None,
             menu_state: None,
@@ -2419,10 +2419,16 @@ impl AckyDevelop {
         // A question: this window comes forward to ask, if the app is in
         // front; if it isn't, a notification, never the Dock icon.
         if let Some(text) = self.win.mcp.take_front() {
-            if !self.app_active {
-                crate::notify::post("ackyDevelop", &text);
-            } else if self.focused != self.win.viewport {
-                ctx.send_viewport_cmd_to(self.win.viewport, ViewportCommand::Focus);
+            let now = self.seen_focus
+                || ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true)));
+            match how_to_ask(self.app_active, now, self.focused == self.win.viewport) {
+                Ask::Notify => {
+                    crate::notify::post("ackyDevelop", &text);
+                }
+                Ask::Focus => {
+                    ctx.send_viewport_cmd_to(self.win.viewport, ViewportCommand::Focus);
+                }
+                Ask::Nothing => {}
             }
             ctx.request_repaint();
         }
@@ -2450,12 +2456,19 @@ impl AckyDevelop {
     fn route_mcp(&mut self, ctx: &egui::Context) {
         let open = self.open_projects();
         let named = open.iter().map(|o| (o.name.clone(), o.path.clone()));
-        if self.mcp.sync(ctx, &mut self.settings.mcp, named.collect()) {
+        let stopped = self.mcp.sync(ctx, &mut self.settings.mcp, named.collect());
+        if stopped {
             for win in std::iter::once(&mut self.win).chain(&mut self.others) {
                 win.mcp.reset("The MCP server was turned off");
             }
         }
         for call in self.mcp.take_calls() {
+            // Sent just before it went off: never runs.
+            if stopped || self.mcp.is_off() {
+                let off = Err("The MCP server was turned off".to_owned());
+                crate::mcp::host::answer(&call, off);
+                continue;
+            }
             match crate::mcp::route::route(&open, &call.to) {
                 Ok(id) => {
                     let win = std::iter::once(&mut self.win)
@@ -2968,6 +2981,39 @@ impl eframe::App for AckyDevelop {
     }
 }
 
+/// What a question does about the window it's for.
+#[derive(Debug, PartialEq, Eq)]
+enum Ask {
+    Focus,
+    Notify,
+    Nothing,
+}
+
+/// Bring the window forward only if the app has been in front, last frame
+/// and this one: never take focus from another app.
+fn how_to_ask(was_active: bool, active_now: bool, in_front: bool) -> Ask {
+    match (was_active && active_now, in_front) {
+        (false, _) => Ask::Notify,
+        (true, false) => Ask::Focus,
+        (true, true) => Ask::Nothing,
+    }
+}
+
+#[cfg(test)]
+mod asking_tests {
+    use super::{Ask, how_to_ask};
+
+    #[test]
+    fn a_question_never_takes_focus_from_another_app() {
+        assert_eq!(how_to_ask(true, true, false), Ask::Focus);
+        assert_eq!(how_to_ask(true, true, true), Ask::Nothing);
+        // Another app has the user now, or had them last frame.
+        assert_eq!(how_to_ask(true, false, false), Ask::Notify);
+        assert_eq!(how_to_ask(false, true, false), Ask::Notify);
+        assert_eq!(how_to_ask(false, false, true), Ask::Notify);
+    }
+}
+
 impl AckyDevelop {
     /// One frame of the whole app. Separate from `eframe::App::ui` so tests
     /// can drive it with a plain `egui::Context`.
@@ -3024,6 +3070,13 @@ impl AckyDevelop {
         self.app_frame(&ctx);
         let any = ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true)));
         self.app_active = std::mem::take(&mut self.seen_focus) || any;
+        // Don't Save only holds during a Quit: however it ended, the edits
+        // are asked about again.
+        if !self.quitting {
+            for win in std::iter::once(&mut self.win).chain(&mut self.others) {
+                win.discard_on_quit = false;
+            }
+        }
     }
 
     /// One frame of the window in `self.win`, inside its own viewport.

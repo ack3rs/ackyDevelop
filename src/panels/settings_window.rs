@@ -1065,7 +1065,10 @@ fn mcp_connect(ui: &mut Ui, state: &mut SettingsUi, mcp: &mut crate::settings::M
         match http {
             Ok(at) => {
                 help(ui, "Send the token as: Authorization: Bearer <token>");
-                let project = state.mcp_project.as_deref().unwrap_or("<project name>");
+                let project = match &state.mcp_project {
+                    Some(name) => crate::mcp::server::url_name(name),
+                    None => "<project name>".to_owned(),
+                };
                 line(ui, &format!("http://{at}/mcp?project={project}"), "URL");
                 if state.mcp_project.is_none() {
                     help(ui, "Put the project's folder name after ?project=");

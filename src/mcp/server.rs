@@ -500,7 +500,21 @@ fn answer(shared: &Shared, stream: &TcpStream) -> Result<Reply, Option<u16>> {
     })
 }
 
-/// `%XX` decoded, and `+` as a space, as in a URL's query.
+/// A project's name as it goes after `?project=`: anything but letters,
+/// digits and `-._~` as `%XX`, so the URL Settings shows always works.
+pub fn url_name(name: &str) -> String {
+    let mut out = String::new();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// `%XX` decoded. A `+` stays a `+`: `c++` is a project's name.
 fn decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -513,7 +527,6 @@ fn decode(text: &str) -> String {
                 i += 3;
                 continue;
             }
-            b'+' => out.push(b' '),
             b => out.push(b),
         }
         i += 1;
@@ -689,6 +702,25 @@ pub mod tests {
             call_for("/mcp?project=scansan-api"),
             Some(Target::Name("scansan-api".into()))
         );
+    }
+
+    #[test]
+    fn names_go_into_a_url_and_come_back_the_same() {
+        for name in [
+            "my api",
+            "c++",
+            "a&b",
+            "50%off",
+            "x#y",
+            "café",
+            "plain-name_1.2",
+        ] {
+            let shown = url_name(name);
+            assert!(!shown.contains([' ', '&', '#', '+']), "{shown}");
+            assert_eq!(decode(&shown), name);
+        }
+        assert_eq!(url_name("scansan-api"), "scansan-api");
+        assert_eq!(decode("c++"), "c++", "a plus is a plus");
     }
 
     #[test]
