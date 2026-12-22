@@ -34,7 +34,14 @@ Suggestions start off. The picker groups providers by where your code goes:
   then it's greyed out with what's missing. The app starts `fm serve` on a
   free port only this Mac can reach the first time it's asked, stops it
   after five idle minutes and at quit, and a small watcher stops it if the
-  app ever dies. It can answer AI Prompts too.
+  app ever dies. A suggestion is read only to the end of the answer's
+  first line, then the app hangs up so the model stops writing: `fm serve`
+  ignores the usual output limit, and the model sometimes writes a whole
+  block when one line is shown. It gets its own prompt (the code as text
+  with the caret marked), which this small general model answers better
+  than the JSON other chat providers get. It can answer AI Prompts too.
+  Apple's model is shared with macOS's own features, so a suggestion can
+  occasionally wait while it's busy.
 - **Ollama / LM Studio** (#17): a model server you run. No key, since it
   only listens on this Mac. **Address** is empty for the usual one
   (`http://localhost:11434` for Ollama, `http://localhost:1234` for LM
