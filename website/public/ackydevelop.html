@@ -1090,7 +1090,7 @@ html.js .swish:focus-within .ticks li {
               <p class="label-row"><svg class="icon" aria-hidden="true"><use href="#i-magic-wand"></use></svg><span class="mono caption-3">Inline code suggestions</span></p>
             </div>
             <h3 class="heading-3">Choose the model behind suggestions</h3>
-            <p class="body-3">Point inline suggestions at a model on your own computer or any endpoint that follows the OpenAI chat format, and they appear dimmed at the cursor after a pause you choose. Tab accepts and Esc dismisses. They are off until you turn them on, and nearby code is only sent to the endpoint you set.</p>
+            <p class="body-3">Choose where suggestions come from: a coding model that runs on your Mac's GPU, Apple Intelligence, a model server you run, or a cloud provider with your own key. They appear dimmed at the cursor after a pause you choose. Tab accepts and Esc dismisses. They are off, with nothing chosen and nothing downloaded, until you set them up, and nearby code leaves your Mac only for a cloud provider you pick.</p>
             <p class="code-strip mono caption-4">return renderNotes(w, results)  Tab</p>
             <ul class="ticks">
               <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Tab accepts a dimmed suggestion and Esc dismisses it</span></li>
@@ -1278,7 +1278,7 @@ html.js .swish:focus-within .ticks li {
         </details>
         <details class="faq-item">
           <summary class="heading-6">Does it send my code anywhere?<span class="plus" aria-hidden="true"><span></span><span></span></span></summary>
-          <p class="body-3">Not unless you turn on inline code suggestions and point them at an endpoint. Then nearby code is sent to the endpoint you choose. Your .env files and known credential files are never sent.</p>
+          <p class="body-3">Not unless you turn on inline code suggestions and choose a cloud provider. Then nearby code is sent to that provider; local ones keep it on your Mac. Your .env files and known credential files are never sent.</p>
         </details>
         <details class="faq-item">
           <summary class="heading-6">Can I use my own AI assistant?<span class="plus" aria-hidden="true"><span></span><span></span></span></summary>

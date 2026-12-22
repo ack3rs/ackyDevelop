@@ -93,7 +93,8 @@ pub(super) fn groups<'a>(
     };
     let mut rows = Vec::new();
     let title = match kind {
-        ProviderKind::Chat => {
+        None => None,
+        Some(ProviderKind::Chat) => {
             banner(&mut rows);
             rows.push(row(
                 "Endpoint",
@@ -103,9 +104,9 @@ pub(super) fn groups<'a>(
             rows.push(key_row(api_key));
             rows.push(model_row(models, chat_query, model, "Choose a model"));
             rows.push(tokens_row(usage));
-            "OpenAI-compatible (chat)"
+            Some("OpenAI-compatible (chat)")
         }
-        ProviderKind::Fim => {
+        Some(ProviderKind::Fim) => {
             banner(&mut rows);
             let Remote {
                 endpoint,
@@ -126,9 +127,9 @@ pub(super) fn groups<'a>(
                 move |ui: &mut Ui| template_picker(ui, template),
             ));
             rows.push(tokens_row(usage));
-            "FIM endpoint"
+            Some("FIM endpoint")
         }
-        ProviderKind::Anthropic => {
+        Some(ProviderKind::Anthropic) => {
             banner(&mut rows);
             rows.push(key_row(&mut anthropic.api_key));
             rows.push(model_row(
@@ -138,9 +139,9 @@ pub(super) fn groups<'a>(
                 crate::suggestions::anthropic::DEFAULT_MODEL,
             ));
             rows.push(tokens_row(usage));
-            "Anthropic"
+            Some("Anthropic")
         }
-        ProviderKind::Google => {
+        Some(ProviderKind::Google) => {
             banner(&mut rows);
             rows.push(key_row(&mut google.api_key));
             rows.push(model_row(
@@ -150,9 +151,9 @@ pub(super) fn groups<'a>(
                 "Choose a model",
             ));
             rows.push(tokens_row(usage));
-            "Google"
+            Some("Google")
         }
-        ProviderKind::LocalServer => {
+        Some(ProviderKind::LocalServer) => {
             let Server {
                 kind: server_kind,
                 address,
@@ -185,9 +186,9 @@ pub(super) fn groups<'a>(
                 move |ui: &mut Ui| server_models(ui, found, &server_now, model),
             ));
             rows.push(tokens_row(usage));
-            "Local server"
+            Some("Local server")
         }
-        ProviderKind::Local => {
+        Some(ProviderKind::Local) => {
             rows.push(row(
                 "Model",
                 "Runs here on the GPU, with no account and no network. Downloaded from \
@@ -206,18 +207,20 @@ pub(super) fn groups<'a>(
                 },
             ));
             rows.push(row("Storage", "", |ui: &mut Ui| storage(ui)));
-            "Model on this Mac"
+            Some("Model on this Mac")
         }
-        ProviderKind::Apple => {
+        Some(ProviderKind::Apple) => {
             rows.push(row("Status", APPLE_HELP, |ui: &mut Ui| apple_status(ui)));
-            "Apple Intelligence"
+            Some("Apple Intelligence")
         }
     };
-    out.push(Group {
-        pane: Pane::Suggestions,
-        title: Some(title),
-        rows,
-    });
+    if let Some(title) = title {
+        out.push(Group {
+            pane: Pane::Suggestions,
+            title: Some(title),
+            rows,
+        });
+    }
     out.push(Group {
         pane: Pane::Suggestions,
         title: Some("When to ask"),
@@ -341,18 +344,19 @@ fn when_to_ask<'a>(
 
 /// The provider field: a dot (green local, orange cloud) and its name;
 /// clicked, the list grouped Local then Cloud.
-fn picker(ui: &mut Ui, kind: ProviderKind, picked: &mut Option<ProviderKind>) {
+fn picker(ui: &mut Ui, kind: Option<ProviderKind>, picked: &mut Option<ProviderKind>) {
     let c = theme::c();
-    let dot = |k: ProviderKind| if k.is_cloud() { c.orange } else { c.green };
+    let dot = |k: Option<ProviderKind>| match k {
+        Some(k) if k.is_cloud() => c.orange,
+        Some(_) => c.green,
+        None => c.text_dim,
+    };
+    let title = kind.map_or(NO_PROVIDER, ProviderKind::title);
     let text = egui::text::LayoutJob::default();
     let mut job = text;
     let font = egui::TextStyle::Body.resolve(ui.style());
     job.append("● ", 0.0, egui::TextFormat::simple(font.clone(), dot(kind)));
-    job.append(
-        kind.title(),
-        0.0,
-        egui::TextFormat::simple(font.clone(), c.text),
-    );
+    job.append(title, 0.0, egui::TextFormat::simple(font.clone(), c.text));
     job.append(
         &format!("   {}", icon::CARET_DOWN),
         0.0,
@@ -361,7 +365,7 @@ fn picker(ui: &mut Ui, kind: ProviderKind, picked: &mut Option<ProviderKind>) {
     let button = ui.add(egui::Button::new(job).min_size(vec2(260.0, 0.0)));
     button.widget_info(|| {
         let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, "Provider");
-        info.current_text_value = Some(kind.title().to_owned());
+        info.current_text_value = Some(title.to_owned());
         info
     });
     egui::Popup::menu(&button).show(|ui| {
@@ -390,7 +394,12 @@ fn picker(ui: &mut Ui, kind: ProviderKind, picked: &mut Option<ProviderKind>) {
     });
 }
 
-fn option(ui: &mut Ui, k: ProviderKind, current: ProviderKind, picked: &mut Option<ProviderKind>) {
+fn option(
+    ui: &mut Ui,
+    k: ProviderKind,
+    current: Option<ProviderKind>,
+    picked: &mut Option<ProviderKind>,
+) {
     let about = match k {
         ProviderKind::Local => "A small coding model, downloaded once",
         ProviderKind::Apple => &apple_about(),
@@ -402,7 +411,10 @@ fn option(ui: &mut Ui, k: ProviderKind, current: ProviderKind, picked: &mut Opti
     };
     let enabled = k != ProviderKind::Apple || apple::status().is_none();
     let response = ui
-        .add_enabled(enabled, egui::Button::selectable(k == current, k.title()))
+        .add_enabled(
+            enabled,
+            egui::Button::selectable(Some(k) == current, k.title()),
+        )
         .on_hover_text(about);
     ui.label(theme::help(about));
     if response.clicked() {
@@ -799,22 +811,30 @@ fn dot_colour(kind: ProviderKind) -> Color32 {
     }
 }
 
+/// What the provider field shows before one is chosen.
+const NO_PROVIDER: &str = "Choose a provider";
+
 /// What the provider field shows: On this Mac names its model.
 fn provider_text(s: &Suggestions) -> String {
     match s.provider() {
-        ProviderKind::Local => {
+        None => NO_PROVIDER.to_owned(),
+        Some(ProviderKind::Local) => {
             let model = match crate::suggestions::catalog::find(&s.local.model) {
                 Some(p) => p.title,
-                None => "your GGUF file",
+                None if s.local.model == "custom" => "your GGUF file",
+                None => "Choose a model",
             };
             format!("On this Mac · {model}")
         }
-        kind => kind.title().to_owned(),
+        Some(kind) => kind.title().to_owned(),
     }
 }
 
 /// The line under "Provider", for the one chosen.
-fn provider_help(kind: ProviderKind) -> &'static str {
+fn provider_help(kind: Option<ProviderKind>) -> &'static str {
+    let Some(kind) = kind else {
+        return "None yet: suggestions stay off until you choose one and set it up";
+    };
     match kind {
         ProviderKind::Local => {
             "Local: suggestions run here on the GPU, with no account and no network"
@@ -862,7 +882,7 @@ fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind
     dot(
         ui,
         egui::pos2(rect.left() + 14.0, rect.center().y),
-        dot_colour(kind),
+        kind.map_or(c.text_dim, dot_colour),
     );
     ui.painter().text(
         egui::pos2(rect.left() + 26.0, rect.center().y),
@@ -911,7 +931,13 @@ fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind
 }
 
 /// One provider in the list: a dot, its name, a line about it.
-fn choice(ui: &mut Ui, k: ProviderKind, current: ProviderKind, picked: &mut Option<ProviderKind>) {
+fn choice(
+    ui: &mut Ui,
+    k: ProviderKind,
+    current: Option<ProviderKind>,
+    picked: &mut Option<ProviderKind>,
+) {
+    let current = current == Some(k);
     let c = theme::c();
     let enabled = k != ProviderKind::Apple || apple::status().is_none();
     let about = provider_about(k);
@@ -921,7 +947,7 @@ fn choice(ui: &mut Ui, k: ProviderKind, current: ProviderKind, picked: &mut Opti
         Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), sense);
-    let fill = if k == current {
+    let fill = if current {
         c.accent_fill
     } else if enabled && response.hovered() {
         c.hover_bg
@@ -957,8 +983,7 @@ fn choice(ui: &mut Ui, k: ProviderKind, current: ProviderKind, picked: &mut Opti
         fade(c.text_dim),
     );
     response.widget_info(|| {
-        let mut info =
-            egui::WidgetInfo::selected(egui::Role::Button, enabled, k == current, k.title());
+        let mut info = egui::WidgetInfo::selected(egui::Role::Button, enabled, current, k.title());
         info.current_text_value = Some(about.clone());
         info
     });
@@ -1082,23 +1107,24 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
     }
 
     match kind {
-        ProviderKind::Local => local_section(ui, s, highlight),
-        ProviderKind::LocalServer => server_section(ui, s, st, highlight),
-        ProviderKind::Apple => {
+        None => {}
+        Some(ProviderKind::Local) => local_section(ui, s, highlight),
+        Some(ProviderKind::LocalServer) => server_section(ui, s, st, highlight),
+        Some(ProviderKind::Apple) => {
             caption(ui, "APPLE INTELLIGENCE");
             card(ui, false, |ui| {
                 Rows::new(highlight).row(ui, "Status", help_rich(APPLE_HELP), 200.0, apple_status);
             });
         }
-        cloud => cloud_section(ui, cloud, s, usage, st, highlight),
+        Some(cloud) => cloud_section(ui, cloud, s, usage, st, highlight),
     }
 
     caption(ui, "WHEN TO ASK");
     let delay_help = match kind {
-        ProviderKind::LocalServer => {
+        Some(ProviderKind::LocalServer) => {
             "Pause after typing before asking. 200 ms suits a model on this Mac"
         }
-        k if k.is_cloud() => {
+        Some(k) if k.is_cloud() => {
             "Pause after typing before asking. Cloud answers take longer, so 650 ms"
         }
         _ => "Pause after typing before asking. Local models answer fast, so 200 ms suits them",
@@ -1673,7 +1699,7 @@ pub(super) fn gigabytes(bytes: u64) -> String {
 /// After the page is drawn: apply a pick, or ask before a first cloud one.
 pub(super) fn after(ctx: &egui::Context, st: &mut State, s: &mut Suggestions) {
     if let Some(k) = st.picked.take()
-        && k != s.provider()
+        && Some(k) != s.provider()
     {
         if k.is_cloud() && !s.cloud_agreed() {
             st.confirm = Some(k);
@@ -1705,15 +1731,17 @@ pub(super) fn after(ctx: &egui::Context, st: &mut State, s: &mut Suggestions) {
                     .strong()
                     .color(c.text),
             );
-            let now = if current.is_cloud() {
-                format!("Until now suggestions came from {}.", current.title())
-            } else {
-                "Until now suggestions ran on this Mac.".to_owned()
+            let now = match current {
+                Some(was) if was.is_cloud() => {
+                    format!("Until now suggestions came from {}. ", was.title())
+                }
+                Some(_) => "Until now suggestions ran on this Mac. ".to_owned(),
+                None => String::new(),
             };
             ui.add(
                 egui::Label::new(
                     RichText::new(format!(
-                        "{now} With {}, the code around your caret goes to {host} as you type.",
+                        "{now}With {}, the code around your caret goes to {host} as you type.",
                         k.title()
                     ))
                     .font(mono(13.0))
@@ -1744,7 +1772,9 @@ pub(super) fn after(ctx: &egui::Context, st: &mut State, s: &mut Suggestions) {
                 if ui.add(primary).clicked() {
                     answer = Some(true);
                 }
-                if button(ui, &format!("Keep {}", current.title())).clicked() {
+                let keep =
+                    current.map_or("Cancel".to_owned(), |was| format!("Keep {}", was.title()));
+                if button(ui, &keep).clicked() {
                     answer = Some(false);
                 }
             });

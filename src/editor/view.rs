@@ -433,7 +433,10 @@ fn prompt_target(
     if !config.enabled || config.missing().is_some() {
         return Err("Turn on Code Suggestions in Settings to use AI");
     }
-    if !config.provider().can_chat() {
+    if !config
+        .provider()
+        .is_some_and(crate::settings::ProviderKind::can_chat)
+    {
         return Err("AI needs a chat provider: choose one in Settings › Code Suggestions");
     }
     if view.ai.is_some() {

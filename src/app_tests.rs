@@ -7858,6 +7858,64 @@ fn suggestions_page(h: &mut Harness) {
 }
 
 #[test]
+fn a_fresh_install_chooses_nothing_for_you() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("provider-none");
+    suggestions_page(&mut h);
+    let value = |h: &Harness| {
+        let id = h.button("Provider").unwrap();
+        h.nodes
+            .iter()
+            .find(|(i, _)| *i == id)
+            .unwrap()
+            .1
+            .value()
+            .map(str::to_owned)
+    };
+    assert_eq!(value(&h).as_deref(), Some("Choose a provider"));
+    assert!(
+        !h.has_text("MODEL ON THIS MAC"),
+        "no provider's settings yet"
+    );
+    assert!(!h.has_text("APPLE INTELLIGENCE"));
+    // On this Mac, chosen, still has no model chosen and downloads nothing.
+    h.click("Provider");
+    h.click("On this Mac");
+    h.frame(vec![]);
+    assert_eq!(
+        h.app.settings.suggestions.provider(),
+        Some(ProviderKind::Local)
+    );
+    assert_eq!(h.app.settings.suggestions.local.model, "");
+    assert_eq!(value(&h).as_deref(), Some("On this Mac · Choose a model"));
+    assert!(h.has_text("● Choose a model"));
+    assert!(
+        !h.nodes.iter().any(|(_, n)| n.role() == accesskit::Role::RadioButton
+            && n.is_selected() == Some(true)),
+        "no model picked"
+    );
+    for p in crate::suggestions::catalog::CATALOG.iter() {
+        assert!(
+            crate::suggestions::catalog::progress(p.id).is_none(),
+            "{}",
+            p.id
+        );
+    }
+}
+
+#[test]
+fn a_first_cloud_provider_can_be_cancelled() {
+    let mut h = Harness::new("provider-none-cloud");
+    suggestions_page(&mut h);
+    h.click("Provider");
+    h.click("Anthropic");
+    assert!(h.has_text("Send your code to Anthropic?"));
+    h.click("Cancel");
+    assert_eq!(h.app.settings.suggestions.provider(), None);
+    assert!(!h.app.settings.suggestions.cloud_ok);
+}
+
+#[test]
 fn choosing_a_cloud_provider_asks_once() {
     use crate::settings::ProviderKind;
     let mut h = Harness::new("provider-cloud");
@@ -7867,30 +7925,34 @@ fn choosing_a_cloud_provider_asks_once() {
     assert!(h.has_text("Send your code to Anthropic?"));
     assert_eq!(
         h.app.settings.suggestions.provider(),
-        ProviderKind::Local,
+        None,
         "not until you say"
     );
     h.click("Use Anthropic");
     let s = &h.app.settings.suggestions;
-    assert_eq!(s.provider(), ProviderKind::Anthropic);
+    assert_eq!(s.provider(), Some(ProviderKind::Anthropic));
     assert!(s.cloud_ok);
     assert_eq!(s.delay_ms, 650);
     h.click("Provider");
     h.click("Google");
     assert!(!h.has_text("Send your code to Google?"), "asked once");
-    assert_eq!(h.app.settings.suggestions.provider(), ProviderKind::Google);
+    assert_eq!(
+        h.app.settings.suggestions.provider(),
+        Some(ProviderKind::Google)
+    );
 }
 
 #[test]
 fn keeping_the_local_provider_changes_nothing() {
     use crate::settings::ProviderKind;
     let mut h = Harness::new("provider-keep");
+    h.app.settings.suggestions.choose(ProviderKind::Local);
     suggestions_page(&mut h);
     h.click("Provider");
     h.click("Google");
     h.click("Keep On this Mac");
     let s = &h.app.settings.suggestions;
-    assert_eq!(s.provider(), ProviderKind::Local);
+    assert_eq!(s.provider(), Some(ProviderKind::Local));
     assert!(!s.cloud_ok);
     assert!(!h.has_text("Send your code to Google?"));
 }
@@ -7954,7 +8016,7 @@ fn apple_intelligence_can_be_picked_when_ready() {
     h.frame(vec![]);
     assert_eq!(
         h.app.settings.suggestions.provider(),
-        crate::settings::ProviderKind::Apple
+        Some(crate::settings::ProviderKind::Apple)
     );
     assert!(h.has_text("● Ready · on this Mac"));
     crate::suggestions::apple::pretend(None);
@@ -8025,6 +8087,10 @@ fn ai_prompts_work_with_a_provider_that_needs_no_endpoint() {
 #[test]
 fn on_this_mac_lists_its_models_and_a_file_of_your_own() {
     let mut h = Harness::new("provider-local");
+    h.app
+        .settings
+        .suggestions
+        .choose(crate::settings::ProviderKind::Local);
     suggestions_page(&mut h);
     for t in [
         "Ultra-lightweight · Qwen2.5-Coder 0.5B",
@@ -8042,6 +8108,10 @@ fn on_this_mac_lists_its_models_and_a_file_of_your_own() {
 fn on_this_mac_says_when_it_is_ready() {
     let gguf = tempfile::NamedTempFile::new().unwrap();
     let mut h = Harness::new("provider-local-ready");
+    h.app
+        .settings
+        .suggestions
+        .choose(crate::settings::ProviderKind::Local);
     h.app.settings.suggestions.local.model = "custom".into();
     h.app.settings.suggestions.local.custom_path = "/nowhere/model.gguf".into();
     suggestions_page(&mut h);
@@ -8055,6 +8125,9 @@ fn on_this_mac_says_when_it_is_ready() {
 #[test]
 fn the_suggestions_page_follows_the_design() {
     let mut h = Harness::new("provider-design");
+    let s = &mut h.app.settings.suggestions;
+    s.choose(crate::settings::ProviderKind::Local);
+    s.local.model = "qwen2.5-coder-0.5b".into();
     suggestions_page(&mut h);
     for t in [
         "Never sent to any provider: .env files, keys, credentials, or lines that set a secret.",

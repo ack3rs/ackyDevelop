@@ -22,7 +22,7 @@ APP_DIR   := $(DIST)/$(APP).app
 # Licences that must go out with every package (docs/third-party-licences.md).
 LICENCES  := licences
 
-.PHONY: help build build-release release run run-release test mcp-test gallery screenshots acknowledgements lint fmt check dist app icons install clean distclean website website-deploy website-screenshots
+.PHONY: help build build-release release run run-release test mcp-test gallery screenshots acknowledgements bench-completion bench-completion-quick lint fmt check dist app icons install clean distclean website website-deploy website-screenshots
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-20s %s\n", $$1, $$2}'
@@ -53,6 +53,12 @@ gallery: ## Pictures of every page, in dist/gallery (see docs/design.md)
 
 screenshots: ## The README's pictures and animations, in docs/screenshots (needs ffmpeg)
 	$(CARGO) test --test readme -- --ignored
+
+bench-completion: ## Measure the suggestion models on real code (#21): docs/suggestion-benchmark.md
+	$(CARGO) test --release bench_completion -- --ignored --nocapture
+
+bench-completion-quick: ## The same, 20 positions per language, to target/
+	BENCH_QUICK=1 $(CARGO) test --release bench_completion -- --ignored --nocapture
 
 acknowledgements: ## List the open-source code built in, after changing dependencies
 	WRITE_ACKNOWLEDGEMENTS=1 $(CARGO) test the_list_is_what_cargo_builds_in

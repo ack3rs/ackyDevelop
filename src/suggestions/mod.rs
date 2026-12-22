@@ -7,6 +7,8 @@ use tokio::sync::watch;
 
 pub mod anthropic;
 pub mod apple;
+#[cfg(test)]
+mod bench;
 pub mod catalog;
 mod chat;
 pub mod fim;
@@ -302,6 +304,25 @@ pub mod tests {
         io::{BufRead, Read, Write},
         net::TcpListener,
     };
+
+    #[test]
+    fn with_no_provider_every_request_says_choose_one() {
+        let p = Provider::from_settings(&crate::settings::Suggestions::default());
+        assert_eq!(p.kind(), None);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let client = reqwest::Client::new();
+        let want = Err("Choose a provider in Settings › Code Suggestions".to_owned());
+        let r = request("main.go", "x := ", "");
+        assert_eq!(runtime.block_on(p.complete(&client, &r)), want);
+        let user = serde_json::json!({});
+        assert_eq!(runtime.block_on(p.chat(&client, "", &user, 1)), want);
+        assert_eq!(
+            runtime.block_on(p.models(&client)).map(|_| String::new()),
+            want
+        );
+    }
 
     #[test]
     fn a_one_off_ask_never_sends_code_that_sets_a_secret_or_a_secret_file() {

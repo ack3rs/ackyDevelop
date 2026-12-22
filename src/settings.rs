@@ -274,20 +274,13 @@ impl Server {
 }
 
 /// The model built in (On this Mac).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Local {
-    /// A catalog id ("qwen2.5-coder-0.5b"), or "custom" for `custom_path`.
+    /// A catalog id ("qwen2.5-coder-0.5b"), "custom" for `custom_path`, or
+    /// empty until you choose one.
     pub model: String,
     pub custom_path: String,
-}
-impl Default for Local {
-    fn default() -> Self {
-        Self {
-            model: "qwen2.5-coder-0.5b".into(),
-            custom_path: String::new(),
-        }
-    }
 }
 
 /// Stored only in the user's global settings file.
@@ -297,7 +290,8 @@ pub struct Suggestions {
     pub enabled: bool,
     /// Ask after a pause in typing. Off: only the trigger shortcut asks.
     pub automatic: bool,
-    /// None: settings from before providers (#13); see `provider()`.
+    /// None until you choose one (or, from before providers (#13), a chat
+    /// endpoint); see `provider()`.
     pub provider: Option<ProviderKind>,
     /// You agreed, once, to code going to a cloud provider.
     pub cloud_ok: bool,
@@ -327,7 +321,7 @@ impl Default for Suggestions {
             endpoint: String::new(),
             api_key: String::new(),
             model: String::new(),
-            // On this Mac, the default, answers fast (#20).
+            // Until a provider is chosen; choosing one brings its own.
             delay_ms: 200,
             trigger_shortcut: String::new(),
             lines_before: 80,
@@ -341,20 +335,23 @@ impl Default for Suggestions {
     }
 }
 impl Suggestions {
-    /// The provider in use. Settings from before providers keep their chat
-    /// endpoint; with none set, suggestions run on this Mac.
-    pub fn provider(&self) -> ProviderKind {
-        self.provider.unwrap_or(if self.endpoint.trim().is_empty() {
-            ProviderKind::Local
-        } else {
-            ProviderKind::Chat
-        })
+    /// The provider in use, if you've chosen one. Settings from before
+    /// providers keep their chat endpoint. Nothing is chosen for you.
+    pub fn provider(&self) -> Option<ProviderKind> {
+        self.provider
+            .or((!self.endpoint.trim().is_empty()).then_some(ProviderKind::Chat))
     }
-    /// Switch provider; a delay still at the old provider's default moves
-    /// to the new one's.
+    /// Switch provider; a delay still at the old provider's default (or,
+    /// before any, at the starting one) moves to the new one's.
     pub fn choose(&mut self, kind: ProviderKind) {
-        let old = self.provider();
-        if self.delay_ms == old.default_delay() || self.provider.is_none() && self.delay_ms == 650 {
+        let at_default = match self.provider() {
+            Some(old) => {
+                self.delay_ms == old.default_delay()
+                    || self.provider.is_none() && self.delay_ms == 650
+            }
+            None => self.delay_ms == Self::default().delay_ms,
+        };
+        if at_default {
             self.delay_ms = kind.default_delay();
         }
         self.provider = Some(kind);
@@ -365,7 +362,10 @@ impl Suggestions {
         const WHERE: &str = "in Settings › Code Suggestions";
         let blank = |s: &str| s.trim().is_empty();
         let configure = || Some(format!("Configure an endpoint and model {WHERE}"));
-        match self.provider() {
+        let Some(kind) = self.provider() else {
+            return Some(format!("Choose a provider {WHERE}"));
+        };
+        match kind {
             ProviderKind::Local if self.local.model == "custom" => {
                 let path = std::path::Path::new(self.local.custom_path.trim());
                 (!path.is_file()).then(|| format!("Choose a GGUF file {WHERE}"))
@@ -407,7 +407,7 @@ impl Suggestions {
                 })
                 .unwrap_or_else(|| otherwise.to_owned())
         };
-        match self.provider() {
+        match self.provider()? {
             ProviderKind::Chat => Some(host(&self.endpoint, "your endpoint")),
             ProviderKind::Fim => Some(host(&self.fim.endpoint, "your endpoint")),
             ProviderKind::Anthropic => Some(host(&self.anthropic.endpoint, "api.anthropic.com")),
@@ -422,7 +422,10 @@ impl Suggestions {
     /// endpoint or key. None when it can be asked.
     pub fn missing_to_list(&self) -> Option<&'static str> {
         let blank = |s: &str| s.trim().is_empty();
-        match self.provider() {
+        let Some(kind) = self.provider() else {
+            return Some("provider");
+        };
+        match kind {
             ProviderKind::Chat if blank(&self.endpoint) => Some("endpoint"),
             ProviderKind::Fim if blank(&self.fim.endpoint) => Some("endpoint"),
             ProviderKind::Anthropic if blank(&self.anthropic.api_key) => Some("key"),
@@ -935,6 +938,7 @@ mod tests {
             enabled: true,
             ..Default::default()
         };
+        s.choose(ProviderKind::Local);
         let gguf = tempfile::NamedTempFile::new().unwrap();
         s.local.model = "custom".into();
         s.local.custom_path = gguf.path().display().to_string();
@@ -983,22 +987,46 @@ mod tests {
             "[suggestions]\nenabled = true\nendpoint = \"https://api.x.ai/v1\"\nmodel = \"grok\"\n",
         )
         .unwrap();
-        assert_eq!(s.suggestions.provider(), ProviderKind::Chat);
+        assert_eq!(s.suggestions.provider(), Some(ProviderKind::Chat));
         let back: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.suggestions.endpoint, "https://api.x.ai/v1");
-        assert_eq!(back.suggestions.provider(), ProviderKind::Chat);
+        assert_eq!(back.suggestions.provider(), Some(ProviderKind::Chat));
     }
 
     #[test]
-    fn new_settings_default_to_on_this_mac() {
-        assert_eq!(Suggestions::default().provider(), ProviderKind::Local);
+    fn new_settings_choose_nothing() {
+        // Off, no provider and no model: you set it all up yourself.
+        let s = Suggestions::default();
+        assert!(!s.enabled);
+        assert_eq!(s.provider(), None);
+        assert_eq!(s.local.model, "");
         assert_eq!(
-            Suggestions::default().delay_ms,
-            200,
-            "On this Mac answers fast"
+            s.missing().as_deref(),
+            Some("Choose a provider in Settings › Code Suggestions")
         );
         let s: Settings = toml::from_str("[suggestions]\nenabled = true\n").unwrap();
-        assert_eq!(s.suggestions.provider(), ProviderKind::Local);
+        assert_eq!(s.suggestions.provider(), None);
+        // On this Mac, chosen, still needs a model chosen.
+        let mut s = Suggestions::default();
+        s.choose(ProviderKind::Local);
+        assert_eq!(
+            s.missing().as_deref(),
+            Some("Choose a model in Settings › Code Suggestions")
+        );
+    }
+
+    #[test]
+    fn the_first_provider_chosen_brings_its_delay() {
+        let mut s = Suggestions::default();
+        s.choose(ProviderKind::Anthropic);
+        assert_eq!(s.delay_ms, ProviderKind::Anthropic.default_delay());
+        // A delay you set before choosing is kept.
+        let mut s = Suggestions {
+            delay_ms: 900,
+            ..Default::default()
+        };
+        s.choose(ProviderKind::Local);
+        assert_eq!(s.delay_ms, 900);
     }
 
     #[test]
@@ -1010,7 +1038,7 @@ mod tests {
             ..Default::default()
         };
         s.choose(ProviderKind::Local);
-        assert_eq!((s.provider(), s.delay_ms), (ProviderKind::Local, 200));
+        assert_eq!((s.provider(), s.delay_ms), (Some(ProviderKind::Local), 200));
         s.choose(ProviderKind::Anthropic);
         assert_eq!(s.delay_ms, 650);
         s.delay_ms = 900;
@@ -1031,7 +1059,7 @@ mod tests {
         ] {
             let s: Settings =
                 toml::from_str(&format!("[suggestions]\nprovider = \"{name}\"\n")).unwrap();
-            assert_eq!(s.suggestions.provider(), kind, "{name}");
+            assert_eq!(s.suggestions.provider(), Some(kind), "{name}");
         }
         let s: Settings = toml::from_str(
             "[suggestions.server]\nkind = \"lm-studio\"\n[suggestions.anthropic]\napi_key = \"k\"\n",

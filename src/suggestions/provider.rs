@@ -4,6 +4,8 @@ use super::{Request, SYSTEM_PROMPT, anthropic, chat, clean, fim, google, server,
 use crate::settings::{Local, ProviderKind, Remote, Server, Suggestions};
 use serde_json::Value;
 
+const NO_PROVIDER: &str = "Choose a provider in Settings › Code Suggestions";
+
 /// The chosen provider, with its own settings.
 pub enum Provider {
     Chat(Remote),
@@ -13,11 +15,16 @@ pub enum Provider {
     Server(Server),
     Local(Local),
     Apple,
+    /// No provider chosen yet: every request says so.
+    Unset,
 }
 
 impl Provider {
     pub fn from_settings(s: &Suggestions) -> Self {
-        match s.provider() {
+        let Some(kind) = s.provider() else {
+            return Self::Unset;
+        };
+        match kind {
             ProviderKind::Chat => Self::Chat(Remote {
                 endpoint: s.endpoint.clone(),
                 api_key: s.api_key.clone(),
@@ -33,8 +40,8 @@ impl Provider {
         }
     }
 
-    pub fn kind(&self) -> ProviderKind {
-        match self {
+    pub fn kind(&self) -> Option<ProviderKind> {
+        Some(match self {
             Self::Chat(_) => ProviderKind::Chat,
             Self::Fim(_) => ProviderKind::Fim,
             Self::Anthropic(_) => ProviderKind::Anthropic,
@@ -42,11 +49,15 @@ impl Provider {
             Self::Server(_) => ProviderKind::LocalServer,
             Self::Local(_) => ProviderKind::Local,
             Self::Apple => ProviderKind::Apple,
-        }
+            Self::Unset => return None,
+        })
     }
 
     fn not_ready(&self) -> String {
-        format!("{} isn't available yet", self.kind().title())
+        match self.kind() {
+            Some(kind) => format!("{} isn't available yet", kind.title()),
+            None => NO_PROVIDER.to_owned(),
+        }
     }
 
     /// One suggestion: the text to insert at the caret, on one line.
@@ -74,24 +85,12 @@ impl Provider {
             Self::Google(remote) => {
                 google::chat(client, remote, SYSTEM_PROMPT, &user_json(r), 256, 64 * 1024).await?
             }
-            Self::Local(local) => {
-                let job = super::local::Job {
-                    model: local_model(local)?,
-                    template: if local.model.starts_with("mellum") {
-                        fim::Template::Mellum
-                    } else {
-                        fim::Template::Qwen
-                    },
-                    path: r.path.clone(),
-                    prefix: fim::prefix(r),
-                    suffix: r.after.clone(),
-                };
-                super::local::engine()
-                    .complete(job)
-                    .await
-                    .map_err(|_| "The local model stopped".to_owned())??
-            }
+            Self::Local(local) => super::local::engine()
+                .complete(local_job(local, r)?)
+                .await
+                .map_err(|_| "The local model stopped".to_owned())??,
             Self::Apple => super::apple::complete(client, r).await?,
+            Self::Unset => return Err(self.not_ready()),
         };
         Ok(clean(&text))
     }
@@ -104,11 +103,15 @@ impl Provider {
         user: &Value,
         limit: usize,
     ) -> Result<String, String> {
-        if !self.kind().can_chat() {
-            return Err(format!(
-                "AI Prompts need a chat provider: Code Suggestions is set to {}",
-                self.kind().title()
-            ));
+        match self.kind() {
+            None => return Err(self.not_ready()),
+            Some(kind) if !kind.can_chat() => {
+                return Err(format!(
+                    "AI Prompts need a chat provider: Code Suggestions is set to {}",
+                    kind.title()
+                ));
+            }
+            Some(_) => {}
         }
         match self {
             Self::Chat(remote) => chat::chat(client, remote, system, user, limit).await,
@@ -191,6 +194,21 @@ pub(crate) async fn send_json(
         bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes).map_err(|_| "Suggestion endpoint returned invalid JSON".into())
+}
+
+/// What On this Mac's engine is asked for one suggestion.
+pub(crate) fn local_job(local: &Local, r: &Request) -> Result<super::local::Job, String> {
+    Ok(super::local::Job {
+        model: local_model(local)?,
+        template: if local.model.starts_with("mellum") {
+            fim::Template::Mellum
+        } else {
+            fim::Template::Qwen
+        },
+        path: r.path.clone(),
+        prefix: fim::prefix(r),
+        suffix: r.after.clone(),
+    })
 }
 
 /// The GGUF file On this Mac runs: a downloaded model, or your own.

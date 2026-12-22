@@ -1,19 +1,28 @@
 # Inline code suggestions
 
 Turn on **Settings › Code Suggestions** and choose one **Provider** (#13).
-Suggestions start off. The picker groups providers by where your code goes:
+Suggestions start off, with no provider and no model chosen: nothing is
+downloaded and no code goes anywhere until you set it up. The picker
+groups providers by where your code goes:
 
 **Local · stays on this Mac**
 
-- **On this Mac** (the default, #18): a small coding model that ackyDevelop
+- **On this Mac** (#18): a small coding model that ackyDevelop
   runs itself with llama.cpp on the GPU (Metal). No account and no network
   once it's downloaded. Pick a model and click **Download**:
 
-  | Tier | Model | On disk | Memory |
-  | --- | --- | --- | --- |
-  | Ultra-lightweight | Qwen2.5-Coder 0.5B (Q8_0) | 531 MB | about 0.7 GB |
-  | Balanced | Qwen2.5-Coder 1.5B (Q8_0) | 1.6 GB | about 2 GB |
-  | Higher quality | Mellum 4B base (Q8_0) | 4.3 GB | about 5 GB |
+  | Tier | Model | On disk | Memory | Lines finished exactly | Answer |
+  | --- | --- | --- | --- | --- | --- |
+  | Ultra-lightweight | Qwen2.5-Coder 0.5B (Q8_0) | 531 MB | about 0.6 GB | 47% | 0.12 s |
+  | Balanced | Qwen2.5-Coder 1.5B (Q8_0) | 1.6 GB | about 1.7 GB | 60% | 0.35 s |
+  | Higher quality | Mellum 4B base (Q8_0) | 4.3 GB | about 5 GB | 65% | 1.2 s |
+
+  The last three columns come from the [suggestion
+  benchmark](suggestion-benchmark.md) (GitHub issue 21): 600 lines of real
+  Go, Rust and TypeScript, on an M2 Max. Balanced is the best trade on a
+  Mac like that; on a Mac with a smaller GPU expect each to answer about
+  three times slower, which makes Ultra-lightweight the safer choice
+  there. Repeat it on your own Mac with `make bench-completion`.
 
   Each is pinned to a Hugging Face repository, revision, file, size and
   SHA-256 (`suggestions/catalog.rs`). Downloads go to
@@ -37,7 +46,9 @@ Suggestions start off. The picker groups providers by where your code goes:
   app ever dies. A suggestion is read only to the end of the answer's
   first line, then the app hangs up so the model stops writing: `fm serve`
   ignores the usual output limit, and the model sometimes writes a whole
-  block when one line is shown. It gets its own prompt (the code as text
+  block when one line is shown. In the benchmark it finished only 2% of
+  lines exactly, against 47–65% for On this Mac's models: it suits AI
+  Prompts better than suggestions. It gets its own prompt (the code as text
   with the caret marked), which this small general model answers better
   than the JSON other chat providers get. It can answer AI Prompts too.
   Apple's model is shared with macOS's own features, so a suggestion can
@@ -87,7 +98,7 @@ Keys are saved only in your global `settings.toml`, never in a project's
 ```toml
 [suggestions]
 enabled = true
-provider = "local"   # local, local-server, chat, fim, anthropic, google
+provider = "local"   # local, apple, local-server, chat, fim, anthropic, google
 cloud_ok = false
 delay_ms = 200
 trigger_shortcut = ""
@@ -113,10 +124,13 @@ model = "claude-haiku-5-5"
 ```
 
 **Settings from before #13** have an endpoint and no `provider`: they stay
-on OpenAI-compatible (chat) and nothing is asked. Settings with no endpoint
-start on On this Mac.
+on OpenAI-compatible (chat) and nothing is asked. Settings with neither
+have nothing chosen: the page shows **Choose a provider** and nothing
+else until you pick one, and a suggestion or AI Prompt asked for says
+"Choose a provider in Settings › Code Suggestions". On this Mac, once
+picked, has no model until you choose one.
 
-After the configured pause following an edit (650 ms by default), the
+After the configured pause following an edit (the provider's delay), the
 editor sends, besides the language name:
 
 - **path**: the file, relative to the project (`internal/prompts/check.go`).
