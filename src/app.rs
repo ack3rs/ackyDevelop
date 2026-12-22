@@ -2458,12 +2458,14 @@ impl AckyDevelop {
         match &self.win.screen {
             Screen::Welcome(_) => commands::State {
                 recent_projects,
+                window: !self.in_hidden_root(),
                 ..Default::default()
             },
             Screen::Workspace(ws) => {
                 let doc = ws.editor.active_doc();
                 let floating = ws.layout.focused();
                 commands::State {
+                    window: true,
                     workspace: true,
                     has_doc: doc.is_some(),
                     doc_has_path: doc.is_some_and(|d| d.path.is_some()),

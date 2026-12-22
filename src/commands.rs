@@ -470,6 +470,8 @@ pub fn tooltip(cmd: Cmd) -> String {
 /// What the app looks like right now, for availability checks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct State {
+    /// A window is open (#28): with none, there's nothing to close.
+    pub window: bool,
     pub workspace: bool,
     pub has_doc: bool,
     /// Something is showing in the editor area: a file, or a Git diff
@@ -502,8 +504,8 @@ pub fn available(cmd: Cmd, s: &State) -> Result<(), &'static str> {
     const NO_FILE: &str = "No file open";
     let need = |ok: bool, why: &'static str| if ok { Ok(()) } else { Err(why) };
     match cmd {
-        C::Settings | C::Quit | C::Open | C::NewWindow | C::CloseWindow | C::Help
-        | C::ReportIssue => Ok(()),
+        C::Settings | C::Quit | C::Open | C::NewWindow | C::Help | C::ReportIssue => Ok(()),
+        C::CloseWindow => need(s.window, "No window open"),
         // Text commands go to whatever has focus (editor, terminal, fields).
         C::Cut | C::Copy | C::Paste | C::SelectAll => Ok(()),
         C::ClearRecent => need(s.recent_projects, "No recent projects"),

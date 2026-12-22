@@ -1124,3 +1124,19 @@ fn turning_it_off_answers_every_window() {
     assert_eq!(h.answer(&one), off);
     assert_eq!(h.answer(&two), off);
 }
+
+#[test]
+fn close_window_is_greyed_with_no_windows_open() {
+    let mut h = Harness::windowed("mw-close-grey", &[]);
+    let ctx = h.ctx.clone();
+    let state = h.app.command_state(&ctx);
+    assert!(commands::available(Cmd::CloseWindow, &state).is_ok());
+    h.run(vec![], true);
+    h.frame(vec![]);
+    assert!(!h.app.root_open);
+    let state = h.app.command_state(&ctx);
+    assert_eq!(
+        commands::available(Cmd::CloseWindow, &state),
+        Err("No window open")
+    );
+}
