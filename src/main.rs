@@ -79,6 +79,7 @@ fn main() -> eframe::Result {
         }),
     );
     suggestions::local::shutdown();
+    suggestions::apple::shutdown();
     result
 }
 
