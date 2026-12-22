@@ -187,9 +187,12 @@ pub fn wanted(path: &std::path::Path) -> Option<Lang> {
 
 /// A suggestion request for `source` with the caret at byte `cut`, built
 /// as the editor builds it (80 lines before, 20 after, the header) and
-/// labelled as the app labels the file.
+/// labelled as the app labels the file. The rest of the caret's line is
+/// taken out first: it's the answer, not yet typed.
 pub fn request(path: &str, source: &str, cut: usize) -> crate::suggestions::Request {
-    let rope = ropey::Rope::from_str(source);
+    let end = source[cut..].find('\n').map_or(source.len(), |e| cut + e);
+    let typed = format!("{}{}", &source[..cut], &source[end..]);
+    let rope = ropey::Rope::from_str(&typed);
     let language = crate::highlight::Lang::from_path(std::path::Path::new(path)).name();
     let w = crate::editor::inline::context(&rope, rope.byte_to_char(cut), 80, 20, language);
     crate::suggestions::Request {
@@ -367,8 +370,11 @@ export function sum(nums: number[]): number {
         assert_eq!(r.language, "Go");
         assert_eq!(r.path, "cmd/sum.go");
         assert!(r.before.ends_with("range nums {\n\t\t"), "{:?}", r.before);
-        assert!(r.after.starts_with("total += n\n"));
-        let rope = ropey::Rope::from_str(GO);
+        // The answer is held out: the rest of the line isn't typed yet.
+        assert!(r.after.starts_with("\n\t}\n"), "{:?}", r.after);
+        assert!(!r.after.contains("total += n"));
+        let typed = format!("{}{}", &GO[..cut], &GO[cut + "total += n".len()..]);
+        let rope = ropey::Rope::from_str(&typed);
         let w = crate::editor::inline::context(&rope, rope.byte_to_char(cut), 80, 20, "Go");
         assert_eq!((r.header, r.before, r.after), (w.header, w.before, w.after));
         // Labelled as the app labels it: it has no Rust of its own.

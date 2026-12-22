@@ -9,6 +9,8 @@ pub struct Score {
     pub exact: usize,
     /// Summed over the positions; divided by `n` when shown.
     pub similarity: f64,
+    /// Answers with nothing to show.
+    pub empty: usize,
 }
 
 /// Everything measured for one candidate.
@@ -94,13 +96,13 @@ fn score(s: Score) -> String {
 pub fn render(outcomes: &[Outcome], intro: &str, langs: &[Lang]) -> String {
     let mut out = format!("# Suggestion benchmark (#21)\n\n{intro}\n\n");
     out.push_str(
-        "## Quality\n\nExact match · edit similarity (1 is identical), per language.\n\n| Model |",
+        "## Quality\n\nExact match · edit similarity (1 is identical), per language. **No answer**: nothing shown, which costs less than a wrong suggestion.\n\n| Model |",
     );
     for lang in langs {
         out.push_str(&format!(" {} |", lang.name()));
     }
-    out.push_str(" All | Failed |\n|---|");
-    out.push_str(&"---|".repeat(langs.len() + 2));
+    out.push_str(" All | No answer | Failed |\n|---|");
+    out.push_str(&"---|".repeat(langs.len() + 3));
     out.push('\n');
     for o in outcomes {
         if let Some(why) = &o.skipped {
@@ -119,9 +121,15 @@ pub fn render(outcomes: &[Outcome], intro: &str, langs: &[Lang]) -> String {
             all.n += s.n;
             all.exact += s.exact;
             all.similarity += s.similarity;
+            all.empty += s.empty;
             out.push_str(&format!(" {} |", score(s)));
         }
-        out.push_str(&format!(" {} | {} |\n", score(all), o.errors));
+        let empty = if all.n == 0 {
+            "—".into()
+        } else {
+            format!("{:.1}%", 100.0 * all.empty as f64 / all.n as f64)
+        };
+        out.push_str(&format!(" {} | {empty} | {} |\n", score(all), o.errors));
     }
     out.push_str(
         "\n## Speed and memory\n\n| Model | Cold start | First token | Tokens/s | Answer (median / p90) | Memory | Idle CPU after unload | Cancel |\n|---|---|---|---|---|---|---|---|\n",
@@ -177,6 +185,7 @@ mod tests {
                         n: 4,
                         exact: 1,
                         similarity: 2.0,
+                        empty: 1,
                     },
                 ),
                 (
@@ -185,6 +194,7 @@ mod tests {
                         n: 4,
                         exact: 2,
                         similarity: 3.0,
+                        empty: 1,
                     },
                 ),
             ],
@@ -216,7 +226,7 @@ mod tests {
         assert!(text.contains("Measured on a test."));
         assert!(
             text.contains(
-                "| Qwen2.5-Coder 0.5B | 25.0% · 0.50 | 50.0% · 0.75 | 37.5% · 0.62 | 0 |"
+                "| Qwen2.5-Coder 0.5B | 25.0% · 0.50 | 50.0% · 0.75 | 37.5% · 0.62 | 25.0% | 0 |"
             ),
             "{text}"
         );

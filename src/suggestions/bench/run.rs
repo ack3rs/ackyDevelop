@@ -126,6 +126,7 @@ fn mark(o: &mut Outcome, p: &Position, answer: Result<String, String>) {
     entry.1.n += 1;
     entry.1.exact += usize::from(exact(&text, &p.expected));
     entry.1.similarity += similarity(text.trim_end(), &p.expected);
+    entry.1.empty += usize::from(text.trim().is_empty());
 }
 
 /// One of On this Mac's models, through the app's own engine and jobs.
