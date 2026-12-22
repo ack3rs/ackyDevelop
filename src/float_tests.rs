@@ -1157,3 +1157,33 @@ fn with_no_windows_the_plugin_editor_opens_a_welcome_window_on_plugins() {
         Screen::Workspace(_) => panic!("expected Welcome"),
     }
 }
+
+#[test]
+fn a_cancelled_quit_keeps_the_tabs_of_windows_that_said_dont_save() {
+    let mut h = Harness::windowed("mw-quit-keep", &[]);
+    let other = second_project("mw-quit-keep-b");
+    h.open_project(&other);
+    h.other_ws(0).editor.open(&other.join("main.go"));
+    edit_active(h.ws());
+    edit_active(h.other_ws(0));
+    let tabs = h.ws().editor.docs.len();
+    h.menu(Cmd::Quit);
+    h.frame(vec![]);
+    h.settle();
+    h.click("Don’t Save");
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    h.window_click(&title_of(&other), "Cancel");
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.ws().editor.docs.len(), tabs, "its tabs are still there");
+    assert!(h.ws().editor.any_dirty(), "and its unsaved edits");
+    // Quit again: it asks again.
+    h.focus(None);
+    h.menu(Cmd::Quit);
+    h.frame(vec![]);
+    h.settle();
+    assert!(h.has_button("Don’t Save"), "asked again");
+}

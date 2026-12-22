@@ -1873,10 +1873,20 @@ impl AckyDevelop {
             }
             2 => {
                 self.win.leaving = None;
-                // Cancel in any window stops the whole quit.
+                // Cancel in any window stops the whole quit, and windows
+                // that said Don't Save keep their edits.
                 if leave == Leave::Quit {
                     self.quitting = false;
+                    for win in std::iter::once(&mut self.win).chain(&mut self.others) {
+                        win.discard_on_quit = false;
+                    }
                 }
+            }
+            // During a Quit, the edits go only if the Quit does.
+            3 if leave == Leave::Quit => {
+                self.win.discard_on_quit = true;
+                self.win.leaving = None;
+                self.leave(ctx, leave);
             }
             3 => {
                 ws.editor.docs.clear();

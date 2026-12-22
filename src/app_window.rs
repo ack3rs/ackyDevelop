@@ -28,6 +28,9 @@ pub struct WindowState {
     pub place: Option<(egui::Pos2, egui::Vec2)>,
     /// Closed this frame: it goes once every window has been drawn.
     pub closed: bool,
+    /// Don't Save was chosen during a Quit: its edits go only if the Quit
+    /// does, so a cancelled Quit leaves them (#28).
+    pub discard_on_quit: bool,
 }
 
 impl WindowState {
@@ -44,12 +47,14 @@ impl WindowState {
             actions: Vec::new(),
             place: None,
             closed: false,
+            discard_on_quit: false,
         }
     }
 
     /// Edits not yet saved.
     pub fn unsaved(&self) -> bool {
-        matches!(&self.screen, Screen::Workspace(ws) if ws.editor.any_dirty())
+        !self.discard_on_quit
+            && matches!(&self.screen, Screen::Workspace(ws) if ws.editor.any_dirty())
     }
 
     /// The window's title: the project's name, or the app's on Welcome.
