@@ -51,13 +51,12 @@ pub struct Colours {
     pub purple: Color32,
     /// File and folder names in the Project panel.
     pub project_text: Color32,
-    /// Strings; used by the syntax highlighter (F3).
-    #[allow(dead_code)]
+    /// Strings; used by the syntax highlighter (F3) and project badges.
     pub pink: Color32,
 }
 
 /// Mix `a` towards `b` by `t` (0 = a, 1 = b), per sRGB channel.
-fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let ch = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgb(ch(a.r(), b.r()), ch(a.g(), b.g()), ch(a.b(), b.b()))
 }
@@ -94,9 +93,9 @@ impl Colours {
         }
     }
 
-    /// Badge colours for projects, picked by name.
+    /// Badge colours for projects, picked by path. No red: it reads as an error.
     pub fn badges(&self) -> [Color32; 5] {
-        [self.green, self.cyan, self.purple, self.orange, self.red]
+        [self.green, self.cyan, self.purple, self.orange, self.pink]
     }
 }
 
@@ -212,6 +211,23 @@ fn terminal_family() -> FontFamily {
 /// must look the same everywhere (file icon letters).
 pub fn bundled_mono() -> FontFamily {
     FontFamily::Name("bundled-mono".into())
+}
+
+/// Inter, bundled: names and headings on the Welcome screen, where a
+/// proportional face beside the monospaced paths and branches gives the
+/// page some contrast, whatever the interface font is.
+pub fn display() -> FontFamily {
+    FontFamily::Name("display".into())
+}
+
+/// Phosphor's icons alone (egui_phosphor registers the family).
+pub fn icons() -> FontFamily {
+    FontFamily::Name("phosphor".into())
+}
+
+/// Inter SemiBold, for [`display`]'s names and titles.
+pub fn display_semibold() -> FontFamily {
+    FontFamily::Name("display-semibold".into())
 }
 
 /// The interface font's bold, for titles.
@@ -406,6 +422,29 @@ fn fonts(theme: &Theme) -> (egui::FontDefinitions, Vec<String>) {
         let mut list = vec![bold_name.to_owned()];
         list.extend(fonts.families[&regular].iter().cloned());
         fonts.families.insert(heading, list);
+    }
+    // Inter for the Welcome screen, falling back as the interface font does.
+    let fallback = fonts.families[&FontFamily::Proportional].clone();
+    for (name, data, family) in [
+        (
+            "inter",
+            &include_bytes!("../assets/fonts/Inter-Regular.ttf")[..],
+            display(),
+        ),
+        (
+            "inter-semibold",
+            &include_bytes!("../assets/fonts/Inter-SemiBold.ttf")[..],
+            display_semibold(),
+        ),
+    ] {
+        fonts
+            .font_data
+            .insert(name.to_owned(), egui::FontData::from_static(data).into());
+        // Inter has glyphs of its own where Phosphor's icons are, so draw
+        // icons beside it with `icons()`, not in this family.
+        let mut list = vec![name.to_owned()];
+        list.extend(fallback.iter().cloned());
+        fonts.families.insert(family, list);
     }
     fonts.families.insert(bundled_mono(), mono_list);
     // Last, for the keys Hack doesn't have: ⌘ ⇧ ⌥ ⋮.

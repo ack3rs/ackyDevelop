@@ -207,7 +207,7 @@ pub fn badge(ui: &mut Ui, initials: &str, colour: Color32, size: f32) -> Respons
         rect.center(),
         Align2::CENTER_CENTER,
         initials,
-        FontId::proportional(size * 0.45),
+        FontId::new(size * 0.42, theme::display_semibold()),
         theme::c().window_bg,
     );
     response

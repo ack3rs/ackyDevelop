@@ -251,7 +251,11 @@ changes (remembered per egui context): the interface font is
 `Proportional`, the editor font `Monospace`, the terminal font
 `theme::terminal_font()`, each falling back to the bundled Hack, then
 Phosphor icons and emoji. `theme::bundled_mono()` is always Hack (file
-icon letters). `src/fonts.rs` reads installed fonts with `fontdb` (family names from the
+icon letters). `theme::display()` and `theme::display_semibold()` are the
+bundled Inter, used for names and headings on the Welcome screen whatever the
+interface font is, so they stand apart from the monospaced paths and branches.
+Inter has glyphs of its own where Phosphor's icons sit, so icons beside Inter
+text are drawn in `theme::icons()` (Phosphor alone). `src/fonts.rs` reads installed fonts with `fontdb` (family names from the
 files; `monospace_families()` lists monospaced ones, by flag or equal
 `i`/`m`/`W`/`.` widths, scanned in the background for the Settings
 dropdowns) and loads a family or a font file; fonts
@@ -293,7 +297,8 @@ font's, default 1.10) by 0.05. Old files with removed keys (such as
 `editor.new_editor`) still load.
 
 Files (macOS): `~/Library/Application Support/ackyDevelop/settings.toml`
-and `recent-projects.txt`. Elsewhere: `$XDG_CONFIG_HOME/ackydevelop/`.
+and `recent-projects.txt` (a project's path a line, then a tab and when it
+was last opened, in seconds since 1970). Elsewhere: `$XDG_CONFIG_HOME/ackydevelop/`.
 
 The Settings window is an egui *immediate viewport*: a real second OS
 window drawn during the main window's frame. Its rows are built as boxed

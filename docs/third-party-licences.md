@@ -87,9 +87,10 @@ What this means:
 | `fontdb` 0.24.0 | Lists installed fonts and their family names; loads a family's regular face | MIT |
 | `ttf-parser` 0.25.1 | Reads glyph widths to spot monospaced fonts | MIT OR Apache-2.0 |
 | [Hack](https://github.com/source-foundry/Hack) Bold 3.003 | Titles (#74); bundled, unmodified | MIT and Bitstream Vera (`licences/LICENSE-HACK`) |
+| [Inter](https://github.com/rsms/inter) 4.1 Regular and SemiBold | Names and headings on the Welcome screen; bundled, unmodified | SIL Open Font License 1.1 (`licences/LICENSE-INTER`) |
 
 Fonts the user picks are read from their own system at runtime; none are
-bundled beyond Hack: Regular, which comes with egui, and Bold. ⌘ and other
+bundled beyond Hack (Regular, which comes with egui, and Bold) and Inter. ⌘ and other
 keys Hack doesn't have come from macOS's own Apple Symbols.
 
 ## YAML checking (#48)
@@ -111,7 +112,7 @@ do. What isn't a crate (fonts, icons, Ghostty's own parts) is listed by hand in
 
 **Still to do for a release (#7):** the list names each licence, but MIT, BSD and
 others also ask for their full text and copyright line to ship with the app.
-`licences/` has only Ghostty's, Hack's and the GPLv3. `cargo about` can write the rest.
+`licences/` has only Ghostty's, Hack's, Inter's and the GPLv3. `cargo about` can write the rest.
 
 ## Code suggestions (#35)
 
