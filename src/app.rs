@@ -2675,6 +2675,9 @@ impl AckyDevelop {
                 }
                 ws.file_tree.refresh();
             }
+            (Cmd::ToggleReadOnly, Some(ws)) => {
+                ws.editor.toggle_read_only();
+            }
             (Cmd::RevealInFinder, Some(ws)) => {
                 if let Some(path) = ws.editor.active_path() {
                     reveal(path);
@@ -3598,6 +3601,9 @@ fn show_workspace(
                     ws.layout.side = Some(SideTool::Bookmarks)
                 }
                 Some((status_bar::Click::Indent, rect)) => ws.indent_menu = (true, rect),
+                Some((status_bar::Click::ReadOnly, _)) => {
+                    actions.push(Action::Command(Cmd::ToggleReadOnly));
+                }
                 Some((status_bar::Click::Branch, rect)) => {
                     actions.push(Action::Branches(Some((
                         rect.left_top() - egui::vec2(0.0, 4.0),

@@ -3036,6 +3036,34 @@ impl Harness {
 }
 
 #[test]
+fn the_lock_in_the_status_bar_toggles_read_only() {
+    let mut h = Harness::new("read-only-lock");
+    let file = h.dir.join("main.go");
+    h.frame(vec![]);
+    h.click("Make file read-only");
+    h.frame(vec![]);
+    assert!(h.ws().editor.active_doc().unwrap().read_only);
+    assert!(fs::metadata(&file).unwrap().permissions().readonly());
+    h.click("Make file writable");
+    h.frame(vec![]);
+    assert!(!h.ws().editor.active_doc().unwrap().read_only);
+    assert!(!fs::metadata(&file).unwrap().permissions().readonly());
+}
+
+#[test]
+fn toggle_read_only_is_a_command() {
+    let mut h = Harness::new("read-only-command");
+    assert_eq!(
+        crate::commands::get(Cmd::ToggleReadOnly).title,
+        "Toggle Read-Only"
+    );
+    h.menu(Cmd::ToggleReadOnly);
+    assert!(h.ws().editor.active_doc().unwrap().read_only);
+    h.menu(Cmd::ToggleReadOnly);
+    assert!(!h.ws().editor.active_doc().unwrap().read_only);
+}
+
+#[test]
 fn the_status_bar_lines_up_with_the_editors_edges() {
     let mut h = branch_project("status-align");
     h.until("the bookmark scan", |h| h.ws().bookmarks.index.ready);
@@ -3047,14 +3075,16 @@ fn the_status_bar_lines_up_with_the_editors_edges() {
             .and_then(|(_, n)| n.bounds())
     };
     let strip = f64::from(crate::theme::TOOL_STRIP_WIDTH);
-    // The branch ends at the right edge: the window is 1200 wide and the
-    // right-hand icons take the strip's width.
-    let branch = bounds(&h, &|l| l.ends_with(" main")).expect("the branch in the status bar");
+    // The lock, last, ends at the right edge: the window is 1200 wide and
+    // the right-hand icons take the strip's width. The branch is before it.
+    let lock = bounds(&h, &|l| l == "Make file read-only").expect("the lock in the status bar");
     assert!(
-        (branch.x1 - (1200.0 - strip)).abs() < 1.0,
+        (lock.x1 - (1200.0 - strip)).abs() < 1.0,
         "ends at {}",
-        branch.x1
+        lock.x1
     );
+    let branch = bounds(&h, &|l| l.ends_with(" main")).expect("the branch in the status bar");
+    assert!(branch.x1 < lock.x0);
     // The counts start at the left edge, bookmarks first.
     let marks = bounds(&h, &|l| l.starts_with("Bookmarks: ")).expect("the bookmarks count");
     let links = bounds(&h, &|l| l.starts_with("Links: ")).expect("the links count");

@@ -1165,6 +1165,49 @@ impl EditorState {
         None
     }
 
+    /// Lock or unlock the active file on disk (#8): its write permission
+    /// off or on, so Git, other editors and the terminal see the same.
+    /// Locking saves unsaved changes first. True if it changed; why not
+    /// goes in `error`, and nothing changes.
+    pub fn toggle_read_only(&mut self) -> bool {
+        let Some(doc) = self.docs.get_mut(self.active) else {
+            return false;
+        };
+        let Some(path) = doc.path.clone() else {
+            return false;
+        };
+        let lock = !doc.read_only;
+        let name = path
+            .file_name()
+            .map_or_else(|| doc.title(), |n| n.to_string_lossy().into_owned());
+        let saved = if lock && doc.is_dirty() {
+            match doc.save() {
+                Ok(()) => Ok(()),
+                Err(SaveError::Io(e)) => Err(e),
+                Err(SaveError::ChangedOnDisk) => {
+                    Err(format!("{name} changed on disk: save it first"))
+                }
+                Err(SaveError::NoPath) => return false,
+            }
+        } else {
+            Ok(())
+        };
+        let what = if lock { "read-only" } else { "writable" };
+        let done = saved.and_then(|()| {
+            set_writable(&path, !lock).map_err(|e| format!("Couldn't make {name} {what}: {e}"))
+        });
+        match done {
+            Ok(()) => {
+                doc.read_only = lock;
+                true
+            }
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+
     /// Save the active doc (⌘S).
     pub fn save_active(&mut self) -> Option<EditorAction> {
         let id = self.active_doc()?.id;
@@ -1278,6 +1321,24 @@ impl EditorState {
         }
         changed
     }
+}
+
+/// Turn a file's write permission on (for you) or off (for everyone).
+fn set_writable(path: &Path, writable: bool) -> std::io::Result<()> {
+    let mut permissions = fs::metadata(path)?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = permissions.mode();
+        permissions.set_mode(if writable {
+            mode | 0o200
+        } else {
+            mode & !0o222
+        });
+    }
+    #[cfg(not(unix))]
+    permissions.set_readonly(!writable);
+    fs::set_permissions(path, permissions)
 }
 
 /// The file exists and can't be written.
@@ -2047,6 +2108,72 @@ mod tests {
             state.save_active(),
             Some(EditorAction::SaveAs { id, close: false })
         );
+    }
+
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn the_lock_makes_a_file_read_only_and_writable_again() {
+        let file = temp_file("lock", "package main\n");
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        let mut state = EditorState::default();
+        state.open(&file);
+        assert!(state.toggle_read_only());
+        assert!(
+            state.docs[0].read_only,
+            "at once, not at the next disk check"
+        );
+        assert_eq!(mode(&file), 0o444, "no one can write it");
+        assert!(state.toggle_read_only());
+        assert!(!state.docs[0].read_only);
+        assert_eq!(mode(&file), 0o644, "you can write it again, as before");
+        assert_eq!(state.error, None);
+        fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn locking_saves_unsaved_changes_first() {
+        let file = temp_file("lock-save", "package main\n");
+        let mut state = EditorState::default();
+        state.open(&file);
+        state.docs[0].text.push_str("// kept\n");
+        assert!(state.toggle_read_only());
+        assert!(!state.any_dirty());
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "package main\n// kept\n"
+        );
+        assert!(state.docs[0].read_only);
+        state.toggle_read_only();
+        fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_lock_that_fails_says_why_and_changes_nothing() {
+        let file = temp_file("lock-gone", "package main\n");
+        let mut state = EditorState::default();
+        state.open(&file);
+        fs::remove_file(&file).unwrap();
+        assert!(!state.toggle_read_only());
+        assert!(!state.docs[0].read_only);
+        let error = state.error.clone().unwrap_or_default();
+        assert!(
+            error.starts_with("Couldn't make main.go read-only:"),
+            "{error}"
+        );
+        fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_untitled_file_has_no_lock() {
+        let mut state = EditorState::default();
+        state.new_buffer();
+        assert!(!state.toggle_read_only());
+        assert_eq!(state.error, None);
     }
 
     fn temp_file(name: &str, text: &str) -> PathBuf {

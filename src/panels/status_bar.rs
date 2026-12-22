@@ -23,6 +23,8 @@ pub enum Click {
     Index,
     Mcp,
     Bookmarks,
+    /// The lock: make the file read-only or writable (#8).
+    ReadOnly,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -117,12 +119,22 @@ pub fn items(
                 .click(Click::Branch),
         );
     }
+    // The lock, for any file on disk: says what a click will do (#8).
     if let Some(doc) = editor.active_doc()
-        && doc.read_only
+        && doc.path.is_some()
     {
+        let (glyph, colour, tip) = if doc.read_only {
+            (
+                icon::LOCK_SIMPLE,
+                Some(theme::c().orange),
+                "Make file writable",
+            )
+        } else {
+            (icon::LOCK_SIMPLE_OPEN, None, "Make file read-only")
+        };
         out.push(Item {
-            colour: Some(theme::c().orange),
-            ..Item::plain(icon::LOCK_SIMPLE, "This file is read-only on disk")
+            colour,
+            ..Item::plain(glyph, tip).click(Click::ReadOnly)
         });
     }
     if !tasks.is_empty() {
@@ -272,7 +284,7 @@ fn draw(ui: &mut Ui, item: &Item, clicked: &mut Option<(Click, Rect)>) {
         ui.add(egui::Spinner::new().size(10.0).color(colour));
     }
     let response = response.on_hover_text(&item.tip);
-    if item.icon.is_some() {
+    if item.icon.is_some() || item.click == Some(Click::ReadOnly) {
         // Read out by name, not as the icon's character.
         let tip = item.tip.clone();
         let role = if item.click.is_some() {

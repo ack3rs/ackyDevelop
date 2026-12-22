@@ -666,11 +666,18 @@ deleting them.
 ## Status bar
 
 Along the bottom, right to left as in GoLand: background work (a spinner:
-a running git action, gopls starting) · the branch (click for the popup) ·
-a lock for read-only files · the file type · the indent (click to choose
+a running git action, gopls starting) · the lock (click to make the file
+read-only or writable) · the branch (click for the popup) · the file type ·
+the indent (click to choose
 Tab or 2/4/8 spaces for this file) · line endings · encoding · `line:col`
 (click for Go to Line) · whether the [MCP server](#mcp-server) is on (click for
 its settings) · the project index (click for counts).
+
+The lock is open for a file you can write and closed, in orange, for a
+read-only one. Clicking it changes the file's permission on disk, so Git, other
+editors and the terminal see the same thing; locking saves unsaved changes first.
+**Toggle Read-Only** in the command palette, or **File › Toggle Read-Only**, does the
+same.
 
 ## Code folding
 

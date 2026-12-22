@@ -70,6 +70,7 @@ pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
                 Some(C::SaveAll),
                 None,
                 Some(C::RevealInFinder),
+                Some(C::ToggleReadOnly),
                 None,
                 Some(C::Quit),
             ],
