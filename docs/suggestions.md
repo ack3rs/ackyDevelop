@@ -26,7 +26,15 @@ Suggestions start off. The picker groups providers by where your code goes:
   256 after it), keeps what it has already read while the start of the
   prompt is unchanged, and stops at the end of the line or 64 tokens. A
   newer request stops the one before. All three models are Apache 2.0.
-- **Apple Intelligence**: shown greyed out, not available yet.
+- **Apple Intelligence** (#22): Apple's on-device model, through the `fm`
+  tool macOS ships (`/usr/bin/fm`). Nothing leaves this Mac: only the
+  on-device `system` model is used, never Private Cloud Compute. It can be
+  picked once `fm` is there, its terms are agreed (run `fm license` in
+  Terminal; the app never agrees for you) and the model is ready; until
+  then it's greyed out with what's missing. The app starts `fm serve` on a
+  free port only this Mac can reach the first time it's asked, stops it
+  after five idle minutes and at quit, and a small watcher stops it if the
+  app ever dies. It can answer AI Prompts too.
 - **Ollama / LM Studio** (#17): a model server you run. No key, since it
   only listens on this Mac. **Address** is empty for the usual one
   (`http://localhost:11434` for Ollama, `http://localhost:1234` for LM
@@ -60,7 +68,8 @@ default and cloud ones 650 ms; choosing a provider moves the delay only if
 you haven't changed it.
 
 **AI Prompts** (right-click › AI) use the same provider, so they need one
-that can chat: OpenAI-compatible, Anthropic, Google or Ollama / LM Studio.
+that can chat: OpenAI-compatible, Anthropic, Google, Ollama / LM Studio or
+Apple Intelligence.
 
 Keys are saved only in your global `settings.toml`, never in a project's
 `.acky/` folder, and the fields are masked. The file is at

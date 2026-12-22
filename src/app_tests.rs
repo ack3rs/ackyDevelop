@@ -7930,12 +7930,34 @@ fn old_chat_settings_show_chat_without_asking() {
 }
 
 #[test]
-fn apple_intelligence_is_greyed() {
+fn apple_intelligence_is_greyed_with_the_fix_until_it_is_ready() {
+    let fix = "Run `fm license` in Terminal to agree to Apple's terms";
+    crate::suggestions::apple::pretend(Some(Some(fix.into())));
     let mut h = Harness::new("provider-apple");
     suggestions_page(&mut h);
     h.click("Provider");
     let id = h.button("Apple Intelligence").expect("in the list");
     assert!(h.nodes.iter().any(|(i, n)| *i == id && n.is_disabled()));
+    assert!(h.has_text(fix));
+    crate::suggestions::apple::pretend(None);
+}
+
+#[test]
+fn apple_intelligence_can_be_picked_when_ready() {
+    crate::suggestions::apple::pretend(Some(None));
+    let mut h = Harness::new("provider-apple-ready");
+    suggestions_page(&mut h);
+    h.click("Provider");
+    let id = h.button("Apple Intelligence").expect("in the list");
+    assert!(!h.nodes.iter().any(|(i, n)| *i == id && n.is_disabled()));
+    h.click("Apple Intelligence");
+    h.frame(vec![]);
+    assert_eq!(
+        h.app.settings.suggestions.provider(),
+        crate::settings::ProviderKind::Apple
+    );
+    assert!(h.has_text("● Ready · on this Mac"));
+    crate::suggestions::apple::pretend(None);
 }
 
 #[test]

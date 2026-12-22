@@ -13,22 +13,38 @@ const FM: &str = "/usr/bin/fm";
 const CHECK_EVERY: Duration = Duration::from_secs(10);
 
 /// Whether Apple Intelligence can be asked: None when ready, else the fix.
-/// Cached for ten seconds (the checks take 10–30 ms).
+/// The first call checks (10–30 ms); after that the last answer comes back
+/// at once, rechecked in the background when ten seconds old.
 pub fn status() -> Option<String> {
     #[cfg(test)]
     if let Some(pretend) = PRETEND.with_borrow(Clone::clone) {
         return pretend;
     }
     static CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+    static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, status)) = &*cache
-        && at.elapsed() < CHECK_EVERY
-    {
-        return status.clone();
+    match &*cache {
+        Some((at, status)) => {
+            if at.elapsed() >= CHECK_EVERY
+                && !CHECKING.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                let _ = std::thread::Builder::new()
+                    .name("fm-check".into())
+                    .spawn(|| {
+                        let status = check();
+                        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some((Instant::now(), status));
+                        CHECKING.store(false, std::sync::atomic::Ordering::SeqCst);
+                    });
+            }
+            status.clone()
+        }
+        None => {
+            let status = check();
+            *cache = Some((Instant::now(), status.clone()));
+            status
+        }
     }
-    let status = check();
-    *cache = Some((Instant::now(), status.clone()));
-    status
 }
 
 /// Ask `fm` whether its licence is agreed and the model is there.
