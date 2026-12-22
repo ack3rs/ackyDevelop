@@ -160,6 +160,133 @@ impl SuggestionUsage {
     }
 }
 
+/// Where code suggestions come from (#13): one provider at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProviderKind {
+    /// A model built in, running on this Mac (llama.cpp with Metal).
+    Local,
+    /// Apple's on-device model (#22): not available yet.
+    Apple,
+    /// Ollama or LM Studio, running on this Mac.
+    LocalServer,
+    /// Any OpenAI-compatible chat endpoint (#35).
+    Chat,
+    /// A fill-in-the-middle /completions endpoint.
+    Fim,
+    Anthropic,
+    Google,
+}
+impl ProviderKind {
+    pub const ALL: [Self; 7] = [
+        Self::Local,
+        Self::Apple,
+        Self::LocalServer,
+        Self::Chat,
+        Self::Fim,
+        Self::Anthropic,
+        Self::Google,
+    ];
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Local => "On this Mac",
+            Self::Apple => "Apple Intelligence",
+            Self::LocalServer => "Ollama / LM Studio",
+            Self::Chat => "OpenAI-compatible (chat)",
+            Self::Fim => "FIM endpoint",
+            Self::Anthropic => "Anthropic",
+            Self::Google => "Google",
+        }
+    }
+    /// Sends code off this Mac.
+    pub fn is_cloud(self) -> bool {
+        matches!(self, Self::Chat | Self::Fim | Self::Anthropic | Self::Google)
+    }
+    /// The suggestion delay a provider starts with: local models answer fast.
+    pub fn default_delay(self) -> u32 {
+        if self.is_cloud() { 650 } else { 200 }
+    }
+    /// Can answer AI Prompts, which need a chat model.
+    pub fn can_chat(self) -> bool {
+        matches!(
+            self,
+            Self::Chat | Self::Anthropic | Self::Google | Self::LocalServer
+        )
+    }
+}
+
+/// A provider reached over the network: its own key, model and, where it
+/// can change, endpoint. Keys stay in the global settings.toml.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Remote {
+    /// Empty: the provider's own address.
+    pub endpoint: String,
+    pub api_key: String,
+    pub model: String,
+    /// FIM only: the prompt template's name; empty picks it from the model.
+    pub template: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServerKind {
+    #[default]
+    Ollama,
+    LmStudio,
+}
+impl ServerKind {
+    pub fn default_address(self) -> &'static str {
+        match self {
+            Self::Ollama => "http://localhost:11434",
+            Self::LmStudio => "http://localhost:1234",
+        }
+    }
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Ollama => "Ollama",
+            Self::LmStudio => "LM Studio",
+        }
+    }
+}
+
+/// Ollama or LM Studio on this Mac. No key: they only listen here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Server {
+    pub kind: ServerKind,
+    /// Empty: the server's usual address.
+    pub address: String,
+    pub model: String,
+}
+impl Server {
+    pub fn address(&self) -> String {
+        let a = self.address.trim().trim_end_matches('/');
+        if a.is_empty() {
+            self.kind.default_address().to_owned()
+        } else {
+            a.to_owned()
+        }
+    }
+}
+
+/// The model built in (On this Mac).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Local {
+    /// A catalog id ("qwen2.5-coder-0.5b"), or "custom" for `custom_path`.
+    pub model: String,
+    pub custom_path: String,
+}
+impl Default for Local {
+    fn default() -> Self {
+        Self {
+            model: "qwen2.5-coder-0.5b".into(),
+            custom_path: String::new(),
+        }
+    }
+}
+
 /// Stored only in the user's global settings file.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -167,6 +294,11 @@ pub struct Suggestions {
     pub enabled: bool,
     /// Ask after a pause in typing. Off: only the trigger shortcut asks.
     pub automatic: bool,
+    /// None: settings from before providers (#13); see `provider()`.
+    pub provider: Option<ProviderKind>,
+    /// You agreed, once, to code going to a cloud provider.
+    pub cloud_ok: bool,
+    /// The OpenAI-compatible chat provider's endpoint, key and model.
     pub endpoint: String,
     pub api_key: String,
     pub model: String,
@@ -176,12 +308,19 @@ pub struct Suggestions {
     /// package and imports are always sent too.
     pub lines_before: u32,
     pub lines_after: u32,
+    pub fim: Remote,
+    pub anthropic: Remote,
+    pub google: Remote,
+    pub server: Server,
+    pub local: Local,
 }
 impl Default for Suggestions {
     fn default() -> Self {
         Self {
             enabled: false,
             automatic: true,
+            provider: None,
+            cloud_ok: false,
             endpoint: String::new(),
             api_key: String::new(),
             model: String::new(),
@@ -189,13 +328,44 @@ impl Default for Suggestions {
             trigger_shortcut: String::new(),
             lines_before: 80,
             lines_after: 20,
+            fim: Remote::default(),
+            anthropic: Remote::default(),
+            google: Remote::default(),
+            server: Server::default(),
+            local: Local::default(),
         }
+    }
+}
+impl Suggestions {
+    /// The provider in use. Settings from before providers keep their chat
+    /// endpoint; with none set, suggestions run on this Mac.
+    pub fn provider(&self) -> ProviderKind {
+        self.provider.unwrap_or(if self.endpoint.trim().is_empty() {
+            ProviderKind::Local
+        } else {
+            ProviderKind::Chat
+        })
+    }
+    /// Switch provider; a delay still at the old provider's default moves
+    /// to the new one's.
+    pub fn choose(&mut self, kind: ProviderKind) {
+        let old = self.provider();
+        if self.delay_ms == old.default_delay() || self.provider.is_none() && self.delay_ms == 650 {
+            self.delay_ms = kind.default_delay();
+        }
+        self.provider = Some(kind);
+    }
+    /// Code may go to a cloud provider without asking: you agreed, or you
+    /// set up a chat endpoint before providers existed.
+    pub fn cloud_agreed(&self) -> bool {
+        self.cloud_ok || self.provider.is_none() && !self.endpoint.trim().is_empty()
     }
 }
 impl std::fmt::Debug for Suggestions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Suggestions")
             .field("enabled", &self.enabled)
+            .field("provider", &self.provider())
             .finish_non_exhaustive()
     }
 }
@@ -679,6 +849,78 @@ mod hex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_settings_with_an_endpoint_stay_on_chat() {
+        let s: Settings = toml::from_str(
+            "[suggestions]\nenabled = true\nendpoint = \"https://api.x.ai/v1\"\nmodel = \"grok\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.suggestions.provider(), ProviderKind::Chat);
+        let back: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.suggestions.endpoint, "https://api.x.ai/v1");
+        assert_eq!(back.suggestions.provider(), ProviderKind::Chat);
+    }
+
+    #[test]
+    fn new_settings_default_to_on_this_mac() {
+        assert_eq!(Suggestions::default().provider(), ProviderKind::Local);
+        let s: Settings = toml::from_str("[suggestions]\nenabled = true\n").unwrap();
+        assert_eq!(s.suggestions.provider(), ProviderKind::Local);
+    }
+
+    #[test]
+    fn choosing_a_provider_moves_a_default_delay_only() {
+        let mut s = Suggestions {
+            endpoint: "https://api.x.ai/v1".into(),
+            ..Default::default()
+        };
+        assert_eq!(s.delay_ms, 650);
+        s.choose(ProviderKind::Local);
+        assert_eq!((s.provider(), s.delay_ms), (ProviderKind::Local, 200));
+        s.choose(ProviderKind::Anthropic);
+        assert_eq!(s.delay_ms, 650);
+        s.delay_ms = 900;
+        s.choose(ProviderKind::Local);
+        assert_eq!(s.delay_ms, 900);
+    }
+
+    #[test]
+    fn provider_names_on_disk() {
+        for (name, kind) in [
+            ("local", ProviderKind::Local),
+            ("apple", ProviderKind::Apple),
+            ("local-server", ProviderKind::LocalServer),
+            ("chat", ProviderKind::Chat),
+            ("fim", ProviderKind::Fim),
+            ("anthropic", ProviderKind::Anthropic),
+            ("google", ProviderKind::Google),
+        ] {
+            let s: Settings =
+                toml::from_str(&format!("[suggestions]\nprovider = \"{name}\"\n")).unwrap();
+            assert_eq!(s.suggestions.provider(), kind, "{name}");
+        }
+        let s: Settings = toml::from_str(
+            "[suggestions.server]\nkind = \"lm-studio\"\n[suggestions.anthropic]\napi_key = \"k\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.suggestions.server.kind, ServerKind::LmStudio);
+        assert_eq!(s.suggestions.server.kind.default_address(), "http://localhost:1234");
+        assert_eq!(s.suggestions.anthropic.api_key, "k");
+    }
+
+    #[test]
+    fn debug_never_shows_keys() {
+        let mut s = Suggestions {
+            api_key: "key-chat".into(),
+            ..Default::default()
+        };
+        s.fim.api_key = "key-fim".into();
+        s.anthropic.api_key = "key-anthropic".into();
+        s.google.api_key = "key-google".into();
+        let shown = format!("{s:?}");
+        assert!(!shown.contains("key-"), "{shown}");
+    }
 
     #[test]
     fn round_trips_through_toml() {
