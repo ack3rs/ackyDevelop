@@ -91,10 +91,7 @@ impl Provider {
                     .await
                     .map_err(|_| "The local model stopped".to_owned())??
             }
-            Self::Apple => {
-                let remote = super::apple::remote()?;
-                chat::chat(client, &remote, SYSTEM_PROMPT, &user_json(r), 64 * 1024).await?
-            }
+            Self::Apple => super::apple::complete(client, r).await?,
         };
         Ok(clean(&text))
     }

@@ -136,6 +136,57 @@ pub fn remote() -> Result<crate::settings::Remote, String> {
     })
 }
 
+/// Apple's model is small and general: it does better with the code as
+/// text, the caret marked, and examples, than with the JSON other chat
+/// providers get.
+const SYSTEM_PROMPT: &str = "You complete code at the caret, marked <CURSOR>. Reply with only \
+the characters to type at <CURSOR> so the line is finished: continue exactly where the text \
+before <CURSOR> stops, even in the middle of a word or a call, and don't repeat anything \
+that's already there. One line at most. No explanation, no code fences.
+
+Example. Input:
+x = max(<CURSOR>)
+Reply:
+a, b
+
+Example. Input:
+for i in range(10):
+    <CURSOR>
+Reply:
+print(i)";
+
+/// One suggestion from Apple's model.
+pub async fn complete(client: &reqwest::Client, r: &super::Request) -> Result<String, String> {
+    let remote = remote()?;
+    let text =
+        super::chat::chat_text(client, &remote, SYSTEM_PROMPT, &prompt(r), 64 * 1024).await?;
+    let line = r.before.rsplit('\n').next().unwrap_or("");
+    Ok(trim_repeat(line, &super::clean(&text)).to_owned())
+}
+
+/// The file as the model reads it: the header (when it isn't already in
+/// view), then the code with `<CURSOR>` at the caret.
+fn prompt(r: &super::Request) -> String {
+    let header = if r.header.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n…\n", r.header.trim_end())
+    };
+    format!(
+        "{} file {}:\n{header}{}<CURSOR>{}",
+        r.language, r.path, r.before, r.after
+    )
+}
+
+/// The answer, less the caret's line when the model repeated it.
+fn trim_repeat<'a>(line: &str, text: &'a str) -> &'a str {
+    let typed = line.trim_start();
+    match text.strip_prefix(typed) {
+        Some(rest) if !typed.is_empty() => rest,
+        _ => text,
+    }
+}
+
 /// Stop `fm serve`, at quit.
 pub fn shutdown() {
     let serving = SERVER.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -242,6 +293,9 @@ pub fn pretend(status: Option<Option<String>>) {
 mod tests {
     use super::*;
 
+    /// The tests that run the real `fm` share one server.
+    static REAL_FM: Mutex<()> = Mutex::new(());
+
     const AGREED: &str = "Agreed to license FM1 version 1.1 on 22 Dec 2026 at 16:08.\n";
     const READY: &str = "  Apple Foundation Models\n  ✓ system (AFM 3 Core)\n  ✗ pcc  (Private Cloud Compute is not available in this context. Please use the Terminal app.)\n";
 
@@ -254,6 +308,7 @@ mod tests {
     #[test]
     #[ignore]
     fn answers_through_fm_and_comes_back_after_it_stops() {
+        let _one_at_a_time = REAL_FM.lock().unwrap_or_else(|e| e.into_inner());
         let ask = || {
             let remote = remote().expect("fm serve starts");
             let client = reqwest::Client::new();
@@ -279,6 +334,48 @@ mod tests {
         assert!(ask().expect("an answer after a restart").contains('4'));
         shutdown();
         assert!(SERVER.lock().unwrap().is_none());
+    }
+
+    /// A suggestion as the editor asks for it, from the real model.
+    #[test]
+    #[ignore]
+    fn suggests_code_at_the_caret() {
+        let _one_at_a_time = REAL_FM.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::settings::{ProviderKind, Suggestions};
+        let mut config = Suggestions::default();
+        config.choose(ProviderKind::Apple);
+        let before = "package main\n\n// sum adds up the numbers.\nfunc sum(nums []int) int {\n\ttotal := 0\n\tfor _, n := range nums {\n\t\t";
+        let after = "\n\t}\n\treturn total\n}\n";
+        let r = super::super::tests::request("main.go", before, after);
+        let text = super::super::tests::suggest(&config, r).expect("a suggestion");
+        eprintln!("suggested: {text:?}");
+        assert!(text.contains("total"), "{text:?}");
+        shutdown();
+    }
+
+    #[test]
+    fn the_code_goes_as_text_with_the_caret_marked() {
+        let mut r = super::super::tests::request("main.go", "func f() {\n\treturn ", "\n}\n");
+        assert_eq!(
+            prompt(&r),
+            "Go file main.go:\nfunc f() {\n\treturn <CURSOR>\n}\n"
+        );
+        r.header = "package main\n".into();
+        assert_eq!(
+            prompt(&r),
+            "Go file main.go:\npackage main\n…\nfunc f() {\n\treturn <CURSOR>\n}\n"
+        );
+    }
+
+    #[test]
+    fn what_the_line_already_has_is_not_repeated() {
+        assert_eq!(
+            trim_repeat("\treturn u.", "return u.Age >= 18"),
+            "Age >= 18"
+        );
+        assert_eq!(trim_repeat("\treturn u.", "Age >= 18"), "Age >= 18");
+        assert_eq!(trim_repeat("\t\t", "total += n"), "total += n");
+        assert_eq!(trim_repeat("x := ma", "max(a, b)"), "max(a, b)");
     }
 
     #[test]

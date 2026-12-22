@@ -26,3 +26,8 @@
 
 **Decided by the builder.** Checks (`fm license --status`, `fm models`) take
 10–30 ms and are cached for 10 s. Readiness is the port accepting connections.
+
+**Found while building.** The shared JSON suggestion prompt gave poor answers
+(`return sum(nums)\n}` where `total += n` was wanted). Apple gets its own
+prompt: the code as plain text with `<CURSOR>`, two worked examples, and the
+caret's line stripped when the answer repeats it. AI Prompts are unchanged.
