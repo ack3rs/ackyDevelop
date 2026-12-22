@@ -133,6 +133,161 @@ pub fn sample<T>(mut items: Vec<T>, seed: u64, n: usize) -> Vec<T> {
     items
 }
 
+/// The code the benchmark asks about: public repos at pinned commits.
+pub const REPOS: [(&str, &str, Lang); 3] = [
+    (
+        "spf13/cobra",
+        "7e347144575b042e329f09a3d14110197f6d293a",
+        Lang::Go,
+    ),
+    (
+        "BurntSushi/ripgrep",
+        "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+        Lang::Rust,
+    ),
+    (
+        "colinhacks/zod",
+        "a68a1aee7b3b4c189bac19680dd6f0a1ac9e9e9f",
+        Lang::TypeScript,
+    ),
+];
+
+/// Larger files are generated or minified: left out.
+const MAX_FILE: u64 = 200 * 1024;
+
+/// Which language a file counts for; None for tests, vendored and
+/// generated code.
+pub fn wanted(path: &std::path::Path) -> Option<Lang> {
+    let text = path.to_string_lossy().replace('\\', "/");
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    // Translation tables (zod's locales) are near-identical strings.
+    let skip_dirs = [
+        "/tests/",
+        "/benches/",
+        "/__tests__/",
+        "/vendor/",
+        "/testdata/",
+        "/locales/",
+    ];
+    let rooted = format!("/{text}");
+    if skip_dirs.iter().any(|d| rooted.contains(d)) {
+        return None;
+    }
+    if name.ends_with("_test.go") {
+        None
+    } else if name.ends_with(".go") {
+        Some(Lang::Go)
+    } else if name.ends_with(".rs") {
+        (name != "tests.rs").then_some(Lang::Rust)
+    } else if name.ends_with(".ts") {
+        let test = [".d.ts", ".test.ts", ".spec.ts", ".bench.ts"];
+        (!test.iter().any(|t| name.ends_with(t))).then_some(Lang::TypeScript)
+    } else {
+        None
+    }
+}
+
+/// A suggestion request for `source` with the caret at byte `cut`, built
+/// as the editor builds it (80 lines before, 20 after, the header) and
+/// labelled as the app labels the file.
+pub fn request(path: &str, source: &str, cut: usize) -> crate::suggestions::Request {
+    let rope = ropey::Rope::from_str(source);
+    let language = crate::highlight::Lang::from_path(std::path::Path::new(path)).name();
+    let w = crate::editor::inline::context(&rope, rope.byte_to_char(cut), 80, 20, language);
+    crate::suggestions::Request {
+        key: crate::suggestions::Key {
+            version: 1,
+            caret: cut,
+        },
+        language: language.into(),
+        path: path.into(),
+        header: w.header,
+        before: w.before,
+        after: w.after,
+    }
+}
+
+/// One question: the request and the answer it should get.
+pub struct Position {
+    pub lang: Lang,
+    pub request: crate::suggestions::Request,
+    pub expected: String,
+}
+
+/// Each repo, fetched once into `dir` (a tarball of the pinned commit);
+/// a `.done` file marks one that arrived whole.
+pub fn fetch(dir: &std::path::Path) -> Result<Vec<(Lang, std::path::PathBuf)>, String> {
+    let mut out = Vec::new();
+    for (repo, commit, lang) in REPOS {
+        let folder = dir.join(format!("{}-{}", repo.replace('/', "-"), &commit[..7]));
+        if !folder.join(".done").is_file() {
+            let _ = std::fs::remove_dir_all(&folder);
+            std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+            eprintln!("bench: fetching {repo} at {}", &commit[..7]);
+            let url = format!("https://codeload.github.com/{repo}/tar.gz/{commit}");
+            let status = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg("curl -sSfL \"$1\" | tar -xz -C \"$2\" --strip-components 1")
+                .arg("fetch")
+                .arg(&url)
+                .arg(&folder)
+                .status()
+                .map_err(|e| e.to_string())?;
+            if !status.success() {
+                return Err(format!("Couldn't fetch {repo} at {commit}"));
+            }
+            std::fs::write(folder.join(".done"), commit).map_err(|e| e.to_string())?;
+        }
+        out.push((lang, folder));
+    }
+    Ok(out)
+}
+
+/// `n` positions in `lang`'s files under `root`, the same for the same seed.
+pub fn positions(lang: Lang, root: &std::path::Path, seed: u64, n: usize) -> Vec<Position> {
+    let mut files = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                dirs.push(path);
+            } else if meta.len() <= MAX_FILE
+                && let Ok(relative) = path.strip_prefix(root)
+                && wanted(relative) == Some(lang)
+            {
+                files.push(relative.to_path_buf());
+            }
+        }
+    }
+    files.sort();
+    let mut sources = Vec::new();
+    let mut all = Vec::new();
+    for file in files {
+        let Ok(source) = std::fs::read_to_string(root.join(&file)) else {
+            continue; // not UTF-8
+        };
+        let index = sources.len();
+        all.extend(cuts(lang, &source).into_iter().map(|c| (index, c)));
+        sources.push((file.to_string_lossy().into_owned(), source));
+    }
+    sample(all, seed, n)
+        .into_iter()
+        .map(|(index, cut)| {
+            let (path, source) = &sources[index];
+            Position {
+                lang,
+                request: request(path, source, cut.at),
+                expected: cut.expected,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,12 +327,20 @@ export function sum(nums: number[]): number {
         for cut in &cuts {
             let line = source[..cut.at].matches('\n').count();
             assert!(body.contains(&line), "{lang:?} line {line}");
-            let end = source[cut.at..].find('\n').map_or(source.len(), |e| cut.at + e);
+            let end = source[cut.at..]
+                .find('\n')
+                .map_or(source.len(), |e| cut.at + e);
             assert_eq!(cut.expected, source[cut.at..end].trim_end());
             assert!(cut.expected.trim().chars().count() >= 3, "{cut:?}");
             let string = source.find("a string literal").unwrap();
-            assert!(!(string - 1..string + 17).contains(&cut.at), "in a string: {cut:?}");
-            assert!(!source[cut.at..].starts_with(char::is_whitespace), "{cut:?}");
+            assert!(
+                !(string - 1..string + 17).contains(&cut.at),
+                "in a string: {cut:?}"
+            );
+            assert!(
+                !source[cut.at..].starts_with(char::is_whitespace),
+                "{cut:?}"
+            );
         }
     }
 
@@ -186,13 +349,78 @@ export function sum(nums: number[]): number {
         check(Lang::Go, GO, 4..10);
         let cuts = cuts(Lang::Go, GO);
         assert!(cuts.iter().any(|c| c.expected == "total += n"));
-        assert!(!cuts.iter().any(|c| c.expected.contains("running total") && c.expected.starts_with("//")));
+        assert!(
+            !cuts
+                .iter()
+                .any(|c| c.expected.contains("running total") && c.expected.starts_with("//"))
+        );
     }
 
     #[test]
     fn rust_and_typescript_too() {
         check(Lang::Rust, RUST, 2..4);
         check(Lang::TypeScript, TS, 2..4);
+    }
+
+    #[test]
+    fn a_request_is_what_the_editor_would_send() {
+        let cut = GO.find("total += n").unwrap();
+        let r = request("cmd/sum.go", GO, cut);
+        assert_eq!(r.language, "Go");
+        assert_eq!(r.path, "cmd/sum.go");
+        assert!(r.before.ends_with("range nums {\n\t\t"), "{:?}", r.before);
+        assert!(r.after.starts_with("total += n\n"));
+        let rope = ropey::Rope::from_str(GO);
+        let w = crate::editor::inline::context(&rope, rope.byte_to_char(cut), 80, 20, "Go");
+        assert_eq!((r.header, r.before, r.after), (w.header, w.before, w.after));
+        // Labelled as the app labels it: it has no Rust of its own.
+        assert_eq!(request("src/lib.rs", RUST, 10).language, "Plain Text");
+    }
+
+    #[test]
+    fn test_and_generated_files_are_left_out() {
+        for path in [
+            "cmd/root_test.go",
+            "crates/core/tests/x.rs",
+            "src/types.d.ts",
+            "src/a.test.ts",
+            "src/__tests__/a.ts",
+            "packages/x/a.spec.ts",
+            "vendor/x/y.go",
+            "packages/zod/src/v4/locales/ko.ts",
+        ] {
+            assert!(!wanted(std::path::Path::new(path)).is_some(), "{path}");
+        }
+        assert_eq!(wanted(std::path::Path::new("cmd/root.go")), Some(Lang::Go));
+        assert_eq!(
+            wanted(std::path::Path::new("crates/core/main.rs")),
+            Some(Lang::Rust)
+        );
+        assert_eq!(
+            wanted(std::path::Path::new("src/types.ts")),
+            Some(Lang::TypeScript)
+        );
+    }
+
+    /// Fetches the pinned repos: `cargo test corpus_from_the_pinned_repos -- --ignored`.
+    #[test]
+    #[ignore]
+    fn corpus_from_the_pinned_repos() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/bench-corpus");
+        for (lang, root) in fetch(&dir).expect("fetched") {
+            let found = positions(lang, &root, 21, 200);
+            assert_eq!(found.len(), 200, "{lang:?}");
+            for p in found.iter().take(4) {
+                let line = p.request.before.rsplit('\n').next().unwrap_or("");
+                eprintln!(
+                    "{:<10} {:<40} {:?} ⟶ {:?}",
+                    lang.name(),
+                    p.request.path,
+                    line.trim_start(),
+                    p.expected
+                );
+            }
+        }
     }
 
     #[test]

@@ -7,6 +7,8 @@ use tokio::sync::watch;
 
 pub mod anthropic;
 pub mod apple;
+#[cfg(test)]
+mod bench;
 pub mod catalog;
 mod chat;
 pub mod fim;
@@ -14,8 +16,6 @@ mod google;
 pub mod local;
 pub mod provider;
 pub mod server;
-#[cfg(test)]
-mod bench;
 #[cfg(test)]
 use chat::count_usage;
 use provider::Provider;

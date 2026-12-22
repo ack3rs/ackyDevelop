@@ -232,10 +232,10 @@ fn shortcut_pressed(
 
 /// What's sent around the caret.
 #[derive(Debug, PartialEq)]
-struct Window {
-    header: String,
-    before: String,
-    after: String,
+pub(crate) struct Window {
+    pub(crate) header: String,
+    pub(crate) before: String,
+    pub(crate) after: String,
 }
 
 /// At most this many characters of each part, whatever the line counts
@@ -247,7 +247,7 @@ const MAX_HEADER: usize = 4_000;
 /// `lines_before` whole lines up to the caret (plus the caret line's start),
 /// the rest of the caret line and `lines_after` lines after it, and the
 /// file's package and imports when they're above that window.
-fn context(
+pub(crate) fn context(
     text: &ropey::Rope,
     caret: usize,
     lines_before: usize,
