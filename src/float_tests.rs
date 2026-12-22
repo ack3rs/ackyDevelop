@@ -1220,3 +1220,25 @@ fn window_commands_in_a_floated_tab_leave_its_main_window_behind() {
     assert!(!raised(&mut h, main), "nor does Close Window");
     assert_eq!(h.app.others.len(), 1, "it closed; the new one is open");
 }
+
+#[test]
+fn waking_from_no_windows_shows_the_window_once_its_project_is_drawn() {
+    let mut h = no_windows("mw-none-blank");
+    let other = second_project("mw-none-blank-b");
+    let ctx = h.ctx.clone();
+    h.app.handle(&ctx, Action::OpenProject(other.clone()));
+    let mut shown_with = None;
+    for _ in 0..8 {
+        let waiting = h.app.root_reveal.is_some() || !h.app.root_open;
+        h.frame(vec![]);
+        if waiting && h.app.root_open && h.app.root_reveal.is_none() {
+            shown_with = Some(matches!(h.app.win.screen, Screen::Workspace(_)));
+            break;
+        }
+        assert!(
+            !(h.app.root_open && h.app.root_reveal.is_none()),
+            "shown before anything was drawn in it"
+        );
+    }
+    assert_eq!(shown_with, Some(true), "shown, with its project drawn");
+}

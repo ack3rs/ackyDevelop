@@ -1558,6 +1558,10 @@ pub struct AckyDevelop {
     app_active: bool,
     /// A window had focus this frame.
     seen_focus: bool,
+    /// The root window took a window while out of sight: draws left before
+    /// it's seen, so it never shows empty, or a Welcome screen on its way to
+    /// a project.
+    root_reveal: Option<u8>,
     /// The focused window's state, for the menu bar.
     menu_state: Option<(commands::State, menu::Checks)>,
     /// New windows, made between windows' frames (#28).
@@ -1631,6 +1635,7 @@ impl AckyDevelop {
             },
             app_active: true,
             seen_focus: false,
+            root_reveal: None,
             menu_state: None,
             opening: Vec::new(),
             root_open: true,
@@ -1681,6 +1686,7 @@ impl AckyDevelop {
             mcp: Default::default(),
             app_active: true,
             seen_focus: false,
+            root_reveal: None,
             menu_state: None,
             opening: Vec::new(),
             root_open: true,
@@ -2263,7 +2269,10 @@ impl AckyDevelop {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, title);
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Visible(true));
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
-            menu::root_shown();
+            // Seen once its first frames are drawn (one to run what it was
+            // opened for, one to draw that).
+            self.root_reveal = Some(2);
+            ctx.request_repaint();
         }
         let open = |id| {
             (self.root_open && id == egui::ViewportId::ROOT)
@@ -2991,6 +3000,13 @@ impl AckyDevelop {
         }
         if self.root_open {
             self.window_frame(ui);
+            if let Some(left) = self.root_reveal {
+                self.root_reveal = left.checked_sub(1).filter(|n| *n > 0);
+                match self.root_reveal {
+                    None => menu::root_shown(),
+                    Some(_) => ctx.request_repaint(),
+                }
+            }
         }
         self.draw_others(&ctx);
         self.arrange_windows(&ctx);
