@@ -59,7 +59,11 @@ pub fn dock_titles(paths: &[&Path]) -> Vec<String> {
         .map(|p| match name(p) {
             None => p.display().to_string(),
             Some(n) => {
-                let clashes = paths.iter().filter(|q| name(q).as_ref() == Some(&n)).count() > 1;
+                let clashes = paths
+                    .iter()
+                    .filter(|q| name(q).as_ref() == Some(&n))
+                    .count()
+                    > 1;
                 match p.parent().and_then(name) {
                     Some(parent) if clashes => format!("{n} — {parent}"),
                     _ => n,
@@ -244,6 +248,10 @@ mod mac {
         items: HashMap<Cmd, Item>,
         recent: Submenu,
         recent_items: Vec<MenuItem>,
+        /// The Dock menu, holding Recent Projects (`dock`).
+        dock: Submenu,
+        dock_recent: Submenu,
+        dock_items: Vec<MenuItem>,
         recent_paths: Vec<PathBuf>,
         last: Option<(State, Checks)>,
         /// No window is on screen: a pick wakes the hidden root window.
@@ -433,6 +441,10 @@ mod mac {
             let _ = menu.append(&help);
 
             menu.init_for_nsapp();
+            let dock = Submenu::new("Dock", true);
+            let dock_recent = Submenu::new("Recent Projects", true);
+            let _ = dock.append(&dock_recent);
+            install_dock_menu();
             window.set_as_windows_menu_for_nsapp();
             help.set_as_help_menu_for_nsapp();
 
@@ -442,6 +454,9 @@ mod mac {
                 items,
                 recent,
                 recent_items: Vec::new(),
+                dock,
+                dock_recent,
+                dock_items: Vec::new(),
                 recent_paths: vec![PathBuf::from("\0")], // force first rebuild
                 last: None,
                 nothing_shown,
@@ -463,6 +478,7 @@ mod mac {
                     out.push(MenuAction::Cmd(c.cmd));
                 } else if let Some(i) = id
                     .strip_prefix("file.recent.")
+                    .or_else(|| id.strip_prefix("dock.recent."))
                     .and_then(|n| n.parse::<usize>().ok())
                     && let Some(path) = self.recent_paths.get(i)
                 {
@@ -517,8 +533,85 @@ mod mac {
                 let _ = self.recent.append(&clear);
                 self.items.insert(Cmd::ClearRecent, Item::Normal(clear));
                 self.recent_paths = recent.iter().map(|p| p.to_path_buf()).collect();
+                self.sync_dock(recent);
             }
         }
+    }
+
+    impl MenuBar {
+        /// Rebuild the Dock menu's Recent Projects; no Dock menu when empty.
+        fn sync_dock(&mut self, recent: &[&Path]) {
+            for item in self.dock_items.drain(..) {
+                let _ = self.dock_recent.remove(&item);
+            }
+            for (i, title) in super::dock_titles(recent).into_iter().enumerate() {
+                let item = MenuItem::with_id(format!("dock.recent.{i}"), title, true, None);
+                let _ = self.dock_recent.append(&item);
+                self.dock_items.push(item);
+            }
+            let menu = (!self.dock_items.is_empty()).then(|| {
+                use muda::ContextMenu;
+                let ptr = self.dock.ns_menu().cast::<objc2::runtime::AnyObject>();
+                // SAFETY: muda's NSMenu for `dock`, alive while we are.
+                unsafe { objc2::rc::Retained::retain(ptr) }
+            });
+            DOCK.set(menu.flatten());
+        }
+    }
+
+    thread_local! {
+        /// What the Dock menu shows below the window list (main thread).
+        static DOCK: std::cell::RefCell<Option<objc2::rc::Retained<objc2::runtime::AnyObject>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// `-applicationDockMenu:` on the app delegate.
+    extern "C-unwind" fn dock_menu(
+        _this: *mut objc2::runtime::AnyObject,
+        _cmd: objc2::runtime::Sel,
+        _app: *mut objc2::runtime::AnyObject,
+    ) -> *mut objc2::runtime::AnyObject {
+        DOCK.with_borrow(|menu| {
+            menu.as_ref().map_or(std::ptr::null_mut(), |m| {
+                objc2::rc::Retained::as_ptr(m).cast_mut()
+            })
+        })
+    }
+
+    /// AppKit asks the app delegate for a Dock menu, and winit owns the
+    /// delegate: add the one method to its class.
+    fn install_dock_menu() {
+        let Some(mtm) = objc2::MainThreadMarker::new() else {
+            return;
+        };
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        let Some(delegate) = app.delegate() else {
+            return;
+        };
+        let object = objc2::rc::Retained::as_ptr(&delegate).cast::<objc2::runtime::AnyObject>();
+        // SAFETY: a live Objective-C object, held by `delegate`.
+        let class: *const objc2::runtime::AnyClass = unsafe { &*object }.class();
+        // SAFETY: the signature matches the "@@:@" type encoding, and the
+        // method only reads a main-thread value. If the class already has
+        // the method, nothing is added.
+        unsafe {
+            let imp: objc2::runtime::Imp = std::mem::transmute(
+                dock_menu
+                    as extern "C-unwind" fn(
+                        *mut objc2::runtime::AnyObject,
+                        objc2::runtime::Sel,
+                        *mut objc2::runtime::AnyObject,
+                    ) -> *mut objc2::runtime::AnyObject,
+            );
+            objc2::ffi::class_addMethod(
+                class.cast_mut(),
+                objc2::sel!(applicationDockMenu:),
+                imp,
+                c"@@:@".as_ptr(),
+            );
+        }
+        // AppKit may note what the delegate answers when it's set.
+        app.setDelegate(Some(&delegate));
     }
 }
 
