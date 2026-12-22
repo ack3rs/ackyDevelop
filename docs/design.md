@@ -175,7 +175,7 @@ Every page of Settings has the same layout:
 
 ### Settings › Appearance
 
-`settings-appearance.png`. The theme card contains management actions, file help, warnings and a live Go preview. The Colours card groups Interface and Code and status swatches with hex values and visible help. Reset to Default offers Undo. The Fonts card uses a wide description column, aligned font dropdowns and size steppers, and samples to the right of a divider. Its rows stack on narrow screens. The Spacing card shows the chosen values alongside live samples. The page scrolls vertically.
+[Screenshot](screenshots/settings-appearance.png). The theme card contains management actions, file help, warnings and a live Go preview. The Colours card groups Interface and Code and status swatches with hex values and visible help. Reset to Default offers Undo. The Fonts card uses a wide description column, aligned font dropdowns and size steppers, and samples to the right of a divider. Its rows stack on narrow screens. The Spacing card shows the chosen values alongside live samples. The page scrolls vertically.
 
 ### Settings › Editor
 

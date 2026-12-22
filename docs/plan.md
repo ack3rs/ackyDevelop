@@ -201,9 +201,9 @@ Made on 2026-12-14 unless dated otherwise, and recorded on each issue.
 
 ## #25 Settings › Appearance redesign
 
-Implemented on 2026-12-19. The theme card has a palette preview, rename and file warning states; grouped swatches have hex editing and per-colour defaults. Reset offers Undo, and Fonts and Spacing have live samples. Settings search and the command palette use the same row definitions. Pictures and the canvas link are in [designs](designs/README.md#settings--appearance-25).
+Implemented on 2026-12-19. The theme card has a palette preview, rename and file warning states; grouped swatches have hex editing and per-colour defaults. Reset offers Undo, and Fonts and Spacing have live samples. Settings search and the command palette use the same row definitions.
 
-![Settings › Appearance, redesigned](designs/settings-appearance.png)
+![Settings › Appearance, redesigned](screenshots/settings-appearance.png)
 
 ## Visible but not built
 
