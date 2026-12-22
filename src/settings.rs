@@ -327,7 +327,8 @@ impl Default for Suggestions {
             endpoint: String::new(),
             api_key: String::new(),
             model: String::new(),
-            delay_ms: 650,
+            // On this Mac, the default, answers fast (#20).
+            delay_ms: 200,
             trigger_shortcut: String::new(),
             lines_before: 80,
             lines_after: 20,
@@ -989,17 +990,23 @@ mod tests {
     #[test]
     fn new_settings_default_to_on_this_mac() {
         assert_eq!(Suggestions::default().provider(), ProviderKind::Local);
+        assert_eq!(
+            Suggestions::default().delay_ms,
+            200,
+            "On this Mac answers fast"
+        );
         let s: Settings = toml::from_str("[suggestions]\nenabled = true\n").unwrap();
         assert_eq!(s.suggestions.provider(), ProviderKind::Local);
     }
 
     #[test]
     fn choosing_a_provider_moves_a_default_delay_only() {
+        // As settings from before providers were saved.
         let mut s = Suggestions {
             endpoint: "https://api.x.ai/v1".into(),
+            delay_ms: 650,
             ..Default::default()
         };
-        assert_eq!(s.delay_ms, 650);
         s.choose(ProviderKind::Local);
         assert_eq!((s.provider(), s.delay_ms), (ProviderKind::Local, 200));
         s.choose(ProviderKind::Anthropic);

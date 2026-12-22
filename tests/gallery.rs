@@ -280,3 +280,44 @@ answer = "replace"
     std::thread::sleep(std::time::Duration::from_millis(500));
     editor.picture(&to.join("settings-ai-prompts.png")).unwrap();
 }
+
+#[test]
+#[ignore = "makes pictures: run `make gallery`"]
+fn code_suggestions() {
+    let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/gallery");
+    std::fs::create_dir_all(&to).unwrap();
+    for (name, settings) in [
+        (
+            "local",
+            "[suggestions]\nenabled = true\nprovider = \"local\"\n",
+        ),
+        (
+            "anthropic",
+            "[suggestions]\nenabled = true\nprovider = \"anthropic\"\ncloud_ok = true\ndelay_ms = 650\n",
+        ),
+        (
+            "server",
+            "[suggestions]\nenabled = true\nprovider = \"local-server\"\n",
+        ),
+    ] {
+        let mut editor = Editor::start_with("suggest", FILES, true, settings, |_| {});
+        editor.run("app.settings");
+        editor.click("Code Suggestions");
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        editor
+            .picture(&to.join(format!("settings-suggestions-{name}.png")))
+            .unwrap();
+        if name == "local" {
+            editor.click("Provider");
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            editor
+                .picture(&to.join("settings-suggestions-picker.png"))
+                .unwrap();
+            editor.click("Anthropic");
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            editor
+                .picture(&to.join("settings-suggestions-confirm.png"))
+                .unwrap();
+        }
+    }
+}

@@ -7926,7 +7926,7 @@ fn old_chat_settings_show_chat_without_asking() {
     suggestions_page(&mut h);
     assert!(h.has_text("OpenAI-compatible (chat)"));
     assert!(h.has_text("Code you edit is sent to api.x.ai"));
-    assert!(h.has_text("Endpoint:"));
+    assert!(h.has_text("Endpoint"));
 }
 
 #[test]
@@ -7958,26 +7958,26 @@ fn each_provider_shows_its_own_settings() {
     shows(
         &mut h,
         ProviderKind::Anthropic,
-        &["API key:", "Model:"],
-        &["Endpoint:", "Server:"],
+        &["API key", "Model"],
+        &["Endpoint", "Server"],
     );
     shows(
         &mut h,
         ProviderKind::Fim,
-        &["Endpoint:", "API key:", "Template:"],
-        &["Server:"],
+        &["Endpoint", "API key", "Template"],
+        &["Server"],
     );
     shows(
         &mut h,
         ProviderKind::LocalServer,
-        &["Server:", "Address:"],
-        &["API key:", "Endpoint:"],
+        &["Server", "Address"],
+        &["API key", "Endpoint"],
     );
     shows(
         &mut h,
         ProviderKind::Local,
-        &["Suggestion delay:"],
-        &["API key:", "Server:"],
+        &["Suggestion delay"],
+        &["API key", "Server"],
     );
 }
 
@@ -8028,4 +8028,75 @@ fn on_this_mac_says_when_it_is_ready() {
     h.frame(vec![]);
     h.frame(vec![]);
     assert!(h.has_text("● Ready · runs on Metal"));
+}
+
+#[test]
+fn the_suggestions_page_follows_the_design() {
+    let mut h = Harness::new("provider-design");
+    suggestions_page(&mut h);
+    for t in [
+        "Never sent to any provider: .env files, keys, credentials, or lines that set a secret.",
+        "MODEL ON THIS MAC",
+        "WHEN TO ASK",
+        "Lines before / after the caret",
+        "Local: suggestions run here on the GPU, with no account and no network",
+    ] {
+        assert!(h.has_text(t), "{t}");
+    }
+    assert!(!h.has_text("Inline code suggestions"), "no old heading");
+    let provider = h.button("Provider").expect("the provider field");
+    let value = h
+        .nodes
+        .iter()
+        .find(|(i, _)| *i == provider)
+        .unwrap()
+        .1
+        .value();
+    assert_eq!(value, Some("On this Mac · Qwen2.5-Coder 0.5B"));
+    assert!(
+        h.nodes
+            .iter()
+            .any(|(_, n)| n.role() == accesskit::Role::CheckBox
+                && n.label() == Some("Enable suggestions")),
+        "a switch"
+    );
+    assert_eq!(
+        h.app.settings.suggestions.delay_ms, 200,
+        "new setups ask after 200 ms"
+    );
+}
+
+#[test]
+fn a_cloud_provider_has_the_banner_not_the_old_warning() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("provider-cloud-design");
+    h.app.settings.suggestions.cloud_ok = true;
+    h.app.settings.suggestions.choose(ProviderKind::Anthropic);
+    suggestions_page(&mut h);
+    assert!(h.has_text("Code you edit is sent to api.anthropic.com"));
+    assert!(h.has_text("ANTHROPIC"));
+    assert!(h.has_text("Cloud: Anthropic's models, with your own API key"));
+    assert!(
+        !h.has_text("Code is sent to your provider"),
+        "the banner replaces it"
+    );
+}
+
+#[test]
+fn the_local_server_page_follows_the_design() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("provider-server-design");
+    h.app.settings.suggestions.choose(ProviderKind::LocalServer);
+    suggestions_page(&mut h);
+    for t in ["LOCAL SERVER", "MODEL"] {
+        assert!(h.has_text(t), "{t}");
+    }
+    assert!(h.has_button("Ollama"));
+    assert!(h.has_button("LM Studio"));
+    assert!(h.has_button("Refresh"));
+    h.click("LM Studio");
+    assert_eq!(
+        h.app.settings.suggestions.server.kind,
+        crate::settings::ServerKind::LmStudio
+    );
 }

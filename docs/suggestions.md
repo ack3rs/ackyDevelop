@@ -136,10 +136,9 @@ provider, local ones included.
   be sent. Code that only *names* one (`os.Getenv("GROK_API_KEY")`) is
   fine.
 
-With a cloud provider, a warning at the top of Settings › Code
-Suggestions says so, and that every other file you edit can be sent. Its × dismisses it for good
-(`dismissed = ["suggestions-warning"]` in settings.toml; remove that to
-see it again).
+With a cloud provider, Settings › Code Suggestions says where code goes,
+under the provider (**Code you edit is sent to api.anthropic.com**), and
+the page opens by saying what's never sent.
 
 It's enforced twice: suggestions are switched off in those tabs
 (`panels/editor.rs`), and `suggestions::refuse` checks every request just

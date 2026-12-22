@@ -405,31 +405,6 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
     );
     ui.add_space(design::TITLE_GAP - ui.spacing().item_spacing.y);
 
-    // What the choice means, always shown (Ackers, 2026-12-14; #20).
-    if !searching && state.pane == Pane::Suggestions {
-        ui.label(
-            "Choose one provider. Local ones keep your code on this Mac; cloud ones send it \
-             to them as you type.",
-        );
-        ui.label(widgets::dim(
-            "Never sent to any provider: .env files, keys, credentials, or lines that set a \
-             secret. ackyDevelop can't recognise every secret, so treat whatever you open as \
-             visible to a cloud provider.",
-        ));
-        ui.add_space(10.0);
-    }
-    // What leaves the machine, before any switch (Ackers, 2026-12-14).
-    if !searching
-        && state.pane == Pane::Suggestions
-        && settings.suggestions.provider().is_cloud()
-        && !settings.dismissed.iter().any(|d| d == SUGGESTIONS_WARNING)
-    {
-        if suggestions_warning(ui) {
-            settings.dismissed.push(SUGGESTIONS_WARNING.to_owned());
-        }
-        ui.add_space(10.0);
-    }
-
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
@@ -439,6 +414,11 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
             }
             if !searching && state.pane == Pane::AiPrompts {
                 ai_prompts::page(ui, state, settings);
+                return;
+            }
+            // Drawn to the Code Suggestions boards (#20).
+            if !searching && state.pane == Pane::Suggestions {
+                suggestions::page(ui, state, settings);
                 return;
             }
             // What plugins are, and the way to the Plugin Editor (#12).
@@ -877,8 +857,6 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
     groups
 }
 
-const SUGGESTIONS_WARNING: &str = "suggestions-warning";
-
 /// The logo, name and version at the top of About (#72).
 fn about_header(ui: &mut Ui, state: &mut SettingsUi) {
     let logo = state
@@ -1058,47 +1036,6 @@ fn mcp_connect(ui: &mut Ui, state: &mut SettingsUi, mcp: &mut crate::settings::M
          the project, and what allowed commands print, as visible to the client and its model.",
         )
     });
-}
-
-/// The warning at the top of Code Suggestions: what's never sent, and
-/// that everything else can be. True when its × was clicked.
-fn suggestions_warning(ui: &mut Ui) -> bool {
-    let c = theme::c();
-    let mut dismissed = false;
-    Frame::new()
-        .fill(c.orange.gamma_multiply(0.12))
-        .stroke(egui::Stroke::new(1.0, c.orange.gamma_multiply(0.6)))
-        .corner_radius(8)
-        .inner_margin(Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("{} Code is sent to your provider", icon::WARNING))
-                        .color(c.orange)
-                        .strong(),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let close = ui
-                        .add(
-                            egui::Button::new(icon::X)
-                                .frame_when_inactive(false)
-                                .small(),
-                        )
-                        .on_hover_text("Dismiss");
-                    close.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, true, "Dismiss warning")
-                    });
-                    dismissed = close.clicked();
-                });
-            });
-            ui.label(
-                "Never sent: .env files, private keys and credential files (such as .pem, \
-                 .key, id_rsa, .netrc), and ackyDevelop's own settings. Every other file \
-                 you edit can be sent, so keep secrets out of code while suggestions are on.",
-            );
-        });
-    dismissed
 }
 
 /// "12,345 tokens (12,000 in, 345 out) · 80 requests · since 2026-12-14".

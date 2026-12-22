@@ -302,12 +302,10 @@ fn when_to_ask<'a>(
     before: &'a mut u32,
     after: &'a mut u32,
 ) -> Vec<Row<'a>> {
-    let lines = |lines: &'a mut u32| {
-        move |ui: &mut Ui| {
-            let mut v = (*lines).min(1_000) as f32;
-            widgets::stepper(ui, &mut v, 0.0..=1_000.0, 10.0, |v| format!("{v:.0} lines"));
-            *lines = v as u32;
-        }
+    let lines = |ui: &mut Ui, lines: &mut u32| {
+        let mut v = (*lines).min(1_000) as f32;
+        widgets::stepper(ui, &mut v, 0.0..=1_000.0, 10.0, |v| format!("{v:.0} lines"));
+        *lines = v as u32;
     };
     vec![
         check(
@@ -336,14 +334,12 @@ fn when_to_ask<'a>(
             },
         ),
         row(
-            "Lines before the caret",
-            "Code sent from above the caret. The file's package and imports are always sent too",
-            lines(before),
-        ),
-        row(
-            "Lines after the caret",
-            "Code sent from below the caret; mostly helps close brackets",
-            lines(after),
+            "Lines before / after the caret",
+            "Code sent around the caret. The file's package and imports always go too",
+            move |ui: &mut Ui| {
+                lines(ui, before);
+                lines(ui, after);
+            },
         ),
     ]
 }
@@ -599,6 +595,1096 @@ fn storage(ui: &mut Ui) {
     }
 }
 
+// ---- The page, as designed (docs: the Code Suggestions boards, #20) ----
+
+use super::{Highlight, SettingsUi};
+use egui::text::LayoutJob;
+use egui::{
+    Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, Sense, Stroke, TextFormat,
+};
+
+const LABEL_SIZE: f32 = 14.0;
+const HELP_SIZE: f32 = 12.0;
+/// The space between a row's words and its control.
+const ROW_GAP: f32 = 24.0;
+
+/// Text in the page's monospace face.
+fn mono(size: f32) -> FontId {
+    FontId::monospace(size)
+}
+
+fn job(parts: &[(&str, f32, Color32)]) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    for (text, size, colour) in parts {
+        job.append(text, 0.0, TextFormat::simple(mono(*size), *colour));
+    }
+    job
+}
+
+/// Help under a row's name, wrapped.
+fn help_text(ui: &mut Ui, text: impl Into<egui::WidgetText>) {
+    ui.add(egui::Label::new(text).wrap().selectable(false));
+}
+
+fn help_rich(text: &str) -> RichText {
+    RichText::new(text)
+        .font(mono(HELP_SIZE))
+        .color(theme::c().text_dim)
+}
+
+/// "MODEL ON THIS MAC": small, spaced capitals above a card.
+fn caption_job(text: &str, colour: Color32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let mut format = TextFormat::simple(mono(HELP_SIZE), colour);
+    format.extra_letter_spacing = 1.0;
+    job.append(text, 0.0, format);
+    job
+}
+
+fn caption(ui: &mut Ui, text: &str) {
+    ui.add_space(22.0);
+    ui.add(egui::Label::new(caption_job(text, theme::c().text_dim)).selectable(false));
+    ui.add_space(8.0);
+}
+
+/// A rounded card holding rows (or a list, with `list` padding).
+fn card<R>(ui: &mut Ui, list: bool, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let margin = if list {
+        Margin::same(8)
+    } else {
+        Margin::symmetric(18, 6)
+    };
+    Frame::new()
+        .fill(theme::c().group_bg)
+        .corner_radius(10)
+        .inner_margin(margin)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            add(ui)
+        })
+        .inner
+}
+
+/// The rows of one card: a hairline between them, and the reveal flash.
+struct Rows<'h> {
+    first: bool,
+    highlight: &'h mut Option<Highlight>,
+}
+
+impl<'h> Rows<'h> {
+    fn new(highlight: &'h mut Option<Highlight>) -> Self {
+        Self {
+            first: true,
+            highlight,
+        }
+    }
+
+    /// One setting: its name and help on the left, the control (in a
+    /// `width`-wide column) on the right, centred on the words.
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        label: &'static str,
+        help: impl Into<egui::WidgetText>,
+        width: f32,
+        control: impl FnOnce(&mut Ui),
+    ) {
+        if !self.first {
+            let x = ui.max_rect().x_range();
+            let y = ui.cursor().top();
+            ui.painter()
+                .hline(x, y, Stroke::new(1.0, theme::c().hairline));
+        }
+        self.first = false;
+        let help = help.into();
+        super::flash_row(ui, label, self.highlight, |ui| {
+            ui.add_space(12.0);
+            let full = ui.available_width();
+            let words = (full - width - ROW_GAP).max(140.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let left = ui
+                    .allocate_ui_with_layout(vec2(words, 0.0), Layout::top_down(Align::Min), |ui| {
+                        ui.set_width(words);
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(label)
+                                    .font(mono(LABEL_SIZE))
+                                    .color(theme::c().text),
+                            )
+                            .selectable(false),
+                        );
+                        if !help.is_empty() {
+                            help_text(ui, help);
+                        }
+                    })
+                    .response
+                    .rect;
+                ui.add_space(ROW_GAP);
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), left.height()),
+                    Layout::right_to_left(Align::Center),
+                    |ui| {
+                        ui.set_min_height(left.height());
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        field_style(ui);
+                        control(ui);
+                    },
+                );
+            });
+            ui.add_space(12.0);
+        });
+    }
+}
+
+/// Fields as in the design: dark, outlined, rounded.
+fn field_style(ui: &mut Ui) {
+    let c = theme::c();
+    let edge = Stroke::new(1.0, c.control_edge);
+    let v = ui.visuals_mut();
+    v.extreme_bg_color = c.window_bg;
+    v.text_edit_bg_color = Some(c.window_bg);
+    for w in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        w.bg_stroke = edge;
+        w.corner_radius = CornerRadius::same(6);
+    }
+    v.widgets.inactive.weak_bg_fill = c.window_bg;
+    v.widgets.inactive.bg_fill = c.window_bg;
+    ui.spacing_mut().button_padding = vec2(10.0, 5.0);
+}
+
+/// A grey rounded button, as the design's Remove, Refresh and Download.
+fn button(ui: &mut Ui, text: &str) -> egui::Response {
+    let c = theme::c();
+    ui.add(
+        egui::Button::new(RichText::new(text).font(mono(13.0)).color(c.text))
+            .fill(c.control)
+            .stroke(Stroke::NONE)
+            .corner_radius(6)
+            .min_size(vec2(0.0, 28.0)),
+    )
+}
+
+/// The design's on/off switch: 40×22, the knob sliding right.
+fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response {
+    let c = theme::c();
+    let (rect, mut response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let t = ui.ctx().animate_bool(response.id, *on);
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(11),
+        c.control.lerp_to_gamma(c.accent, t),
+    );
+    let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
+    painter.circle_filled(egui::pos2(x, rect.center().y), 9.0, c.text);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, label));
+    response
+}
+
+fn dot(ui: &Ui, center: egui::Pos2, colour: Color32) {
+    ui.painter().circle_filled(center, 4.0, colour);
+}
+
+fn dot_colour(kind: ProviderKind) -> Color32 {
+    if kind.is_cloud() {
+        theme::c().orange
+    } else {
+        theme::c().green
+    }
+}
+
+/// What the provider field shows: On this Mac names its model.
+fn provider_text(s: &Suggestions) -> String {
+    match s.provider() {
+        ProviderKind::Local => {
+            let model = match crate::suggestions::catalog::find(&s.local.model) {
+                Some(p) => p.title,
+                None => "your GGUF file",
+            };
+            format!("On this Mac · {model}")
+        }
+        kind => kind.title().to_owned(),
+    }
+}
+
+/// The line under "Provider", for the one chosen.
+fn provider_help(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::Local => {
+            "Local: suggestions run here on the GPU, with no account and no network"
+        }
+        ProviderKind::Apple => "Local: Apple's on-device model",
+        ProviderKind::LocalServer => "Local: a model server you already run on this Mac",
+        ProviderKind::Chat => "Cloud: any OpenAI-compatible endpoint, with your own API key",
+        ProviderKind::Fim => "Cloud: a fill-in-the-middle endpoint, with your own API key",
+        ProviderKind::Anthropic => "Cloud: Anthropic's models, with your own API key",
+        ProviderKind::Google => "Cloud: Google's Gemini models, with your own API key",
+    }
+}
+
+fn provider_about(k: ProviderKind) -> &'static str {
+    match k {
+        ProviderKind::Local => "A small coding model, downloaded once",
+        ProviderKind::Apple => "Apple's on-device model · not on this Mac",
+        ProviderKind::LocalServer => "A model server you run",
+        ProviderKind::Chat => "OpenAI, xAI, Groq and others",
+        ProviderKind::Fim => "Fill-in-the-middle: Codestral, DeepSeek",
+        ProviderKind::Anthropic => "Claude models",
+        ProviderKind::Google => "Gemini models",
+    }
+}
+
+/// The provider field (320 wide, a dot, the name, a chevron) and its list.
+fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind>) {
+    let c = theme::c();
+    let kind = s.provider();
+    let text = provider_text(s);
+    let (rect, response) = ui.allocate_exact_size(vec2(320.0, 34.0), Sense::click());
+    let fill = if response.hovered() {
+        c.hover_bg
+    } else {
+        c.window_bg
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(6),
+        fill,
+        Stroke::new(1.0, c.control_edge),
+        egui::StrokeKind::Inside,
+    );
+    dot(
+        ui,
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        dot_colour(kind),
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 26.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        &text,
+        mono(13.0),
+        c.text,
+    );
+    ui.painter().text(
+        egui::pos2(rect.right() - 14.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        icon::CARET_DOWN,
+        FontId::proportional(14.0),
+        c.text_dim,
+    );
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, "Provider");
+        info.current_text_value = Some(text.clone());
+        info
+    });
+    let frame = Frame::new()
+        .fill(theme::mix(c.group_bg, c.text, 0.03))
+        .stroke(Stroke::new(1.0, c.control_edge))
+        .corner_radius(10)
+        .inner_margin(Margin::same(8))
+        .shadow(egui::Shadow {
+            offset: [0, 12],
+            blur: 32,
+            spread: 0,
+            color: Color32::from_black_alpha(110),
+        });
+    egui::Popup::menu(&response)
+        .frame(frame)
+        .width(380.0)
+        .show(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let heading = |ui: &mut Ui, text: &str, colour| {
+                ui.add_space(4.0);
+                let mut j = caption_job(text, colour);
+                j.sections[0].format.font_id = mono(11.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.add(egui::Label::new(j).selectable(false));
+                });
+                ui.add_space(2.0);
+            };
+            heading(ui, "LOCAL · STAYS ON THIS MAC", c.green);
+            for k in [
+                ProviderKind::Local,
+                ProviderKind::Apple,
+                ProviderKind::LocalServer,
+            ] {
+                choice(ui, k, kind, picked);
+            }
+            ui.add_space(6.0);
+            let x = ui.max_rect().x_range().shrink(4.0);
+            let y = ui.cursor().top();
+            ui.painter().hline(x, y, Stroke::new(1.0, c.control_edge));
+            ui.add_space(7.0);
+            heading(ui, "CLOUD · SENDS YOUR CODE", c.orange);
+            for k in [
+                ProviderKind::Chat,
+                ProviderKind::Fim,
+                ProviderKind::Anthropic,
+                ProviderKind::Google,
+            ] {
+                choice(ui, k, kind, picked);
+            }
+        });
+}
+
+/// One provider in the list: a dot, its name, a line about it.
+fn choice(ui: &mut Ui, k: ProviderKind, current: ProviderKind, picked: &mut Option<ProviderKind>) {
+    let c = theme::c();
+    let enabled = k != ProviderKind::Apple;
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), sense);
+    let fill = if k == current {
+        c.accent_fill
+    } else if enabled && response.hovered() {
+        c.hover_bg
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+    let fade = |colour: Color32| {
+        if enabled {
+            colour
+        } else {
+            colour.gamma_multiply(0.55)
+        }
+    };
+    dot(
+        ui,
+        egui::pos2(rect.left() + 16.0, rect.center().y),
+        fade(dot_colour(k)),
+    );
+    let x = rect.left() + 32.0;
+    ui.painter().text(
+        egui::pos2(x, rect.top() + 9.0),
+        egui::Align2::LEFT_TOP,
+        k.title(),
+        mono(LABEL_SIZE),
+        fade(c.text),
+    );
+    ui.painter().text(
+        egui::pos2(x, rect.top() + 29.0),
+        egui::Align2::LEFT_TOP,
+        provider_about(k),
+        mono(HELP_SIZE),
+        fade(c.text_dim),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, enabled, k == current, k.title())
+    });
+    if response.clicked() {
+        *picked = Some(k);
+        ui.close();
+    }
+}
+
+/// "Code you edit is sent to api.anthropic.com".
+fn banner(ui: &mut Ui, host: &str) {
+    let c = theme::c();
+    ui.add_space(12.0);
+    Frame::new()
+        .fill(theme::mix(c.island_bg, c.orange, 0.12))
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.label(RichText::new(icon::CLOUD).size(18.0).color(c.orange));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("Code you edit is sent to {host}"))
+                            .font(mono(13.0))
+                            .color(theme::mix(c.orange, c.text, 0.5)),
+                    )
+                    .selectable(false),
+                );
+            });
+        });
+}
+
+/// A clickable row in a list card: selected ones are tinted. Returns the
+/// row's response and the inner rect to draw in.
+fn list_row(ui: &mut Ui, height: f32, selected: bool, label: &str) -> (egui::Response, egui::Rect) {
+    let c = theme::c();
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    let fill = if selected {
+        c.accent_fill
+    } else if response.hovered() {
+        c.hover_bg
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    // The ring of a radio button.
+    let centre = egui::pos2(rect.left() + 22.0, rect.top() + 21.0);
+    let ring = if selected { c.accent } else { c.text_dim };
+    ui.painter()
+        .circle_stroke(centre, 7.0, Stroke::new(2.0, ring));
+    if selected {
+        ui.painter().circle_filled(centre, 3.0, c.accent);
+    }
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, label));
+    (response, rect.shrink2(vec2(14.0, 12.0)))
+}
+
+/// The page when not searching.
+pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::settings::Settings) {
+    let c = theme::c();
+    let s = &mut settings.suggestions;
+    let usage = &mut settings.suggestion_usage;
+    let st = &mut state.suggest;
+    let highlight = &mut state.highlight;
+    let kind = s.provider();
+
+    ui.set_max_width(ui.available_width().min(900.0));
+    ui.add(
+        egui::Label::new(job(&[
+            ("Choose one provider. ", 13.0, c.text_dim),
+            ("Local", 13.0, c.green),
+            (" ones keep your code on this Mac; ", 13.0, c.text_dim),
+            ("cloud", 13.0, c.orange),
+            (" ones send it to them as you type.", 13.0, c.text_dim),
+        ]))
+        .wrap()
+        .selectable(false),
+    );
+    ui.add_space(6.0);
+    ui.add(
+        egui::Label::new(
+            RichText::new(
+                "Never sent to any provider: .env files, keys, credentials, or lines that set a secret.",
+            )
+            .font(mono(13.0))
+            .color(c.text_dim),
+        )
+        .wrap()
+        .selectable(false),
+    );
+    ui.add_space(18.0);
+
+    card(ui, false, |ui| {
+        let mut rows = Rows::new(highlight);
+        rows.row(
+            ui,
+            "Enable suggestions",
+            help_rich("Tab accepts; Esc dismisses"),
+            40.0,
+            |ui| {
+                toggle(ui, &mut s.enabled, "Enable suggestions");
+            },
+        );
+        let shown = s.clone();
+        rows.row(
+            ui,
+            "Provider",
+            help_rich(provider_help(kind)),
+            320.0,
+            |ui| {
+                provider_field(ui, &shown, &mut st.picked);
+            },
+        );
+    });
+    if let Some(host) = s.sends_to() {
+        banner(ui, &host);
+    }
+
+    match kind {
+        ProviderKind::Local => local_section(ui, s, highlight),
+        ProviderKind::LocalServer => server_section(ui, s, st, highlight),
+        ProviderKind::Apple => {
+            caption(ui, "APPLE INTELLIGENCE");
+            card(ui, false, |ui| {
+                Rows::new(highlight).row(
+                    ui,
+                    "Status",
+                    help_rich("Apple's on-device model, on Macs with Apple Intelligence"),
+                    200.0,
+                    |ui| {
+                        ui.label(help_rich("Not available yet"));
+                    },
+                );
+            });
+        }
+        cloud => cloud_section(ui, cloud, s, usage, st, highlight),
+    }
+
+    caption(ui, "WHEN TO ASK");
+    let delay_help = match kind {
+        ProviderKind::LocalServer => {
+            "Pause after typing before asking. 200 ms suits a model on this Mac"
+        }
+        k if k.is_cloud() => {
+            "Pause after typing before asking. Cloud answers take longer, so 650 ms"
+        }
+        _ => "Pause after typing before asking. Local models answer fast, so 200 ms suits them",
+    };
+    card(ui, false, |ui| {
+        let mut rows = Rows::new(highlight);
+        rows.row(
+            ui,
+            "Automatic suggestions",
+            help_rich("Ask after a pause in typing. Off: only the trigger shortcut asks"),
+            40.0,
+            |ui| {
+                toggle(ui, &mut s.automatic, "Automatic suggestions");
+            },
+        );
+        rows.row(ui, "Suggestion delay", help_rich(delay_help), 110.0, |ui| {
+            ui.add_sized(
+                vec2(110.0, 30.0),
+                egui::DragValue::new(&mut s.delay_ms)
+                    .range(0..=10_000)
+                    .speed(10)
+                    .suffix(" ms"),
+            );
+        });
+        rows.row(
+            ui,
+            "Trigger shortcut",
+            help_rich("Asks for a suggestion straight away"),
+            140.0,
+            |ui| {
+                widgets::shortcut_recorder(ui, &mut s.trigger_shortcut, "suggestion_trigger");
+            },
+        );
+        rows.row(
+            ui,
+            "Lines before / after the caret",
+            help_rich("Code sent around the caret. The file's package and imports always go too"),
+            140.0,
+            |ui| {
+                // Right to left: after, then before.
+                for (lines, name) in [
+                    (&mut s.lines_after, "Lines after the caret"),
+                    (&mut s.lines_before, "Lines before the caret"),
+                ] {
+                    ui.add_sized(
+                        vec2(56.0, 30.0),
+                        egui::DragValue::new(lines).range(0..=1_000).speed(1),
+                    )
+                    .on_hover_text(name);
+                }
+            },
+        );
+    });
+    ui.add_space(24.0);
+}
+
+fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highlight>) {
+    use crate::suggestions::catalog;
+    let c = theme::c();
+    let status = s.missing().map(|m| {
+        m.trim_end_matches(" in Settings › Code Suggestions")
+            .to_owned()
+    });
+    let local = &mut s.local;
+    caption(ui, "MODEL ON THIS MAC");
+    card(ui, true, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for p in &catalog::CATALOG {
+            let selected = local.model == p.id;
+            let going = catalog::progress(p.id).filter(|d| !d.finished);
+            let installed = catalog::is_installed(p);
+            let error = catalog::progress(p.id).and_then(|d| d.error);
+            let title = format!("{} · {}", p.tier, p.title);
+            let (response, inner) = list_row(ui, 66.0, selected, &title);
+            let mut ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(inner.with_min_x(inner.left() + 30.0))
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
+            // The buttons on the right first, so the words get what's left.
+            let right = ui
+                .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if installed {
+                        if button(ui, "Remove").clicked() {
+                            let _ = catalog::remove(p);
+                            catalog::forget(p.id);
+                        }
+                        ui.label(
+                            RichText::new(format!("{} Downloaded", icon::CHECK))
+                                .font(mono(HELP_SIZE))
+                                .color(c.green),
+                        );
+                    } else if going.is_some() {
+                        if button(ui, "Cancel").clicked() {
+                            catalog::cancel(p.id);
+                        }
+                    } else if button(ui, "Download").clicked() {
+                        local.model = p.id.to_owned();
+                        catalog::start(p, ui.ctx().clone());
+                    }
+                })
+                .response
+                .rect;
+            let words = egui::Rect::from_min_max(
+                inner.left_top() + vec2(30.0, 0.0),
+                egui::pos2(right.left() - 14.0, inner.bottom()),
+            );
+            let mut w = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(words)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            w.spacing_mut().item_spacing.y = 6.0;
+            w.add(
+                egui::Label::new(job(&[
+                    (p.tier, LABEL_SIZE, c.text),
+                    (&format!(" · {}", p.title), LABEL_SIZE, c.text_dim),
+                ]))
+                .selectable(false)
+                .truncate(),
+            );
+            let about = if let Some(d) = &going {
+                let share = d.done as f32 / d.total.max(1) as f32;
+                let (bar, _) =
+                    w.allocate_exact_size(vec2(w.available_width(), 6.0), Sense::hover());
+                w.painter()
+                    .rect_filled(bar, CornerRadius::same(3), c.control);
+                let mut done = bar;
+                done.set_width(bar.width() * share);
+                w.painter()
+                    .rect_filled(done, CornerRadius::same(3), c.accent);
+                help_rich(&format!(
+                    "Downloading from Hugging Face · {} of {} · checked with SHA-256 when done",
+                    gigabytes(d.done),
+                    gigabytes(d.total)
+                ))
+            } else if let Some(error) = error {
+                RichText::new(error).font(mono(HELP_SIZE)).color(c.orange)
+            } else {
+                help_rich(&format!(
+                    "{} · {} on disk · about {} memory · Apache 2.0",
+                    p.about,
+                    gigabytes(p.size),
+                    gigabytes(p.memory)
+                ))
+            };
+            w.add(egui::Label::new(about).selectable(false).truncate());
+            if response.clicked() {
+                local.model = p.id.to_owned();
+            }
+        }
+        // Your own file.
+        let selected = local.model == "custom";
+        let (response, inner) = list_row(ui, 66.0, selected, "Custom · a GGUF file on disk");
+        let mut row = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(inner.with_min_x(inner.left() + 30.0))
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        if button(&mut row, "Choose File…").clicked()
+            && let Some(file) = rfd::FileDialog::new()
+                .add_filter("GGUF model", &["gguf"])
+                .pick_file()
+        {
+            local.custom_path = file.display().to_string();
+            local.model = "custom".into();
+        }
+        let right = row.min_rect().left();
+        let mut w = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_max(
+                    inner.left_top() + vec2(30.0, 0.0),
+                    egui::pos2(right - 14.0, inner.bottom()),
+                ))
+                .layout(Layout::top_down(Align::Min)),
+        );
+        w.spacing_mut().item_spacing.y = 6.0;
+        w.add(
+            egui::Label::new(job(&[
+                ("Custom", LABEL_SIZE, c.text),
+                (" · a GGUF file on disk", LABEL_SIZE, c.text_dim),
+            ]))
+            .selectable(false),
+        );
+        let custom = if local.custom_path.is_empty() {
+            "Not checked against a known hash: use one you trust".to_owned()
+        } else {
+            format!("{} · not checked against a known hash", local.custom_path)
+        };
+        w.add(
+            egui::Label::new(help_rich(&custom))
+                .selectable(false)
+                .truncate(),
+        );
+        if response.clicked() {
+            local.model = "custom".into();
+        }
+    });
+    // Storage and status: two quiet lines under the card.
+    ui.add_space(10.0);
+    super::flash_row(ui, "Storage", highlight, |ui| {
+        let Some(dir) = catalog::dir() else { return };
+        let shown = match std::env::var_os("HOME") {
+            Some(home) => dir
+                .strip_prefix(&home)
+                .map_or(dir.display().to_string(), |rest| {
+                    format!("~/{}", rest.display())
+                }),
+            None => dir.display().to_string(),
+        };
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::Label::new(help_rich(&format!(
+                    "Models use {} in {shown}",
+                    gigabytes(catalog::used_bytes())
+                )))
+                .selectable(false),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let link = egui::Button::new(
+                    RichText::new("Show in Finder")
+                        .font(mono(HELP_SIZE))
+                        .color(c.accent),
+                )
+                .frame(false);
+                if ui.add(link).clicked() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    crate::app::reveal(&dir);
+                }
+            });
+        });
+    });
+    ui.add_space(8.0);
+    super::flash_row(ui, "Status", highlight, |ui| {
+        let (colour, text) = match &status {
+            None => (c.green, "Ready · runs on Metal".to_owned()),
+            Some(need) => (c.orange, need.clone()),
+        };
+        let text_colour = if status.is_none() {
+            c.text_dim
+        } else {
+            c.orange
+        };
+        ui.add(
+            egui::Label::new(job(&[
+                ("● ", HELP_SIZE, colour),
+                (&text, HELP_SIZE, text_colour),
+            ]))
+            .selectable(false),
+        );
+    });
+}
+
+fn server_section(
+    ui: &mut Ui,
+    s: &mut Suggestions,
+    st: &mut State,
+    highlight: &mut Option<Highlight>,
+) {
+    let c = theme::c();
+    let found = &mut st.server;
+    let mut wanted = Server {
+        model: String::new(),
+        ..s.server.clone()
+    };
+    wanted.address = wanted.address();
+    if let Some(rx) = &found.pending
+        && let Ok(result) = rx.try_recv()
+    {
+        found.found = Some(result);
+        found.pending = None;
+    }
+    let title = s.server.kind.title();
+    let status: egui::WidgetText = match &found.found {
+        Some(Ok(f)) => {
+            let n = f.models.len();
+            let models = if n == 1 {
+                "1 model".to_owned()
+            } else {
+                format!("{n} models")
+            };
+            job(&[
+                ("● ", HELP_SIZE, c.green),
+                (
+                    &format!("{title} is running · {models}"),
+                    HELP_SIZE,
+                    c.green,
+                ),
+            ])
+            .into()
+        }
+        Some(Err(e)) => job(&[("● ", HELP_SIZE, c.orange), (e, HELP_SIZE, c.orange)]).into(),
+        None => help_rich(&format!("Looking for {title}…")).into(),
+    };
+    caption(ui, "LOCAL SERVER");
+    card(ui, false, |ui| {
+        let mut rows = Rows::new(highlight);
+        let kind = &mut s.server.kind;
+        rows.row(
+            ui,
+            "Server",
+            help_rich("No API key: it only listens on this Mac"),
+            220.0,
+            |ui| {
+                Frame::new()
+                    .fill(c.window_bg)
+                    .corner_radius(7)
+                    .inner_margin(Margin::same(3))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            // The column lays out right to left: Ollama ends up first.
+                            for k in [ServerKind::LmStudio, ServerKind::Ollama] {
+                                if widgets::pill(ui, k.title(), *kind == k).clicked() {
+                                    *kind = k;
+                                }
+                            }
+                        });
+                    });
+            },
+        );
+        let hint = s.server.kind.default_address();
+        let address = &mut s.server.address;
+        rows.row(ui, "Address", status, 260.0, |ui| {
+            ui.add_sized(
+                vec2(260.0, 30.0),
+                egui::TextEdit::singleline(address)
+                    .hint_text(hint)
+                    .font(mono(13.0))
+                    .margin(Margin::symmetric(10, 7)),
+            );
+        });
+    });
+    // MODEL, with Refresh at the end of the caption.
+    ui.add_space(22.0);
+    let refresh = ui
+        .horizontal(|ui| {
+            ui.add(egui::Label::new(caption_job("MODEL", c.text_dim)).selectable(false));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                button(ui, "Refresh").clicked()
+            })
+            .inner
+        })
+        .inner;
+    ui.add_space(8.0);
+    let model = &mut s.server.model;
+    card(ui, true, |ui| match &found.found {
+        Some(Ok(f)) if !f.models.is_empty() => {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for m in &f.models {
+                let selected = *model == m.name;
+                let (response, inner) = list_row(ui, 42.0, selected, &m.name);
+                let mut row = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(
+                            inner
+                                .with_min_x(inner.left() + 30.0)
+                                .expand2(vec2(0.0, 4.0)),
+                        )
+                        .layout(Layout::right_to_left(Align::Center)),
+                );
+                row.spacing_mut().item_spacing.x = 14.0;
+                let size = m.size.map(gigabytes).unwrap_or_default();
+                row.add_sized(
+                    vec2(70.0, 18.0),
+                    egui::Label::new(help_rich(&size)).selectable(false),
+                );
+                let (tag, fill, text) = if m.fim {
+                    ("FIM", theme::mix(c.group_bg, c.green, 0.15), c.green)
+                } else {
+                    ("chat only", c.control, c.label)
+                };
+                Frame::new()
+                    .fill(fill)
+                    .corner_radius(5)
+                    .inner_margin(Margin::symmetric(8, 2))
+                    .show(&mut row, |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(tag).font(mono(HELP_SIZE)).color(text))
+                                .selectable(false),
+                        );
+                    });
+                row.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&m.name).font(mono(LABEL_SIZE)).color(c.text),
+                        )
+                        .selectable(false)
+                        .truncate(),
+                    );
+                });
+                if response.clicked() {
+                    *model = m.name.clone();
+                }
+            }
+        }
+        Some(Ok(_)) => {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                ui.label(help_rich("No models yet"));
+            });
+            ui.add_space(6.0);
+        }
+        _ => {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                ui.label(help_rich("Models show here once the server answers"));
+            });
+            ui.add_space(6.0);
+        }
+    });
+    let more = match s.server.kind {
+        ServerKind::Ollama => job(&[
+            (
+                "Models that fill in the middle (FIM) suggest better and come first. Missing one? Run ",
+                HELP_SIZE,
+                c.text_dim,
+            ),
+            ("ollama pull qwen2.5-coder:1.5b", HELP_SIZE, c.text),
+        ]),
+        ServerKind::LmStudio => job(&[(
+            "Models that fill in the middle (FIM) suggest better and come first. Missing one? Load it in LM Studio",
+            HELP_SIZE,
+            c.text_dim,
+        )]),
+    };
+    ui.add_space(8.0);
+    ui.add(egui::Label::new(more).wrap().selectable(false));
+    if refresh || found.asked.as_ref() != Some(&wanted) {
+        found.asked = Some(wanted.clone());
+        found.found = None;
+        found.pending = Some(crate::suggestions::server::detect(wanted, ui.ctx().clone()));
+    }
+}
+
+fn cloud_section(
+    ui: &mut Ui,
+    kind: ProviderKind,
+    s: &mut Suggestions,
+    usage: &mut SuggestionUsage,
+    st: &mut State,
+    highlight: &mut Option<Highlight>,
+) {
+    let query = query(s, kind);
+    let (name, who) = match kind {
+        ProviderKind::Chat => ("OPENAI-COMPATIBLE", "your provider"),
+        ProviderKind::Fim => ("FIM ENDPOINT", "your provider"),
+        ProviderKind::Anthropic => ("ANTHROPIC", "Anthropic"),
+        _ => ("GOOGLE", "Google"),
+    };
+    caption(ui, name);
+    card(ui, false, |ui| {
+        let mut rows = Rows::new(highlight);
+        let field = |ui: &mut Ui, text: &mut String, hint: &str, password: bool| {
+            ui.add_sized(
+                vec2(260.0, 30.0),
+                egui::TextEdit::singleline(text)
+                    .hint_text(hint)
+                    .password(password)
+                    .font(mono(13.0))
+                    .margin(Margin::symmetric(10, 7)),
+            );
+        };
+        let (endpoint, key, model) = match kind {
+            ProviderKind::Chat => (Some(&mut s.endpoint), &mut s.api_key, &mut s.model),
+            ProviderKind::Fim => (
+                Some(&mut s.fim.endpoint),
+                &mut s.fim.api_key,
+                &mut s.fim.model,
+            ),
+            ProviderKind::Anthropic => (None, &mut s.anthropic.api_key, &mut s.anthropic.model),
+            _ => (None, &mut s.google.api_key, &mut s.google.model),
+        };
+        if let Some(endpoint) = endpoint {
+            let (help, hint) = if kind == ProviderKind::Fim {
+                (
+                    "Base URL including /v1, or the full …/completions URL",
+                    "https://codestral.mistral.ai/v1/fim/completions",
+                )
+            } else {
+                (
+                    "API base URL including /v1, or the full /chat/completions URL",
+                    "https://api.x.ai/v1",
+                )
+            };
+            rows.row(ui, "Endpoint", help_rich(help), 260.0, |ui| {
+                field(ui, endpoint, hint, false)
+            });
+        }
+        rows.row(
+            ui,
+            "API key",
+            help_rich("Kept only in your own settings.toml, never in the project"),
+            260.0,
+            |ui| field(ui, key, "", true),
+        );
+        let empty = if kind == ProviderKind::Anthropic {
+            crate::suggestions::anthropic::DEFAULT_MODEL
+        } else {
+            "Choose a model"
+        };
+        let models = &mut st.models;
+        rows.row(
+            ui,
+            "Model",
+            help_rich("Small, fast models suit suggestions; big ones are slower to answer"),
+            320.0,
+            |ui| {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    models.show(ui, query, model, empty);
+                });
+            },
+        );
+        if kind == ProviderKind::Fim {
+            let template = &mut s.fim.template;
+            rows.row(
+                ui,
+                "Template",
+                help_rich("How the code around the caret is laid out for the model"),
+                220.0,
+                |ui| template_picker(ui, template),
+            );
+        }
+        let total = usage.prompt_tokens + usage.completion_tokens;
+        let full = usage_text(usage);
+        rows.row(
+            ui,
+            "Tokens used",
+            help_rich(&format!(
+                "As {who} reported them, including answers that came too late to show"
+            )),
+            200.0,
+            |ui| {
+                if button(ui, "Reset")
+                    .on_hover_text("Start counting again from zero")
+                    .clicked()
+                {
+                    usage.reset();
+                }
+                ui.label(
+                    RichText::new(super::thousands(total))
+                        .font(mono(13.0))
+                        .color(theme::c().text),
+                )
+                .on_hover_text(full);
+            },
+        );
+    });
+}
+
 /// "986 MB", "4.7 GB".
 pub(super) fn gigabytes(bytes: u64) -> String {
     let gb = bytes as f64 / 1e9;
@@ -626,34 +1712,68 @@ pub(super) fn after(ctx: &egui::Context, st: &mut State, s: &mut Suggestions) {
     let mut trial = s.clone();
     trial.choose(k);
     let host = trial.sends_to().unwrap_or_else(|| k.title().to_owned());
-    egui::Modal::new(egui::Id::unique("send_code_to_cloud")).show(ctx, |ui| {
-        ui.set_max_width(440.0);
-        ui.label(RichText::new(format!("Send your code to {}?", k.title())).heading());
-        ui.add_space(8.0);
-        let now = if current.is_cloud() {
-            format!("Until now suggestions came from {}.", current.title())
-        } else {
-            "Until now suggestions ran on this Mac.".to_owned()
-        };
-        ui.label(format!(
-            "{now} With {}, the code around your caret goes to {host} as you type.",
-            k.title()
-        ));
-        ui.add_space(4.0);
-        ui.label(theme::help(
-            ".env files, keys and lines that set a secret are still never sent. \
-             You won't be asked again.",
-        ));
-        ui.add_space(12.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(format!("Use {}", k.title())).clicked() {
-                answer = Some(true);
-            }
-            if ui.button(format!("Keep {}", current.title())).clicked() {
-                answer = Some(false);
-            }
+    let c = theme::c();
+    let frame = Frame::new()
+        .fill(c.group_bg)
+        .stroke(Stroke::new(1.0, c.control_edge))
+        .corner_radius(12)
+        .inner_margin(Margin::same(24));
+    egui::Modal::new(egui::Id::unique("send_code_to_cloud"))
+        .frame(frame)
+        .backdrop_color(Color32::from_black_alpha(140))
+        .show(ctx, |ui| {
+            ui.set_width(412.0);
+            ui.spacing_mut().item_spacing.y = 14.0;
+            ui.label(
+                RichText::new(format!("Send your code to {}?", k.title()))
+                    .font(mono(17.0))
+                    .strong()
+                    .color(c.text),
+            );
+            let now = if current.is_cloud() {
+                format!("Until now suggestions came from {}.", current.title())
+            } else {
+                "Until now suggestions ran on this Mac.".to_owned()
+            };
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(
+                        "{now} With {}, the code around your caret goes to {host} as you type.",
+                        k.title()
+                    ))
+                    .font(mono(13.0))
+                    .color(c.label),
+                )
+                .wrap(),
+            );
+            ui.add(
+                egui::Label::new(help_rich(
+                    ".env files, keys and lines that set a secret are still never sent. \
+                     You won't be asked again.",
+                ))
+                .wrap(),
+            );
+            ui.add_space(6.0 - 14.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let primary = egui::Button::new(
+                    RichText::new(format!("Use {}", k.title()))
+                        .font(mono(13.0))
+                        .strong()
+                        .color(c.window_bg),
+                )
+                .fill(c.accent)
+                .stroke(Stroke::NONE)
+                .corner_radius(6)
+                .min_size(vec2(0.0, 30.0));
+                if ui.add(primary).clicked() {
+                    answer = Some(true);
+                }
+                if button(ui, &format!("Keep {}", current.title())).clicked() {
+                    answer = Some(false);
+                }
+            });
         });
-    });
     match answer {
         Some(true) => {
             s.cloud_ok = true;
