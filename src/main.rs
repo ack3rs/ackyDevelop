@@ -72,7 +72,11 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "ackyDevelop",
         options,
-        Box::new(|cc| Ok(Box::new(app::AckyDevelop::new(&cc.egui_ctx, folder)))),
+        Box::new(|cc| {
+            #[cfg(target_os = "macos")]
+            menu::remember_root(cc);
+            Ok(Box::new(app::AckyDevelop::new(&cc.egui_ctx, folder)))
+        }),
     )
 }
 

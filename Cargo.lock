@@ -143,6 +143,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-user-notifications 0.3.2",
  "portable-pty",
+ "raw-window-handle",
  "regex",
  "reqwest",
  "rfd",

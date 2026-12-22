@@ -45,6 +45,7 @@ rustix = { version = "1", features = ["fs", "process"] }
 block2 = "0.6"
 muda = "0.22"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSEvent", "NSResponder", "NSScreen", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSEvent", "NSResponder", "NSScreen", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", features = ["NSBundle", "NSString", "NSError", "NSDictionary", "NSUserDefaults", "NSValue"] }
+raw-window-handle = "0.6"
 objc2-user-notifications = { version = "0.3", features = ["UNUserNotificationCenter", "UNNotificationRequest", "UNNotificationContent", "UNNotificationTrigger", "UNNotificationSettings", "block2"] }

@@ -255,6 +255,26 @@ mod mac {
         });
     }
 
+    /// The root window, from the handle eframe made it with (#28): not just
+    /// whichever window AppKit lists first.
+    pub fn remember_root(handle: &impl raw_window_handle::HasWindowHandle) {
+        use raw_window_handle::RawWindowHandle;
+        if objc2::MainThreadMarker::new().is_none() {
+            return;
+        }
+        let Ok(handle) = handle.window_handle() else {
+            return;
+        };
+        if let RawWindowHandle::AppKit(appkit) = handle.as_raw() {
+            let view = appkit.ns_view.as_ptr().cast::<objc2_app_kit::NSView>();
+            // SAFETY: on the main thread, eframe's view for the root window,
+            // alive while the app is.
+            if let Some(view) = unsafe { view.as_ref() } {
+                ROOT.set(view.window());
+            }
+        }
+    }
+
     /// The root window holds a window again: seen, and in the Window menu.
     pub fn root_shown() {
         with_root(|w| {
@@ -288,8 +308,11 @@ mod mac {
             // Picks arrive between frames; wake the app for each.
             let (tx, events) = std::sync::mpsc::channel();
             let wake = ctx.clone();
-            // Only the root window exists yet.
-            if let Some(mtm) = objc2::MainThreadMarker::new() {
+            // Known from eframe's handle (`remember_root`); if not, it's the
+            // only window there is yet.
+            if let Some(mtm) = objc2::MainThreadMarker::new()
+                && ROOT.with_borrow(Option::is_none)
+            {
                 let windows = objc2_app_kit::NSApplication::sharedApplication(mtm).windows();
                 ROOT.set(windows.firstObject());
             }
@@ -478,7 +501,7 @@ mod mac {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::{MenuBar, root_shown};
+pub use mac::{MenuBar, remember_root, root_shown};
 
 #[cfg(not(target_os = "macos"))]
 pub fn root_shown() {}
