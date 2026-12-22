@@ -485,17 +485,18 @@ fn visuals(c: &Colours) -> egui::Visuals {
     w.noninteractive.fg_stroke = Stroke::new(1.0, c.text);
     w.noninteractive.corner_radius = radius;
 
-    // Buttons are filled, and their edge is the same colour; fields have a
-    // dark fill, where it shows.
+    // Buttons are filled and rounded, with a faint outline a shade lighter
+    // than their fill (the Projects page design); fields have a dark fill.
+    let edge = mix(c.control, c.control_edge, 0.35);
     w.inactive.bg_fill = c.control;
     w.inactive.weak_bg_fill = c.control;
-    w.inactive.bg_stroke = Stroke::new(1.0, c.control);
+    w.inactive.bg_stroke = Stroke::new(1.0, edge);
     w.inactive.fg_stroke = Stroke::new(1.0, c.label);
     w.inactive.corner_radius = radius;
 
     w.hovered.bg_fill = c.control_hover;
     w.hovered.weak_bg_fill = c.control_hover;
-    w.hovered.bg_stroke = Stroke::new(1.0, c.control_hover);
+    w.hovered.bg_stroke = Stroke::new(1.0, mix(c.control_hover, c.control_edge, 0.35));
     w.hovered.fg_stroke = Stroke::new(1.0, c.text);
     w.hovered.corner_radius = radius;
     w.hovered.expansion = 0.0;

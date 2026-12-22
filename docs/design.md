@@ -33,12 +33,13 @@ go from 0 (the theme's text colour) to 1 (its background).
 
 | Name | Value | What it does |
 |---|---|---|
-| `control_height` | 22 | Buttons, dropdowns and fields |
+| `control_height` | 26 | Buttons, dropdowns and fields |
 | `control_fill` | 0.89 | Button and dropdown background |
 | `control_hover` | 0.83 | The same under the pointer |
 | `control_edge` | 0.7 | Outline of dropdowns, tick boxes and fields |
-| `control_radius` | 3 | Their corners |
+| `control_radius` | 7 | Their corners: rounded, as on the Projects page design |
 | `check_size` | 14 | Tick boxes |
+| `check_radius` | 3 | Their corners: square enough not to look like radio buttons |
 
 ### Pages of settings
 

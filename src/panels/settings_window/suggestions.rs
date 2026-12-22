@@ -753,7 +753,7 @@ fn field_style(ui: &mut Ui) {
         &mut v.widgets.open,
     ] {
         w.bg_stroke = edge;
-        w.corner_radius = CornerRadius::same(6);
+        w.corner_radius = CornerRadius::same(crate::design::CONTROL_RADIUS as u8);
     }
     v.widgets.inactive.weak_bg_fill = c.window_bg;
     v.widgets.inactive.bg_fill = c.window_bg;
@@ -766,8 +766,7 @@ fn button(ui: &mut Ui, text: &str) -> egui::Response {
     ui.add(
         egui::Button::new(RichText::new(text).font(mono(13.0)).color(c.text))
             .fill(c.control)
-            .stroke(Stroke::NONE)
-            .corner_radius(6)
+            .corner_radius(crate::design::CONTROL_RADIUS as u8)
             .min_size(vec2(0.0, 28.0)),
     )
 }

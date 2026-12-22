@@ -302,7 +302,7 @@ pub fn check(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     };
     painter.rect(
         square,
-        CornerRadius::same(design::CONTROL_RADIUS as u8),
+        CornerRadius::same(design::CHECK_RADIUS as u8),
         c.control,
         Stroke::new(1.0, edge),
         StrokeKind::Inside,

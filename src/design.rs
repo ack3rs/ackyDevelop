@@ -83,6 +83,7 @@ numbers! {
     CONTROL_EDGE = "control_edge"
     CONTROL_RADIUS = "control_radius"
     CHECK_SIZE = "check_size"
+    CHECK_RADIUS = "check_radius"
     SETTINGS_WIDTH = "settings_width"
     SETTINGS_HEIGHT = "settings_height"
     SETTINGS_SIDEBAR = "settings_sidebar"
