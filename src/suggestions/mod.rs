@@ -6,6 +6,7 @@ use std::sync::mpsc::{self, Receiver};
 use tokio::sync::watch;
 
 pub mod anthropic;
+pub mod apple;
 pub mod catalog;
 mod chat;
 pub mod fim;
