@@ -15,6 +15,8 @@ pub mod local;
 pub mod provider;
 pub mod server;
 #[cfg(test)]
+mod bench;
+#[cfg(test)]
 use chat::count_usage;
 use provider::Provider;
 
