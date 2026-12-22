@@ -651,11 +651,18 @@ fn second_project(name: &str) -> PathBuf {
 
 fn edit_active(ws: &mut Workspace) {
     let id = ws.editor.active_doc().unwrap().id;
-    ws.editor.doc_mut(id).unwrap().text.insert_str(0, "// edited\n");
+    ws.editor
+        .doc_mut(id)
+        .unwrap()
+        .text
+        .insert_str(0, "// edited\n");
 }
 
 fn title_of(dir: &Path) -> String {
-    format!("{} — ackyDevelop", dir.file_name().unwrap().to_string_lossy())
+    format!(
+        "{} — ackyDevelop",
+        dir.file_name().unwrap().to_string_lossy()
+    )
 }
 
 impl Harness {
@@ -663,7 +670,8 @@ impl Harness {
     /// being drawn (the main one, between frames).
     fn open_project(&mut self, dir: &Path) {
         let ctx = self.ctx.clone();
-        self.app.handle(&ctx, Action::OpenProject(dir.to_path_buf()));
+        self.app
+            .handle(&ctx, Action::OpenProject(dir.to_path_buf()));
         for _ in 0..3 {
             self.frame(vec![]);
         }
@@ -685,7 +693,11 @@ fn open_recent_from_a_project_opens_a_new_window() {
     h.open_project(&other);
     assert!(titles().contains(&title_of(&other)), "{:?}", titles());
     let dir = h.dir.clone();
-    assert_eq!(h.ws().project.path, dir, "the first window keeps its project");
+    assert_eq!(
+        h.ws().project.path,
+        dir,
+        "the first window keeps its project"
+    );
     assert_eq!(h.other_ws(0).project.path, other);
 }
 
@@ -711,7 +723,11 @@ fn new_window_opens_a_welcome_window() {
     let mut h = Harness::windowed("mw-new", &[]);
     h.menu(Cmd::NewWindow);
     h.frame(vec![]);
-    assert!(titles().contains(&"ackyDevelop".to_owned()), "{:?}", titles());
+    assert!(
+        titles().contains(&"ackyDevelop".to_owned()),
+        "{:?}",
+        titles()
+    );
     assert!(matches!(h.app.others[0].screen, Screen::Welcome(_)));
     let dir = h.dir.clone();
     assert_eq!(h.ws().project.path, dir, "the first window is unchanged");
@@ -723,7 +739,9 @@ fn from_welcome_a_project_opens_in_the_same_window() {
     h.menu(Cmd::NewWindow);
     h.frame(vec![]);
     let other = second_project("mw-welcome-b");
-    h.app.others[0].actions.push(Action::OpenProject(other.clone()));
+    h.app.others[0]
+        .actions
+        .push(Action::OpenProject(other.clone()));
     for _ in 0..3 {
         h.frame(vec![]);
     }
@@ -745,7 +763,11 @@ fn commands_act_on_the_focused_window_only() {
     h.menu(Cmd::Save);
     h.frame(vec![]);
     assert_eq!(fs::read_to_string(&b).unwrap(), "// edited\npackage main\n");
-    assert_eq!(fs::read_to_string(&a).unwrap(), "package main\n", "not the other window's");
+    assert_eq!(
+        fs::read_to_string(&a).unwrap(),
+        "package main\n",
+        "not the other window's"
+    );
 }
 
 #[test]
@@ -793,7 +815,10 @@ fn close_window_from_the_menu_asks_about_that_windows_unsaved_changes() {
     h.frame(vec![]);
     assert!(h.app.others.is_empty());
     assert!(h.app.root_open);
-    assert_eq!(fs::read_to_string(other.join("main.go")).unwrap(), "package main\n");
+    assert_eq!(
+        fs::read_to_string(other.join("main.go")).unwrap(),
+        "package main\n"
+    );
 }
 
 #[test]
@@ -807,11 +832,18 @@ fn closing_the_root_window_hides_it_and_the_app_keeps_running() {
     h.frame(vec![]);
     assert!(!h.app.root_open);
     assert!(!h.commands.contains(&ViewportCommand::Close));
-    assert!(titles().contains(&title_of(&other)), "the other window stays");
+    assert!(
+        titles().contains(&title_of(&other)),
+        "the other window stays"
+    );
     // A new window fills the root's place rather than making another.
     h.focus(Some(&title_of(&other)));
     h.menu(Cmd::NewWindow);
-    assert!(h.commands.contains(&ViewportCommand::Visible(true)), "{:?}", h.commands);
+    assert!(
+        h.commands.contains(&ViewportCommand::Visible(true)),
+        "{:?}",
+        h.commands
+    );
     h.frame(vec![]);
     assert!(h.app.root_open);
     assert_eq!(h.app.others.len(), 1);
@@ -823,7 +855,11 @@ fn closing_the_last_window_leaves_the_app_running_with_no_windows() {
     let mut h = Harness::windowed("mw-last", &[]);
     h.run(vec![], true);
     assert!(h.commands.contains(&ViewportCommand::CancelClose));
-    assert!(h.commands.contains(&ViewportCommand::Visible(false)), "{:?}", h.commands);
+    assert!(
+        h.commands.contains(&ViewportCommand::Visible(false)),
+        "{:?}",
+        h.commands
+    );
     h.frame(vec![]);
     assert!(!h.app.root_open);
     assert!(!h.app.allow_close);
@@ -872,7 +908,10 @@ fn quit_with_two_windows_closes_the_app_once_both_are_answered() {
     h.window_click(&title_of(&other), "Save All");
     h.frame(vec![]);
     assert!(h.app.allow_close);
-    assert_eq!(fs::read_to_string(other.join("main.go")).unwrap(), "// edited\npackage main\n");
+    assert_eq!(
+        fs::read_to_string(other.join("main.go")).unwrap(),
+        "// edited\npackage main\n"
+    );
 }
 
 #[test]
@@ -919,7 +958,11 @@ fn wakes_only_when_no_window_is_visible() {
 fn with_no_windows_new_window_from_the_menu_brings_one_back() {
     let mut h = no_windows("mw-none-new");
     h.menu(Cmd::NewWindow);
-    assert!(h.commands.contains(&ViewportCommand::Visible(true)), "{:?}", h.commands);
+    assert!(
+        h.commands.contains(&ViewportCommand::Visible(true)),
+        "{:?}",
+        h.commands
+    );
     h.frame(vec![]);
     assert!(h.app.root_open);
     assert!(h.app.others.is_empty(), "one window, not two");
@@ -949,8 +992,16 @@ fn with_no_windows_open_shows_a_window_for_the_folder_dialog() {
 fn with_no_windows_settings_opens_and_no_empty_window_shows() {
     let mut h = no_windows("mw-none-settings");
     h.menu(Cmd::Settings);
-    assert!(!h.commands.contains(&ViewportCommand::Visible(true)), "{:?}", h.commands);
-    assert!(h.commands.contains(&ViewportCommand::Visible(false)), "{:?}", h.commands);
+    assert!(
+        !h.commands.contains(&ViewportCommand::Visible(true)),
+        "{:?}",
+        h.commands
+    );
+    assert!(
+        h.commands.contains(&ViewportCommand::Visible(false)),
+        "{:?}",
+        h.commands
+    );
     h.frame(vec![]);
     assert!(!h.app.root_open);
     assert!(h.app.settings_ui.open);
@@ -982,7 +1033,10 @@ fn a_window_that_reuses_the_root_slot_takes_its_own_title() {
 
 #[test]
 fn only_a_platform_with_a_menu_bar_runs_on_with_no_windows() {
-    assert_eq!(crate::menu::runs_without_windows(), cfg!(target_os = "macos"));
+    assert_eq!(
+        crate::menu::runs_without_windows(),
+        cfg!(target_os = "macos")
+    );
 }
 
 // ---- one MCP server for every window (#28) ----------------------------------

@@ -908,10 +908,7 @@ a.link > .icon::before { content: \".not-a-class\"; }
             assert_eq!(names(&s, Kind::Template), [name], "{file}");
             assert_eq!(s[0].line, 0);
         }
-        let s = scan_file(
-            Path::new("layout.gohtml"),
-            "{{define \"card\"}}{{end}}\n",
-        );
+        let s = scan_file(Path::new("layout.gohtml"), "{{define \"card\"}}{{end}}\n");
         assert_eq!(names(&s, Kind::Template), ["layout.gohtml", "card"]);
         for file in ["main.go", "site.css"] {
             let s = scan_file(Path::new(file), "{{define \"card\"}}{{end}}");
