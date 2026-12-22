@@ -247,7 +247,9 @@ Turn on Settings › Code Suggestions for dim previews after a pause in
 typing, or on an optional shortcut. Tab accepts and Esc dismisses.
 [Choose one provider](suggestions.md): **On this Mac** (the default) runs a
 small coding model here on the GPU, downloaded once and checked against
-its SHA-256; **Ollama / LM Studio** uses a model server you run; cloud
+its SHA-256; **Apple Intelligence** uses Apple's on-device model through
+the `fm` tool macOS ships; **Ollama / LM Studio** uses a model server you
+run; cloud
 providers (OpenAI-compatible, FIM endpoints, Anthropic, Google) send
 nearby code to them, and ackyDevelop asks before the first. Keys stay in
 your global settings file.
@@ -325,7 +327,8 @@ it isn't on your PATH or in `~/go/bin`). It gives:
 - **AI prompts**: right-click › **AI** lists your prompts, set up in
   Settings › **AI Prompts**, using the Code Suggestions provider (greyed out
   until Code Suggestions is on with a provider that can chat:
-  OpenAI-compatible, Anthropic, Google or Ollama / LM Studio). Each prompt has
+  OpenAI-compatible, Anthropic, Google, Ollama / LM Studio or Apple
+  Intelligence). Each prompt has
   a title, a description shown on hover, and the prompt itself, and says:
   - what it **works on**: the function you clicked in, the selection, or
     the whole file;

@@ -156,12 +156,91 @@ Reply:
 print(i)";
 
 /// One suggestion from Apple's model.
+///
+/// Streamed, and read only to the end of the first line: `fm serve`
+/// ignores `max_tokens`, and the model often writes many lines (seconds
+/// each) when only one is shown. Hanging up stops the rest being written.
 pub async fn complete(client: &reqwest::Client, r: &super::Request) -> Result<String, String> {
     let remote = remote()?;
-    let text =
-        super::chat::chat_text(client, &remote, SYSTEM_PROMPT, &prompt(r), 64 * 1024).await?;
+    let url = super::chat::endpoint(&remote.endpoint)?;
+    let body = serde_json::json!({"model":remote.model,"stream":true,"messages":[
+        {"role":"system","content":SYSTEM_PROMPT},
+        {"role":"user","content":prompt(r)}
+    ]});
+    let mut response = client.post(url).json(&body).send().await.map_err(|e| {
+        if e.is_timeout() {
+            "Suggestion request timed out"
+        } else {
+            "Could not reach Apple Intelligence"
+        }
+        .to_owned()
+    })?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Apple Intelligence returned HTTP {}",
+            response.status().as_u16()
+        ));
+    }
+    let mut lines = FirstLine::default();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Could not read Apple Intelligence's answer")?
+    {
+        if lines.feed(&String::from_utf8_lossy(&chunk)) {
+            break;
+        }
+    }
+    drop(response);
     let line = r.before.rsplit('\n').next().unwrap_or("");
-    Ok(trim_repeat(line, &super::clean(&text)).to_owned())
+    Ok(trim_repeat(
+        line,
+        &super::clean(lines.text.trim_start_matches(['\n', '\r'])),
+    )
+    .to_owned())
+}
+
+/// A streamed chat answer, read until its first line is whole.
+#[derive(Default)]
+struct FirstLine {
+    /// Bytes of an event not yet ended by a newline.
+    pending: String,
+    /// The answer so far.
+    text: String,
+}
+
+impl FirstLine {
+    /// Take more of the stream; true once the first line is whole, the
+    /// answer is done, or it's longer than any suggestion shown.
+    fn feed(&mut self, data: &str) -> bool {
+        self.pending.push_str(data);
+        while let Some(end) = self.pending.find('\n') {
+            let line: String = self.pending.drain(..=end).collect();
+            let Some(event) = line.trim().strip_prefix("data:") else {
+                continue;
+            };
+            let event = event.trim();
+            if event == "[DONE]" {
+                return true;
+            }
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(event) else {
+                continue;
+            };
+            if let Some(text) = value
+                .pointer("/choices/0/delta/content")
+                .and_then(serde_json::Value::as_str)
+            {
+                self.text.push_str(text);
+            }
+            if value
+                .pointer("/choices/0/finish_reason")
+                .is_some_and(|f| !f.is_null())
+            {
+                return true;
+            }
+        }
+        self.text.trim_start().contains('\n') || self.text.len() > 300
+    }
 }
 
 /// The file as the model reads it: the header (when it isn't already in
@@ -376,6 +455,60 @@ mod tests {
         assert_eq!(trim_repeat("\treturn u.", "Age >= 18"), "Age >= 18");
         assert_eq!(trim_repeat("\t\t", "total += n"), "total += n");
         assert_eq!(trim_repeat("x := ma", "max(a, b)"), "max(a, b)");
+    }
+
+    fn event(text: &str) -> String {
+        let delta = serde_json::json!({"choices":[{"index":0,"delta":{"content":text}}]});
+        format!("data: {delta}\n\n")
+    }
+
+    #[test]
+    fn a_streamed_answer_is_read_to_the_end_of_its_first_line() {
+        let mut lines = FirstLine::default();
+        let role = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n";
+        assert!(!lines.feed(role));
+        // Events can arrive split anywhere.
+        let first = event("total ");
+        let (a, b) = first.split_at(9);
+        assert!(!lines.feed(a));
+        assert!(!lines.feed(b));
+        assert!(lines.feed(&event("+= n\n\treturn total\n}")));
+        assert_eq!(lines.text, "total += n\n\treturn total\n}");
+    }
+
+    #[test]
+    fn leading_blank_lines_do_not_end_it_but_done_does() {
+        let mut lines = FirstLine::default();
+        assert!(!lines.feed(&event("\n\n  ")));
+        assert!(!lines.feed(&event("x")));
+        assert!(lines.feed("data: [DONE]\n\n"));
+        assert_eq!(lines.text.trim(), "x");
+    }
+
+    #[test]
+    fn a_long_line_stops_at_the_limit() {
+        let mut lines = FirstLine::default();
+        assert!(lines.feed(&event(&"a".repeat(400))));
+    }
+
+    /// The model would write a whole function here; only its first line
+    /// is waited for. Needs a Mac with Apple Intelligence.
+    #[test]
+    #[ignore]
+    fn a_long_answer_comes_back_after_its_first_line() {
+        use crate::settings::{ProviderKind, Suggestions};
+        let _one_at_a_time = REAL_FM.lock().unwrap_or_else(|e| e.into_inner());
+        let mut config = Suggestions::default();
+        config.choose(ProviderKind::Apple);
+        let before = "package main\n\nimport \"fmt\"\n\n// main prints the first 30 Fibonacci numbers, each on its own line\n// with its index, then their sum, then the largest even one.\nfunc main() {\n\t";
+        let r = super::super::tests::request("main.go", before, "\n}\n");
+        let started = Instant::now();
+        let text = super::super::tests::suggest(&config, r).expect("a suggestion");
+        let took = started.elapsed();
+        eprintln!("suggested {text:?} in {took:?}");
+        assert!(!text.trim().is_empty());
+        assert!(took < Duration::from_secs(3), "{took:?}");
+        shutdown();
     }
 
     #[test]

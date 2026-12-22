@@ -54,28 +54,30 @@ impl Service {
                 return;
             };
             runtime.block_on(async move {
-                let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
+                let client = reqwest::Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
                     .connect_timeout(std::time::Duration::from_secs(5))
-                    .timeout(std::time::Duration::from_secs(20)).build();
+                    .timeout(std::time::Duration::from_secs(20))
+                    .build();
                 let Ok(client) = client else { return };
                 let provider = Provider::from_settings(&config);
                 let mut pending = None;
                 loop {
                     if pending.is_none() {
-                        if input.changed().await.is_err() { break; }
+                        if input.changed().await.is_err() {
+                            break;
+                        }
                         pending = input.borrow_and_update().clone();
                     }
-                    let Some(request) = pending.take() else { continue };
-                    let started = std::time::Instant::now();
-                    eprintln!("suggestions: request started");
+                    let Some(request) = pending.take() else {
+                        continue;
+                    };
                     tokio::select! {
                         changed = input.changed() => {
                             if changed.is_err() { break; }
                             pending = input.borrow_and_update().clone();
-                            eprintln!("suggestions: request cancelled after {} ms",started.elapsed().as_millis());
                         }
                         result = complete(&client, &provider, &request) => {
-                            eprintln!("suggestions: request {} after {} ms",if result.is_ok(){"completed"}else{"failed"},started.elapsed().as_millis());
                             if out.send(Reply {key:request.key,result}).is_err() { break; }
                             ctx.request_repaint();
                         }
