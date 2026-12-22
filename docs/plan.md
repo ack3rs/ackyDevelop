@@ -184,7 +184,7 @@ Made on 2026-12-14 unless dated otherwise, and recorded on each issue.
 - **No Intel Macs (2026-12-17):** macOS is Apple silicon only, from the first release, because the coming AI features won't run on Intel Macs. Linux packages come later (it builds from source today); CI and releases are macOS only until then.
 - **Project View (#41):** GitHub counts from the `gh` CLI; no stored tokens.
 - **MCP (#34):** stdio bridge and local HTTP; edits, saves and runs ask; off by default.
-- **Code suggestions (#35):** any OpenAI-compatible endpoint, configured with an endpoint and key; no embedded model.
+- **Code suggestions (#35, #13):** one provider at a time. On this Mac (the default since #13) embeds llama.cpp with Metal and downloads a pinned, SHA-256-checked model on request; Ollama / LM Studio, OpenAI-compatible chat, FIM endpoints, Anthropic and Google are the others. This reverses #35's "no embedded model" (2026-12-22).
 - **`make debug` (#60, 2026-12-15):** configured only in the Makefile; program output stays in the terminal; run configurations are removed; the Debug window stays a bottom tab, which #57 can float.
 - **Order (2026-12-13):** the public launch (#19) is last and releases (#7) come just before it.
 - **Plugin Runner (#40):** save before running on a file; plugins in settings.toml and `.acky/plugins.toml`.

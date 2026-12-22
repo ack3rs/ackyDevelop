@@ -112,8 +112,12 @@ impl Provider {
         }
         match self {
             Self::Chat(remote) => chat::chat(client, remote, system, user, limit).await,
-            Self::Server(s) => chat::chat(client, &server::chat_remote(s), system, user, limit).await,
-            Self::Anthropic(remote) => anthropic::chat(client, remote, system, user, 8192, limit).await,
+            Self::Server(s) => {
+                chat::chat(client, &server::chat_remote(s), system, user, limit).await
+            }
+            Self::Anthropic(remote) => {
+                anthropic::chat(client, remote, system, user, 8192, limit).await
+            }
             Self::Google(remote) => google::chat(client, remote, system, user, 8192, limit).await,
             _ => Err(self.not_ready()),
         }
@@ -142,7 +146,11 @@ impl Provider {
                 .iter()
                 .any(|word| lower.contains(word))
         });
-        models.sort_by(|a, b| super::model_score(b).cmp(&super::model_score(a)).then(a.cmp(b)));
+        models.sort_by(|a, b| {
+            super::model_score(b)
+                .cmp(&super::model_score(a))
+                .then(a.cmp(b))
+        });
         models.dedup();
         if models.is_empty() {
             return Err("No text models were listed; enter a model ID".into());
@@ -195,8 +203,8 @@ fn local_model(local: &Local) -> Result<std::path::PathBuf, String> {
             Err(format!("Choose a GGUF file {WHERE}"))
         };
     }
-    let catalog = super::catalog::find(&local.model)
-        .ok_or_else(|| format!("Choose a model {WHERE}"))?;
+    let catalog =
+        super::catalog::find(&local.model).ok_or_else(|| format!("Choose a model {WHERE}"))?;
     match super::catalog::path(catalog) {
         Some(path) if super::catalog::is_installed(catalog) => Ok(path),
         _ => Err(format!("Download the model {WHERE}")),

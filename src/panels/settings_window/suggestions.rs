@@ -2,9 +2,7 @@
 //! splits Local from Cloud; each provider has its own group; the first
 //! switch to a cloud provider asks once.
 use super::{Control, Group, ModelPicker, Pane, Row, check, row, text_field, usage_text};
-use crate::settings::{
-    ProviderKind, Remote, Server, ServerKind, SuggestionUsage, Suggestions,
-};
+use crate::settings::{ProviderKind, Remote, Server, ServerKind, SuggestionUsage, Suggestions};
 use crate::suggestions::server::Found;
 use crate::{theme, widgets};
 use egui::{RichText, Ui, vec2};
@@ -45,7 +43,8 @@ pub(super) fn groups<'a>(
     let server_now = s.server.clone();
     // What On this Mac still needs, or None when it can run.
     let local_status = s.missing().map(|m| {
-        m.trim_end_matches(" in Settings › Code Suggestions").to_owned()
+        m.trim_end_matches(" in Settings › Code Suggestions")
+            .to_owned()
     });
     let Suggestions {
         enabled,
@@ -143,7 +142,12 @@ pub(super) fn groups<'a>(
         ProviderKind::Google => {
             banner(&mut rows);
             rows.push(key_row(&mut google.api_key));
-            rows.push(model_row(models, google_query, &mut google.model, "Choose a model"));
+            rows.push(model_row(
+                models,
+                google_query,
+                &mut google.model,
+                "Choose a model",
+            ));
             rows.push(tokens_row(usage));
             "Google"
         }
@@ -195,18 +199,12 @@ pub(super) fn groups<'a>(
                 move |ui: &mut Ui| {
                     let c = theme::c();
                     match &local_status {
-                        None => ui.label(
-                            RichText::new("● Ready · runs on Metal").color(c.green),
-                        ),
+                        None => ui.label(RichText::new("● Ready · runs on Metal").color(c.green)),
                         Some(need) => ui.label(RichText::new(format!("● {need}")).color(c.orange)),
                     };
                 },
             ));
-            rows.push(row(
-                "Storage",
-                "",
-                |ui: &mut Ui| storage(ui),
-            ));
+            rows.push(row("Storage", "", |ui: &mut Ui| storage(ui)));
             "Model on this Mac"
         }
         ProviderKind::Apple => {
@@ -359,7 +357,11 @@ fn picker(ui: &mut Ui, kind: ProviderKind, picked: &mut Option<ProviderKind>) {
     let mut job = text;
     let font = egui::TextStyle::Body.resolve(ui.style());
     job.append("● ", 0.0, egui::TextFormat::simple(font.clone(), dot(kind)));
-    job.append(kind.title(), 0.0, egui::TextFormat::simple(font.clone(), c.text));
+    job.append(
+        kind.title(),
+        0.0,
+        egui::TextFormat::simple(font.clone(), c.text),
+    );
     job.append(
         &format!("   {}", icon::CARET_DOWN),
         0.0,
@@ -513,17 +515,19 @@ fn local_models(ui: &mut Ui, local: &mut crate::settings::Local) {
                             let _ = catalog::remove(p);
                             catalog::forget(p.id);
                         }
-                        ui.label(RichText::new(format!("{} Downloaded", icon::CHECK)).color(c.green));
+                        ui.label(
+                            RichText::new(format!("{} Downloaded", icon::CHECK)).color(c.green),
+                        );
                     } else if let Some(d) = going.as_ref().filter(|d| !d.finished) {
                         if ui.small_button("Cancel").clicked() {
                             catalog::cancel(p.id);
                         }
                         let share = d.done as f32 / d.total.max(1) as f32;
-                        ui.add(egui::ProgressBar::new(share).desired_width(140.0).text(format!(
-                            "{} of {}",
-                            gigabytes(d.done),
-                            gigabytes(d.total)
-                        )));
+                        ui.add(
+                            egui::ProgressBar::new(share)
+                                .desired_width(140.0)
+                                .text(format!("{} of {}", gigabytes(d.done), gigabytes(d.total))),
+                        );
                     } else if ui.small_button("Download").clicked() {
                         local.model = p.id.to_owned();
                         catalog::start(p, ui.ctx().clone());
@@ -579,7 +583,9 @@ fn storage(ui: &mut Ui) {
     let shown = match std::env::var_os("HOME") {
         Some(home) => dir
             .strip_prefix(&home)
-            .map_or(dir.display().to_string(), |rest| format!("~/{}", rest.display())),
+            .map_or(dir.display().to_string(), |rest| {
+                format!("~/{}", rest.display())
+            }),
         None => dir.display().to_string(),
     };
     ui.label(widgets::dim(format!(

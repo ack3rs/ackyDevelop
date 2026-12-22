@@ -1,32 +1,104 @@
 # Inline code suggestions
 
-Enable **Settings › Code Suggestions** and enter an endpoint, model ID and
-API key. Suggestions start disabled. For Grok, use `https://api.x.ai/v1`
-and select a model available to your account. The dropdown loads text models
-from the endpoint. Its first entry, **Best option**, favours code-specific,
-non-reasoning and fast models by name. This is a latency-oriented heuristic.
-Use **Refresh** to reload the list or enter a custom model ID inside the dropdown. A full chat-completions URL also
-works. Leave the key empty when your own endpoint needs no authentication.
-The client uses the OpenAI-compatible chat-completions request and response
-format. Grok documents this route in its [API reference](https://api.x.ai/docs/).
+Turn on **Settings › Code Suggestions** and choose one **Provider** (#13).
+Suggestions start off. The picker groups providers by where your code goes:
 
-The key is saved only in your global `settings.toml`. The Settings field is
-masked. The file is at `~/Library/Application Support/ackyDevelop/settings.toml`
-on macOS, and `$XDG_CONFIG_HOME/ackydevelop/settings.toml` or
+**Local · stays on this Mac**
+
+- **On this Mac** (the default, #18): a small coding model that ackyDevelop
+  runs itself with llama.cpp on the GPU (Metal). No account and no network
+  once it's downloaded. Pick a model and click **Download**:
+
+  | Tier | Model | On disk | Memory |
+  | --- | --- | --- | --- |
+  | Ultra-lightweight | Qwen2.5-Coder 0.5B (Q8_0) | 531 MB | about 0.7 GB |
+  | Balanced | Qwen2.5-Coder 1.5B (Q8_0) | 1.6 GB | about 2 GB |
+  | Higher quality | Mellum 4B base (Q8_0) | 4.3 GB | about 5 GB |
+
+  Each is pinned to a Hugging Face repository, revision, file, size and
+  SHA-256 (`suggestions/catalog.rs`). Downloads go to
+  `~/Library/Application Support/ackyDevelop/models/`, resume where they
+  stopped (Download again), and a file whose SHA-256 doesn't match is
+  deleted. **Remove** deletes a model; **Show in Finder** opens the folder.
+  **Custom** runs a GGUF file of your own, which isn't checked against a
+  known hash. The model loads on the first suggestion and unloads after
+  five idle minutes. It reads up to 2,048 tokens around the caret (at most
+  256 after it), keeps what it has already read while the start of the
+  prompt is unchanged, and stops at the end of the line or 64 tokens. A
+  newer request stops the one before. All three models are Apache 2.0.
+- **Apple Intelligence**: shown greyed out, not available yet.
+- **Ollama / LM Studio** (#17): a model server you run. No key, since it
+  only listens on this Mac. **Address** is empty for the usual one
+  (`http://localhost:11434` for Ollama, `http://localhost:1234` for LM
+  Studio). Settings says whether it's running and lists its models,
+  marking those that fill in the middle (**FIM**); they're asked for the
+  code before and after the caret, and the others through chat.
+
+**Cloud · sends your code**
+
+- **OpenAI-compatible (chat)**: any chat-completions endpoint (Grok, OpenAI,
+  Groq…). Enter the base URL including `/v1`, or the full
+  `/chat/completions` URL, a key (empty when your endpoint needs none) and
+  a model. The model list's first entry, **Best option**, favours code,
+  non-reasoning and fast models by name.
+- **FIM endpoint** (#15): fill-in-the-middle `…/completions` endpoints such
+  as Codestral (`https://codestral.mistral.ai/v1/fim/completions`),
+  DeepSeek or llama-server. **Template** lays the code out for the model;
+  "From the model name" picks Qwen, StarCoder, CodeGemma, DeepSeek, Mellum
+  or Codestral from the model's name, or sends `prompt` and `suffix` as
+  they are.
+- **Anthropic** (#16): a key and a model (Claude Haiku 5.5 by default).
+  Sent to `api.anthropic.com` with the system prompt cached.
+- **Google** (#16): a key and a Gemini model.
+
+The first time you choose a cloud provider, ackyDevelop asks: **Send your
+code to …?** with **Keep** (what you had) and **Use**. After **Use** it
+doesn't ask again (`cloud_ok = true`). While a cloud provider is chosen,
+its group says where code goes (**Code you edit is sent to
+api.anthropic.com**). Local providers have a 200 ms **Suggestion delay** by
+default and cloud ones 650 ms; choosing a provider moves the delay only if
+you haven't changed it.
+
+**AI Prompts** (right-click › AI) use the same provider, so they need one
+that can chat: OpenAI-compatible, Anthropic, Google or Ollama / LM Studio.
+
+Keys are saved only in your global `settings.toml`, never in a project's
+`.acky/` folder, and the fields are masked. The file is at
+`~/Library/Application Support/ackyDevelop/settings.toml` on macOS, and
+`$XDG_CONFIG_HOME/ackydevelop/settings.toml` or
 `~/.config/ackydevelop/settings.toml` on Linux.
 
 ```toml
 [suggestions]
-enabled = false
-endpoint = "https://api.x.ai/v1"
-api_key = ""
-model = "your-model-id"
-delay_ms = 650
+enabled = true
+provider = "local"   # local, local-server, chat, fim, anthropic, google
+cloud_ok = false
+delay_ms = 200
 trigger_shortcut = ""
 automatic = true
 lines_before = 80
 lines_after = 20
+
+[suggestions.local]
+model = "qwen2.5-coder-0.5b"   # qwen2.5-coder-1.5b, mellum-4b, or custom
+custom_path = ""
+
+[suggestions.server]
+kind = "ollama"   # or lm-studio
+address = ""
+model = "qwen2.5-coder:1.5b"
+
+[suggestions.anthropic]
+api_key = ""
+model = "claude-haiku-5-5"
+
+# chat keeps its old top-level fields: endpoint, api_key, model
+# [suggestions.fim] and [suggestions.google]: endpoint, api_key, model, template
 ```
+
+**Settings from before #13** have an endpoint and no `provider`: they stay
+on OpenAI-compatible (chat) and nothing is asked. Settings with no endpoint
+start on On this Mac.
 
 After the configured pause following an edit (650 ms by default), the
 editor sends, besides the language name:
@@ -43,10 +115,11 @@ editor sends, besides the language name:
 
 At about 10 tokens per line of Go, the defaults cost roughly 1,100–1,300
 prompt tokens per request; **Tokens used** shows the real numbers.
-Settings › Code Suggestions opens with a recommendation (always shown):
-use a locally hosted model, so code never leaves the computer; any
-OpenAI-compatible endpoint works. ackyDevelop makes every effort to keep
-secrets out of requests (below), but can't recognise every secret.
+Settings › Code Suggestions opens by saying what the choice means (always
+shown): local providers keep your code on this Mac; cloud ones send it as
+you type. ackyDevelop makes every effort to keep secrets out of requests
+(below), but can't recognise every secret. These rules apply to every
+provider, local ones included.
 
 **Never sent, whatever the settings** (Ackers, 2026-12-14):
 
@@ -63,8 +136,8 @@ secrets out of requests (below), but can't recognise every secret.
   be sent. Code that only *names* one (`os.Getenv("GROK_API_KEY")`) is
   fine.
 
-A warning at the top of Settings › Code Suggestions says so, and that
-every other file you edit can be sent. Its × dismisses it for good
+With a cloud provider, a warning at the top of Settings › Code
+Suggestions says so, and that every other file you edit can be sent. Its × dismisses it for good
 (`dismissed = ["suggestions-warning"]` in settings.toml; remove that to
 see it again).
 
@@ -72,7 +145,7 @@ It's enforced twice: suggestions are switched off in those tabs
 (`panels/editor.rs`), and `suggestions::refuse` checks every request just
 before it's sent, so nothing slips through another path.
 
-The configured service receives this code. Source context and credentials
+The provider you choose receives this code. Source context and credentials
 are excluded from request logs. The editor also excludes its own global
 settings file from suggestions.
 
@@ -112,11 +185,23 @@ produces no preview. Configuration and endpoint failures appear as toast notific
 suggestions are enabled. Repeated identical failures are suppressed until
 the configuration changes or a request succeeds. Disabling suggestions
 dismisses their editor error toasts. HTTP requests
-time out after 20 seconds, and responses are limited to 64 KB.
+time out after 20 seconds, and responses are limited to 64 KB. Each
+provider's answer is cut at its first end-of-fill marker
+(`<|endoftext|>` and the like) before it's fitted.
 
 ## Implementation and verification
 
-`src/suggestions.rs` runs an asynchronous HTTP client on a worker thread.
+`src/suggestions/` holds one file per provider (`chat`, `fim`,
+`anthropic`, `google`, `server`, `local`), with `provider.rs` choosing
+between them, `catalog.rs` for On this Mac's downloads, and `mod.rs`
+running an asynchronous HTTP client on a worker thread; `suggestions::refuse`
+checks every request before any provider sees it. On this Mac's engine
+(`local.rs`) has its own thread that owns the model; its tests use a fake
+model, and `real_model_completes_a_go_line` (ignored unless the 0.5B
+model is downloaded; `cargo test -- --ignored`) runs the real one. On
+2026-12-22 it completed `fmt.Print` as `ln("Hello, World!")` on Metal, 4.3
+s to load in a debug build. llama.cpp's Metal backend aborts at exit while
+a model is loaded, so `main` unloads it once the app's loop ends.
 Replacing the watched request drops the previous request future. It follows
 no redirects. Each response carries the buffer version and caret position.
 `src/editor/inline.rs` debounces edits and checks that identity before

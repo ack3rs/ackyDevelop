@@ -9,7 +9,11 @@ const BASE: &str = "https://api.anthropic.com";
 
 fn base(remote: &Remote) -> String {
     let b = remote.endpoint.trim().trim_end_matches('/');
-    if b.is_empty() { BASE.to_owned() } else { b.to_owned() }
+    if b.is_empty() {
+        BASE.to_owned()
+    } else {
+        b.to_owned()
+    }
 }
 
 fn model(remote: &Remote) -> &str {
@@ -118,7 +122,12 @@ mod tests {
         assert_eq!(b["model"], DEFAULT_MODEL);
         assert_eq!(b["system"][0]["cache_control"]["type"], "ephemeral");
         assert_eq!(b["messages"][0]["role"], "user");
-        assert!(b["messages"][0]["content"].as_str().unwrap().contains("before_caret"));
+        assert!(
+            b["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("before_caret")
+        );
         // A Haiku answers straight away; no sampling settings, which it refuses.
         assert_eq!(b["thinking"]["type"], "disabled");
         assert!(b.get("temperature").is_none());
@@ -127,7 +136,11 @@ mod tests {
     #[test]
     fn bigger_models_think_little_instead() {
         let (base, seen) = fixture(json!({"content":[{"type":"text","text":"1"}]}));
-        suggest(&config(&base, "claude-sonnet-5-5"), request("a.go", "x", "")).unwrap();
+        suggest(
+            &config(&base, "claude-sonnet-5-5"),
+            request("a.go", "x", ""),
+        )
+        .unwrap();
         let b = seen.recv().unwrap().body;
         assert!(b.get("thinking").is_none());
         assert_eq!(b["output_config"]["effort"], "low");
@@ -142,7 +155,8 @@ mod tests {
 
     #[test]
     fn anthropic_lists_its_models() {
-        let (base, seen) = fixture(json!({"data":[{"id":"claude-opus-5-5"},{"id":"claude-haiku-5-5"}]}));
+        let (base, seen) =
+            fixture(json!({"data":[{"id":"claude-opus-5-5"},{"id":"claude-haiku-5-5"}]}));
         let models = crate::suggestions::models(config(&base, ""), egui::Context::default())
             .recv()
             .unwrap()

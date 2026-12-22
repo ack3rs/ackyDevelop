@@ -119,7 +119,10 @@ pub fn budget(mut prefix: Vec<i32>, mut suffix: Vec<i32>) -> (Vec<i32>, Vec<i32>
 
 /// The template's frame around the code, as (text, is-code) pieces.
 fn prompt(g: &dyn Generator, job: &Job) -> Vec<i32> {
-    let (prefix, suffix) = budget(g.tokenize(&job.prefix, false), g.tokenize(&job.suffix, false));
+    let (prefix, suffix) = budget(
+        g.tokenize(&job.prefix, false),
+        g.tokenize(&job.suffix, false),
+    );
     let mark = |text: &str| g.tokenize(text, true);
     let path = |text: String| g.tokenize(&text, false);
     let mut out = Vec::with_capacity(prefix.len() + suffix.len() + 32);
@@ -219,7 +222,9 @@ fn work(
                 cancelled = true;
                 break;
             }
-            let Some((token, piece)) = g.next() else { break };
+            let Some((token, piece)) = g.next() else {
+                break;
+            };
             cache.push(token);
             if let Some(end) = piece.iter().position(|b| *b == b'\n') {
                 bytes.extend_from_slice(&piece[..end]);
@@ -282,7 +287,8 @@ mod llama {
         static BACKEND: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
         BACKEND
             .get_or_init(|| {
-                let mut b = LlamaBackend::init().map_err(|e| format!("Couldn't start llama.cpp: {e}"))?;
+                let mut b =
+                    LlamaBackend::init().map_err(|e| format!("Couldn't start llama.cpp: {e}"))?;
                 b.void_logs();
                 Ok(b)
             })
@@ -337,7 +343,9 @@ mod llama {
         }
 
         fn tokenize(&self, text: &str, special: bool) -> Vec<i32> {
-            let Some(l) = &self.loaded else { return Vec::new() };
+            let Some(l) = &self.loaded else {
+                return Vec::new();
+            };
             l.model
                 .vocab()
                 .tokenize(text.as_bytes(), false, special)
@@ -445,7 +453,9 @@ mod tests {
     }
 
     /// Waits on a oneshot without a runtime.
-    fn futures_lite(rx: tokio::sync::oneshot::Receiver<Result<String, String>>) -> Result<String, String> {
+    fn futures_lite(
+        rx: tokio::sync::oneshot::Receiver<Result<String, String>>,
+    ) -> Result<String, String> {
         tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap()
@@ -470,7 +480,10 @@ mod tests {
             .chars()
             .count();
         assert_eq!(evals[1].0, start);
-        assert_eq!(evals[1].1, "t<|fim_suffix|>\n}<|fim_middle|>".chars().count());
+        assert_eq!(
+            evals[1].1,
+            "t<|fim_suffix|>\n}<|fim_middle|>".chars().count()
+        );
         assert_eq!(*fake.loads.lock().unwrap(), 1, "loaded once");
     }
 
@@ -487,7 +500,10 @@ mod tests {
         let second = h.complete(job("ab"));
         assert_eq!(futures_lite(first), Err("Cancelled".into()));
         assert_eq!(futures_lite(second).unwrap(), "a".repeat(60));
-        assert!(*fake.produced.lock().unwrap() < 120, "the first stopped early");
+        assert!(
+            *fake.produced.lock().unwrap() < 120,
+            "the first stopped early"
+        );
     }
 
     #[test]
@@ -582,6 +598,9 @@ mod tests {
         .unwrap();
         eprintln!("{text:?} in {} ms", started.elapsed().as_millis());
         h.shutdown();
-        assert!(text.starts_with("ln(") || text.starts_with("f("), "{text:?}");
+        assert!(
+            text.starts_with("ln(") || text.starts_with("f("),
+            "{text:?}"
+        );
     }
 }

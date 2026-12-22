@@ -7955,10 +7955,30 @@ fn each_provider_shows_its_own_settings() {
             assert!(!h.has_text(t), "{kind:?} hides {t}");
         }
     };
-    shows(&mut h, ProviderKind::Anthropic, &["API key:", "Model:"], &["Endpoint:", "Server:"]);
-    shows(&mut h, ProviderKind::Fim, &["Endpoint:", "API key:", "Template:"], &["Server:"]);
-    shows(&mut h, ProviderKind::LocalServer, &["Server:", "Address:"], &["API key:", "Endpoint:"]);
-    shows(&mut h, ProviderKind::Local, &["Suggestion delay:"], &["API key:", "Server:"]);
+    shows(
+        &mut h,
+        ProviderKind::Anthropic,
+        &["API key:", "Model:"],
+        &["Endpoint:", "Server:"],
+    );
+    shows(
+        &mut h,
+        ProviderKind::Fim,
+        &["Endpoint:", "API key:", "Template:"],
+        &["Server:"],
+    );
+    shows(
+        &mut h,
+        ProviderKind::LocalServer,
+        &["Server:", "Address:"],
+        &["API key:", "Endpoint:"],
+    );
+    shows(
+        &mut h,
+        ProviderKind::Local,
+        &["Suggestion delay:"],
+        &["API key:", "Server:"],
+    );
 }
 
 #[test]

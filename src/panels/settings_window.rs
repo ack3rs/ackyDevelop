@@ -227,7 +227,10 @@ pub fn index() -> &'static [Entry] {
             };
             let mut usage = Default::default();
             for e in rows(suggestions::groups(&mut s, &mut usage, &mut suggest)) {
-                if !entries.iter().any(|x| x.pane == e.pane && x.label == e.label) {
+                if !entries
+                    .iter()
+                    .any(|x| x.pane == e.pane && x.label == e.label)
+                {
                     entries.push(e);
                 }
             }

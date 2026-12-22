@@ -148,8 +148,7 @@ pub struct Download {
 type Shared = Arc<Mutex<Download>>;
 
 /// Downloads by model id, so they go on while Settings is closed.
-static DOWNLOADS: LazyLock<Mutex<HashMap<&'static str, Shared>>> =
-    LazyLock::new(Default::default);
+static DOWNLOADS: LazyLock<Mutex<HashMap<&'static str, Shared>>> = LazyLock::new(Default::default);
 
 /// The download of `id`, if one was started.
 pub fn progress(id: &str) -> Option<Download> {
@@ -199,7 +198,13 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn fetch(p: &Pinned, url: &str, dir: &Path, out: &Shared, ctx: &egui::Context) -> Result<(), String> {
+fn fetch(
+    p: &Pinned,
+    url: &str,
+    dir: &Path,
+    out: &Shared,
+    ctx: &egui::Context,
+) -> Result<(), String> {
     use sha2::Digest;
     let cant = |e: std::io::Error| format!("Couldn't save the model: {e}");
     std::fs::create_dir_all(dir).map_err(cant)?;
@@ -291,7 +296,6 @@ fn fetch(p: &Pinned, url: &str, dir: &Path, out: &Shared, ctx: &egui::Context) -
     std::fs::rename(&part, path_in(p, dir)).map_err(cant)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,13 +359,21 @@ mod tests {
                     .and_then(|r| r.trim_end_matches('-').parse::<usize>().ok())
                     .unwrap_or(0);
                 let rest = &body[from..];
-                let status = if from > 0 { "206 Partial Content" } else { "200 OK" };
+                let status = if from > 0 {
+                    "206 Partial Content"
+                } else {
+                    "200 OK"
+                };
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     rest.len()
                 );
-                let cut = if n == 0 { first.min(rest.len()) } else { rest.len() };
+                let cut = if n == 0 {
+                    first.min(rest.len())
+                } else {
+                    rest.len()
+                };
                 let _ = stream.write_all(&rest[..cut]);
             }
         });

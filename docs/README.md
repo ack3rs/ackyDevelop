@@ -243,11 +243,14 @@ workspace checks for external changes every two seconds.
 
 ## Inline code suggestions
 
-[Configure an OpenAI-compatible endpoint](suggestions.md) in Settings › Code
-Suggestions for dim previews after a configurable pause in typing.
-Choose a model from the dropdown or configure an optional immediate-trigger shortcut. Tab accepts and Esc
-dismisses. The API key stays in your global settings file. This feature
-starts disabled and sends nearby code to the endpoint you configure.
+Turn on Settings › Code Suggestions for dim previews after a pause in
+typing, or on an optional shortcut. Tab accepts and Esc dismisses.
+[Choose one provider](suggestions.md): **On this Mac** (the default) runs a
+small coding model here on the GPU, downloaded once and checked against
+its SHA-256; **Ollama / LM Studio** uses a model server you run; cloud
+providers (OpenAI-compatible, FIM endpoints, Anthropic, Google) send
+nearby code to them, and ackyDevelop asks before the first. Keys stay in
+your global settings file.
 
 ## MCP server
 
@@ -320,8 +323,9 @@ it isn't on your PATH or in `~/go/bin`). It gives:
 - **Select Function**: right-click inside a function (Go, JavaScript,
   Python, shell) to select the whole function and copy it to the clipboard.
 - **AI prompts**: right-click › **AI** lists your prompts, set up in
-  Settings › **AI Prompts**, using the Code Suggestions model (greyed out
-  until Code Suggestions is on, with an endpoint and model). Each prompt has
+  Settings › **AI Prompts**, using the Code Suggestions provider (greyed out
+  until Code Suggestions is on with a provider that can chat:
+  OpenAI-compatible, Anthropic, Google or Ollama / LM Studio). Each prompt has
   a title, a description shown on hover, and the prompt itself, and says:
   - what it **works on**: the function you clicked in, the selection, or
     the whole file;

@@ -200,7 +200,10 @@ impl ProviderKind {
     }
     /// Sends code off this Mac.
     pub fn is_cloud(self) -> bool {
-        matches!(self, Self::Chat | Self::Fim | Self::Anthropic | Self::Google)
+        matches!(
+            self,
+            Self::Chat | Self::Fim | Self::Anthropic | Self::Google
+        )
     }
     /// The suggestion delay a provider starts with: local models answer fast.
     pub fn default_delay(self) -> u32 {
@@ -423,7 +426,10 @@ impl Suggestions {
             ProviderKind::Fim if blank(&self.fim.endpoint) => Some("endpoint"),
             ProviderKind::Anthropic if blank(&self.anthropic.api_key) => Some("key"),
             ProviderKind::Google if blank(&self.google.api_key) => Some("key"),
-            ProviderKind::Chat | ProviderKind::Fim | ProviderKind::Anthropic | ProviderKind::Google => None,
+            ProviderKind::Chat
+            | ProviderKind::Fim
+            | ProviderKind::Anthropic
+            | ProviderKind::Google => None,
             _ => Some("provider"),
         }
     }
@@ -937,7 +943,8 @@ mod tests {
             s.missing().as_deref(),
             Some("Choose a GGUF file in Settings › Code Suggestions")
         );
-        let configure = Some("Configure an endpoint and model in Settings › Code Suggestions".to_owned());
+        let configure =
+            Some("Configure an endpoint and model in Settings › Code Suggestions".to_owned());
         s.choose(ProviderKind::Chat);
         assert_eq!(s.missing(), configure);
         s.choose(ProviderKind::Fim);
@@ -961,7 +968,10 @@ mod tests {
             Some("Choose a model in Settings › Code Suggestions")
         );
         s.choose(ProviderKind::Apple);
-        assert_eq!(s.missing().as_deref(), Some("Apple Intelligence isn't available yet"));
+        assert_eq!(
+            s.missing().as_deref(),
+            Some("Apple Intelligence isn't available yet")
+        );
     }
 
     #[test]
@@ -1019,7 +1029,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.suggestions.server.kind, ServerKind::LmStudio);
-        assert_eq!(s.suggestions.server.kind.default_address(), "http://localhost:1234");
+        assert_eq!(
+            s.suggestions.server.kind.default_address(),
+            "http://localhost:1234"
+        );
         assert_eq!(s.suggestions.anthropic.api_key, "k");
     }
 

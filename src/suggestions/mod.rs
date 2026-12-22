@@ -9,11 +9,10 @@ pub mod anthropic;
 pub mod catalog;
 mod chat;
 pub mod fim;
-pub mod local;
 mod google;
-pub mod server;
+pub mod local;
 pub mod provider;
-pub use chat::endpoint;
+pub mod server;
 #[cfg(test)]
 use chat::count_usage;
 use provider::Provider;
@@ -295,6 +294,7 @@ fn model_score(id: &str) -> i32 {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use chat::endpoint;
     use std::{
         io::{BufRead, Read, Write},
         net::TcpListener,
@@ -347,7 +347,10 @@ pub mod tests {
 
     #[test]
     fn ask_with_a_provider_that_cannot_chat_says_so() {
-        for kind in [crate::settings::ProviderKind::Fim, crate::settings::ProviderKind::Local] {
+        for kind in [
+            crate::settings::ProviderKind::Fim,
+            crate::settings::ProviderKind::Local,
+        ] {
             let config = Suggestions {
                 enabled: true,
                 provider: Some(kind),

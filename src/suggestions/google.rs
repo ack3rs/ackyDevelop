@@ -7,7 +7,11 @@ const BASE: &str = "https://generativelanguage.googleapis.com";
 
 fn base(remote: &Remote) -> String {
     let b = remote.endpoint.trim().trim_end_matches('/');
-    if b.is_empty() { BASE.to_owned() } else { b.to_owned() }
+    if b.is_empty() {
+        BASE.to_owned()
+    } else {
+        b.to_owned()
+    }
 }
 
 /// One answer from a system instruction and a user message.
@@ -29,12 +33,18 @@ pub async fn chat(
         "generationConfig": {"maxOutputTokens": max_tokens},
     });
     let request = client
-        .post(format!("{}/v1beta/models/{model}:generateContent", base(remote)))
+        .post(format!(
+            "{}/v1beta/models/{model}:generateContent",
+            base(remote)
+        ))
         .header("x-goog-api-key", &remote.api_key)
         .json(&body);
     let value = send_json(request, limit).await?;
     let n = |key: &str| value.pointer(key).and_then(Value::as_u64).unwrap_or(0);
-    count(n("/usageMetadata/promptTokenCount"), n("/usageMetadata/candidatesTokenCount"));
+    count(
+        n("/usageMetadata/promptTokenCount"),
+        n("/usageMetadata/candidatesTokenCount"),
+    );
     let text: String = value
         .pointer("/candidates/0/content/parts")
         .and_then(Value::as_array)
@@ -132,7 +142,8 @@ mod tests {
 
     #[test]
     fn google_and_anthropic_answer_ai_prompts() {
-        let (base, seen) = fixture(json!({"candidates":[{"content":{"parts":[{"text":"It adds."}]}}]}));
+        let (base, seen) =
+            fixture(json!({"candidates":[{"content":{"parts":[{"text":"It adds."}]}}]}));
         let answer = crate::suggestions::ask(
             config(&base),
             "Explain".into(),
@@ -142,6 +153,9 @@ mod tests {
             egui::Context::default(),
         );
         assert_eq!(answer.recv().unwrap().unwrap(), "It adds.");
-        assert_eq!(seen.recv().unwrap().body["systemInstruction"]["parts"][0]["text"], "Explain");
+        assert_eq!(
+            seen.recv().unwrap().body["systemInstruction"]["parts"][0]["text"],
+            "Explain"
+        );
     }
 }

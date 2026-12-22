@@ -25,7 +25,10 @@ fn not_running(server: &Server) -> String {
         ServerKind::Ollama => "Start Ollama",
         ServerKind::LmStudio => "Start the server in LM Studio",
     };
-    format!("Nothing is answering at {}. {start}, then Refresh", server.address())
+    format!(
+        "Nothing is answering at {}. {start}, then Refresh",
+        server.address()
+    )
 }
 
 /// Ask the server what it is and which models it has, off the UI thread.
@@ -108,7 +111,14 @@ pub async fn complete(
     let template = fim::Template::for_model(model);
     let base = server.address();
     let result = if template == fim::Template::Native {
-        chat::chat(client, &chat_remote(server), SYSTEM_PROMPT, &user_json(r), 64 * 1024).await
+        chat::chat(
+            client,
+            &chat_remote(server),
+            SYSTEM_PROMPT,
+            &user_json(r),
+            64 * 1024,
+        )
+        .await
     } else {
         match server.kind {
             ServerKind::Ollama => generate(client, &base, model, r).await,
@@ -141,7 +151,11 @@ async fn generate(
         "stream": false,
         "options": {"num_predict": 64, "temperature": 0.1, "stop": ["\n"]},
     });
-    let value = send_json(client.post(format!("{base}/api/generate")).json(&body), 64 * 1024).await?;
+    let value = send_json(
+        client.post(format!("{base}/api/generate")).json(&body),
+        64 * 1024,
+    )
+    .await?;
     let n = |key: &str| value.get(key).and_then(Value::as_u64).unwrap_or(0);
     count(n("prompt_eval_count"), n("eval_count"));
     let text = value["response"]
@@ -158,7 +172,6 @@ pub fn chat_remote(server: &Server) -> Remote {
         ..Remote::default()
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -242,14 +255,19 @@ mod tests {
         );
         assert_eq!(
             found(server(ServerKind::LmStudio, &address, "")).unwrap_err(),
-            format!("Nothing is answering at {address}. Start the server in LM Studio, then Refresh")
+            format!(
+                "Nothing is answering at {address}. Start the server in LM Studio, then Refresh"
+            )
         );
     }
 
     #[test]
     fn ollama_fim_uses_generate_with_suffix() {
         let (base, seen) = serve(|_| {
-            (200, json!({"response":"1\nmore","prompt_eval_count":40,"eval_count":2}).to_string())
+            (
+                200,
+                json!({"response":"1\nmore","prompt_eval_count":40,"eval_count":2}).to_string(),
+            )
         });
         let text = suggest(
             &config(server(ServerKind::Ollama, &base, "qwen2.5-coder:1.5b")),
@@ -257,7 +275,11 @@ mod tests {
         );
         assert_eq!(text.unwrap(), "1");
         let seen = seen.recv().unwrap();
-        assert!(seen.line.starts_with("POST /api/generate "), "{}", seen.line);
+        assert!(
+            seen.line.starts_with("POST /api/generate "),
+            "{}",
+            seen.line
+        );
         assert_eq!(seen.body["model"], "qwen2.5-coder:1.5b");
         assert_eq!(seen.body["prompt"], "x := ");
         assert_eq!(seen.body["suffix"], "\n}");
@@ -269,46 +291,77 @@ mod tests {
     fn lm_studio_fim_uses_completions_with_the_template() {
         let (base, seen) = serve(|_| (200, json!({"choices":[{"text":"1"}]}).to_string()));
         suggest(
-            &config(server(ServerKind::LmStudio, &base, "qwen2.5-coder-1.5b-instruct")),
+            &config(server(
+                ServerKind::LmStudio,
+                &base,
+                "qwen2.5-coder-1.5b-instruct",
+            )),
             request("a.go", "x := ", ""),
         )
         .unwrap();
         let seen = seen.recv().unwrap();
-        assert!(seen.line.starts_with("POST /v1/completions "), "{}", seen.line);
-        assert!(seen.body["prompt"].as_str().unwrap().contains("<|fim_prefix|>x := "));
+        assert!(
+            seen.line.starts_with("POST /v1/completions "),
+            "{}",
+            seen.line
+        );
+        assert!(
+            seen.body["prompt"]
+                .as_str()
+                .unwrap()
+                .contains("<|fim_prefix|>x := ")
+        );
         assert!(seen.header("authorization").is_none());
     }
 
     #[test]
     fn a_chat_only_model_uses_chat() {
-        let (base, seen) =
-            serve(|_| (200, json!({"choices":[{"message":{"content":"1"}}]}).to_string()));
+        let (base, seen) = serve(|_| {
+            (
+                200,
+                json!({"choices":[{"message":{"content":"1"}}]}).to_string(),
+            )
+        });
         suggest(
             &config(server(ServerKind::Ollama, &base, "llama3.2:3b")),
             request("a.go", "x := ", ""),
         )
         .unwrap();
         let seen = seen.recv().unwrap();
-        assert!(seen.line.starts_with("POST /v1/chat/completions "), "{}", seen.line);
+        assert!(
+            seen.line.starts_with("POST /v1/chat/completions "),
+            "{}",
+            seen.line
+        );
         assert!(seen.header("authorization").is_none());
     }
 
     #[test]
     fn a_model_that_is_not_pulled_says_how_to_get_it() {
-        let (base, _seen) =
-            serve(|_| (404, json!({"error":"model \"qwen2.5-coder:1.5b\" not found"}).to_string()));
+        let (base, _seen) = serve(|_| {
+            (
+                404,
+                json!({"error":"model \"qwen2.5-coder:1.5b\" not found"}).to_string(),
+            )
+        });
         let error = suggest(
             &config(server(ServerKind::Ollama, &base, "qwen2.5-coder:1.5b")),
             request("a.go", "x := ", ""),
         )
         .unwrap_err();
-        assert_eq!(error, "Run `ollama pull qwen2.5-coder:1.5b`, then try again");
+        assert_eq!(
+            error,
+            "Run `ollama pull qwen2.5-coder:1.5b`, then try again"
+        );
     }
 
     #[test]
     fn no_model_chosen_says_so() {
-        let error = suggest(&config(server(ServerKind::Ollama, "http://127.0.0.1:9", "")), request("a.go", "x", ""))
-            .unwrap_err();
+        let error = suggest(
+            &config(server(ServerKind::Ollama, "http://127.0.0.1:9", "")),
+            request("a.go", "x", ""),
+        )
+        .unwrap_err();
         assert_eq!(error, "Choose a model in Settings › Code Suggestions");
     }
 }

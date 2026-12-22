@@ -205,7 +205,6 @@ pub async fn complete(
     Ok(strip(text))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,7 +217,10 @@ mod tests {
         let p = |t: Template| t.prompt("a.go", "x := ", "\n}");
         assert_eq!(
             p(Template::Qwen),
-            ("<|file_sep|>a.go\n<|fim_prefix|>x := <|fim_suffix|>\n}<|fim_middle|>".into(), None)
+            (
+                "<|file_sep|>a.go\n<|fim_prefix|>x := <|fim_suffix|>\n}<|fim_middle|>".into(),
+                None
+            )
         );
         assert_eq!(
             Template::Qwen.prompt("", "x := ", "\n}").0,
@@ -286,7 +288,11 @@ mod tests {
         );
         assert_eq!(text.unwrap(), "1");
         let seen = seen.recv().unwrap();
-        assert!(seen.line.starts_with("POST /v1/completions "), "{}", seen.line);
+        assert!(
+            seen.line.starts_with("POST /v1/completions "),
+            "{}",
+            seen.line
+        );
         assert_eq!(seen.header("authorization"), Some("Bearer fixture-key"));
         assert_eq!(seen.body["model"], "qwen2.5-coder-1.5b");
         assert_eq!(
@@ -296,13 +302,19 @@ mod tests {
         assert_eq!(seen.body["max_tokens"], 64);
         assert!(seen.body.get("suffix").is_none());
         let stops = seen.body["stop"].as_array().unwrap();
-        assert!(stops.len() <= 4 && stops.contains(&json!("\n")), "{stops:?}");
+        assert!(
+            stops.len() <= 4 && stops.contains(&json!("\n")),
+            "{stops:?}"
+        );
     }
 
     #[test]
     fn a_fim_reply_keeps_one_clean_line() {
         let (base, _seen) = fixture(json!({"choices":[{"text":"1<|endoftext|>\nmore"}]}));
-        let text = suggest(&config(&base, "qwen2.5-coder", ""), request("a.go", "x := ", ""));
+        let text = suggest(
+            &config(&base, "qwen2.5-coder", ""),
+            request("a.go", "x := ", ""),
+        );
         assert_eq!(text.unwrap(), "1");
         assert_eq!(strip("a()<|fim_pad|>b"), "a()");
         assert_eq!(strip("a()<｜end▁of▁sentence｜>"), "a()");
@@ -311,7 +323,11 @@ mod tests {
     #[test]
     fn native_fim_sends_suffix() {
         let (base, seen) = fixture(json!({"choices":[{"text":"1"}]}));
-        suggest(&config(&base, "some-model", "native"), request("a.go", "x := ", "\n}")).unwrap();
+        suggest(
+            &config(&base, "some-model", "native"),
+            request("a.go", "x := ", "\n}"),
+        )
+        .unwrap();
         let seen = seen.recv().unwrap();
         assert_eq!(seen.body["prompt"], "x := ");
         assert_eq!(seen.body["suffix"], "\n}");
