@@ -1220,11 +1220,19 @@ fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highli
                             let _ = catalog::remove(p);
                             catalog::forget(p.id);
                         }
-                        ui.label(
-                            RichText::new(format!("{} Downloaded", icon::CHECK))
-                                .font(mono(HELP_SIZE))
-                                .color(c.green),
+                        // The tick from the icon font: monospace has no such glyph.
+                        let mut done = LayoutJob::default();
+                        done.append(
+                            icon::CHECK,
+                            0.0,
+                            TextFormat::simple(FontId::new(HELP_SIZE, theme::icons()), c.green),
                         );
+                        done.append(
+                            " Downloaded",
+                            0.0,
+                            TextFormat::simple(mono(HELP_SIZE), c.green),
+                        );
+                        ui.add(egui::Label::new(done).selectable(false));
                     } else if going.is_some() {
                         if button(ui, "Cancel").clicked() {
                             catalog::cancel(p.id);
