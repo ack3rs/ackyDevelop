@@ -78,6 +78,10 @@ pub struct GitStats {
 pub enum Tone {
     Error,
     Warning,
+    /// Uncommitted changes.
+    Changed,
+    /// Open pull requests.
+    Review,
     Plain,
 }
 
@@ -103,6 +107,8 @@ pub struct ProjectStats {
     file: Option<PathBuf>,
     saved: Arc<Mutex<BTreeMap<PathBuf, Saved>>>,
     git: Arc<Mutex<HashMap<PathBuf, GitStats>>>,
+    /// Each repository's main language, from its tracked files.
+    languages: Arc<Mutex<HashMap<PathBuf, &'static str>>>,
     /// The projects last looked at, until the Welcome screen shows again.
     requested: Option<Vec<PathBuf>>,
     /// A worker is going: another waits for it.
@@ -157,10 +163,11 @@ impl ProjectStats {
         }
         self.requested = Some(projects.clone());
         self.running.store(true, Ordering::SeqCst);
-        let (file, saved, git, running, ctx) = (
+        let (file, saved, git, languages, running, ctx) = (
             self.file.clone(),
             self.saved.clone(),
             self.git.clone(),
+            self.languages.clone(),
             self.running.clone(),
             ctx.clone(),
         );
@@ -180,6 +187,11 @@ impl ProjectStats {
                 if let Some(stats) = git_stats(project) {
                     if let Ok(mut g) = git.lock() {
                         g.insert(project.clone(), stats);
+                    }
+                    if let Some(language) = main_language(project)
+                        && let Ok(mut l) = languages.lock()
+                    {
+                        l.insert(project.clone(), language);
                     }
                     in_git.push(project.clone());
                     ctx.request_repaint();
@@ -246,6 +258,11 @@ impl ProjectStats {
         }
     }
 
+    /// The language most of a repository's tracked source files are in.
+    pub fn language(&self, project: &Path) -> Option<&'static str> {
+        self.languages.lock().ok()?.get(project).copied()
+    }
+
     /// A project's badges, in order.
     pub fn badges(&self, project: &Path) -> Vec<Badge> {
         let saved = self.saved(project);
@@ -308,6 +325,59 @@ pub fn git_stats(dir: &Path) -> Option<GitStats> {
     )
     .ok()?;
     Some(parse_git_status(&out))
+}
+
+/// The main language of the repository at `dir`, from `git ls-files`.
+fn main_language(dir: &Path) -> Option<&'static str> {
+    let out = crate::git::git(dir, &["ls-files", "-z"]).ok()?;
+    let names = out
+        .split(|b| *b == 0)
+        .map(|n| String::from_utf8_lossy(n).into_owned());
+    language_of(names)
+}
+
+/// Count each file by its language; markup and scripts count half, so a Go
+/// project with many templates and a Makefile's helpers still reads as Go.
+fn language_of(names: impl Iterator<Item = String>) -> Option<&'static str> {
+    let mut counts: HashMap<&'static str, u32> = HashMap::new();
+    for name in names {
+        let ext = Path::new(&name)
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let (language, weight) = match ext.as_str() {
+            "go" => ("Go", 2),
+            "rs" => ("Rust", 2),
+            "py" => ("Python", 2),
+            "ts" | "tsx" | "mts" | "cts" => ("TypeScript", 2),
+            "js" | "jsx" | "mjs" | "cjs" => ("JavaScript", 2),
+            "tf" => ("Terraform", 2),
+            "rb" => ("Ruby", 2),
+            "java" => ("Java", 2),
+            "kt" | "kts" => ("Kotlin", 2),
+            "swift" => ("Swift", 2),
+            "c" | "h" => ("C", 2),
+            "cpp" | "cc" | "cxx" | "hpp" => ("C++", 2),
+            "cs" => ("C#", 2),
+            "php" => ("PHP", 2),
+            "dart" => ("Dart", 2),
+            "ex" | "exs" => ("Elixir", 2),
+            "zig" => ("Zig", 2),
+            "lua" => ("Lua", 2),
+            "vue" => ("Vue", 2),
+            "svelte" => ("Svelte", 2),
+            "html" | "htm" => ("HTML", 1),
+            "css" | "scss" => ("CSS", 1),
+            "sh" | "bash" | "zsh" => ("Shell", 1),
+            _ => continue,
+        };
+        *counts.entry(language).or_default() += weight;
+    }
+    // Ties go to the name, so the answer doesn't change between runs.
+    counts
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)))
+        .map(|(language, _)| language)
 }
 
 fn parse_git_status(out: &[u8]) -> GitStats {
@@ -488,7 +558,7 @@ fn badges_for(saved: Option<&Saved>, git: Option<&GitStats>) -> Vec<Badge> {
                     "{} not committed",
                     plural(git.changed, "file changed,", "files changed,")
                 ),
-                tone: Tone::Plain,
+                tone: Tone::Changed,
             });
         }
         let mut ab = Vec::new();
@@ -523,7 +593,7 @@ fn badges_for(saved: Option<&Saved>, git: Option<&GitStats>) -> Vec<Badge> {
             icon: icon::GIT_PULL_REQUEST,
             text: count(prs),
             tip: format!("{} open pull requests on GitHub", count(prs)),
-            tone: Tone::Plain,
+            tone: Tone::Review,
         });
     }
     if let Some(issues) = saved.and_then(|s| s.issues).filter(|n| *n > 0) {
@@ -761,9 +831,9 @@ mod tests {
             shown,
             [
                 ("2".to_owned(), Tone::Error),
-                ("3".to_owned(), Tone::Plain),
+                ("3".to_owned(), Tone::Changed),
                 ("↑1".to_owned(), Tone::Plain),
-                (format!("{GH_LIMIT}+"), Tone::Plain),
+                (format!("{GH_LIMIT}+"), Tone::Review),
                 ("4".to_owned(), Tone::Plain),
             ]
         );
@@ -786,5 +856,26 @@ mod tests {
         stats.record_problems(&project, (1, 2));
         let again = ProjectStats::from_file(file);
         assert_eq!(again.saved(&project).and_then(|s| s.problems), Some((1, 2)));
+    }
+
+    #[test]
+    fn the_main_language_is_the_commonest_source() {
+        let of = |names: &[&str]| language_of(names.iter().map(|n| (*n).to_owned()));
+        assert_eq!(of(&["main.go", "go.mod", "README.md"]), Some("Go"));
+        // Templates and scripts count half.
+        assert_eq!(
+            of(&["main.go", "a.html", "b.html", "c.html", "run.sh"]),
+            Some("HTML")
+        );
+        assert_eq!(of(&["main.go", "a.html", "run.sh"]), Some("Go"));
+        assert_eq!(of(&["main.tf", "vars.tf", "x.json"]), Some("Terraform"));
+        assert_eq!(of(&["README.md", "data.json"]), None);
+        assert_eq!(of(&["a.rs", "b.py"]), Some("Python"), "ties by name");
+    }
+
+    #[test]
+    fn main_language_reads_a_real_repository() {
+        let dir = repo("acky-language-");
+        assert_eq!(main_language(dir.path()), Some("Go"));
     }
 }

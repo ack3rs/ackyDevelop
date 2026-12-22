@@ -44,6 +44,7 @@ const OTHERS: &[[&str; 3]] = &[
         "MIT AND Bitstream-Vera",
         "https://github.com/source-foundry/Hack",
     ],
+    ["Inter font", "OFL-1.1", "https://github.com/rsms/inter"],
     [
         "Phosphor icons",
         "MIT",

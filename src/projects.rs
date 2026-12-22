@@ -15,6 +15,9 @@ pub struct Project {
     pub name: String,
     /// Git branch when the project was loaded; see [`git_branch`].
     pub branch: Option<String>,
+    /// When it was last opened (seconds since 1970); None for entries
+    /// saved before this was kept.
+    pub opened: Option<u64>,
 }
 
 impl Project {
@@ -25,19 +28,23 @@ impl Project {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
         let branch = git_branch(&path);
-        Self { path, name, branch }
+        Self {
+            path,
+            name,
+            branch,
+            opened: None,
+        }
     }
 
     pub fn initials(&self) -> String {
         initials(&self.name)
     }
 
+    /// Picked by path, so two projects with the same name in different
+    /// folders usually differ, and a project keeps its colour.
     pub fn badge_colour(&self) -> Color32 {
-        let sum: usize = self.name.bytes().map(usize::from).sum();
-        {
-            let badges = theme::c().badges();
-            badges[sum % badges.len()]
-        }
+        let badges = theme::c().badges();
+        badges[(fnv1a(self.path.as_os_str().as_encoded_bytes()) % badges.len() as u64) as usize]
     }
 
     /// The folder this project sits in, used for grouping.
@@ -47,6 +54,44 @@ impl Project {
             .map(Path::to_path_buf)
             .unwrap_or_default()
     }
+}
+
+/// FNV-1a: small, and the same on every run and machine (unlike std's hasher).
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// "Opened 2 hours ago": `then` and `now` in seconds since 1970.
+pub fn ago(then: u64, now: u64) -> String {
+    let secs = now.saturating_sub(then);
+    let (minute, hour, day) = (60, 3600, 86_400);
+    let n = |unit: u64, one: &str, many: &str| {
+        let n = secs / unit;
+        if n == 1 {
+            format!("1 {one} ago")
+        } else {
+            format!("{n} {many} ago")
+        }
+    };
+    match secs {
+        s if s < minute => "just now".to_owned(),
+        s if s < hour => n(minute, "minute", "minutes"),
+        s if s < day => n(hour, "hour", "hours"),
+        s if s < 2 * day => "yesterday".to_owned(),
+        s if s < 7 * day => n(day, "day", "days"),
+        s if s < 14 * day => "last week".to_owned(),
+        s if s < 60 * day => n(7 * day, "week", "weeks"),
+        s if s < 365 * day => n(30 * day, "month", "months"),
+        _ => n(365 * day, "year", "years"),
+    }
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Two-letter initials: first letters of the first two words
@@ -137,7 +182,9 @@ impl RecentProjects {
     /// Move `path` to the top of the list and save.
     pub fn touch(&mut self, path: &Path) {
         self.projects.retain(|p| p.path != path);
-        self.projects.insert(0, Project::new(path));
+        let mut project = Project::new(path);
+        project.opened = Some(now());
+        self.projects.insert(0, project);
         self.save();
     }
 
@@ -186,17 +233,30 @@ impl RecentProjects {
         let text: String = self
             .projects
             .iter()
-            .map(|p| format!("{}\n", p.path.display()))
+            .map(|p| match p.opened {
+                Some(t) => format!("{}\t{t}\n", p.path.display()),
+                None => format!("{}\n", p.path.display()),
+            })
             .collect();
         let _ = fs::write(file, text);
     }
 }
 
+/// One project a line: its path, then a tab and when it was last opened
+/// (older lists have the path alone).
 fn parse(text: &str) -> Vec<Project> {
     text.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
-        .map(Project::new)
+        .map(|line| {
+            let (path, opened) = match line.rsplit_once('\t') {
+                Some((path, t)) if t.parse::<u64>().is_ok() => (path, t.parse().ok()),
+                _ => (line, None),
+            };
+            let mut project = Project::new(path);
+            project.opened = opened;
+            project
+        })
         .collect()
 }
 
@@ -261,5 +321,59 @@ mod tests {
         fs::write(dir.join(".git/HEAD"), "0123456789abcdef\n").unwrap();
         assert_eq!(git_branch(&dir).as_deref(), Some("0123456"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_when_each_project_was_opened() {
+        let recent = RecentProjects {
+            projects: parse("/p/new\t1700000000\n/p/old\n/p/odd\tname\n"),
+            file: None,
+        };
+        let got: Vec<_> = recent
+            .projects
+            .iter()
+            .map(|p| (p.path.display().to_string(), p.opened))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("/p/new".to_owned(), Some(1_700_000_000)),
+                ("/p/old".to_owned(), None),
+                ("/p/odd\tname".to_owned(), None),
+            ]
+        );
+        let mut recent = recent;
+        recent.touch(Path::new("/p/old"));
+        assert!(recent.projects[0].opened.is_some_and(|t| t > 1_700_000_000));
+    }
+
+    #[test]
+    fn says_how_long_ago() {
+        let now = 1_000_000_000;
+        let ago = |secs| ago(now - secs, now);
+        assert_eq!(ago(5), "just now");
+        assert_eq!(ago(60), "1 minute ago");
+        assert_eq!(ago(3 * 3600 + 5), "3 hours ago");
+        assert_eq!(ago(30 * 3600), "yesterday");
+        assert_eq!(ago(3 * 86_400), "3 days ago");
+        assert_eq!(ago(9 * 86_400), "last week");
+        assert_eq!(ago(21 * 86_400), "3 weeks ago");
+        assert_eq!(ago(90 * 86_400), "3 months ago");
+        assert_eq!(ago(800 * 86_400), "2 years ago");
+        assert_eq!(
+            super::ago(now + 50, now),
+            "just now",
+            "a clock that went back"
+        );
+    }
+
+    #[test]
+    fn same_named_projects_in_different_folders_can_differ() {
+        let a = Project::new("/p/SpaceTent/infrastructure");
+        let b = Project::new("/p/ScanSan/infrastructure");
+        assert_ne!(
+            fnv1a(a.path.as_os_str().as_encoded_bytes()),
+            fnv1a(b.path.as_os_str().as_encoded_bytes())
+        );
     }
 }

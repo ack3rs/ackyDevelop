@@ -274,8 +274,17 @@ fn readme_pictures() {
                 fs::write(home.join(profile), "PS1='\\W $ '\n").unwrap();
             }
             others = other_projects(dev);
-            let mut recent: Vec<String> = others.iter().map(|p| p.display().to_string()).collect();
-            recent.insert(0, project.display().to_string());
+            // Each with when it was last opened, a little longer ago down the list.
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let ages = [600, 2 * 3600, 26 * 3600, 3 * 86_400, 9 * 86_400];
+            let recent: Vec<String> = std::iter::once(project.to_path_buf())
+                .chain(others.iter().cloned())
+                .zip(ages)
+                .map(|(p, age)| format!("{}\t{}", p.display(), now - age))
+                .collect();
             fs::write(
                 config_dir(home).join("recent-projects.txt"),
                 recent.join("\n") + "\n",
