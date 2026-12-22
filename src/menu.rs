@@ -48,6 +48,27 @@ pub fn runs_without_windows() -> bool {
     cfg!(target_os = "macos")
 }
 
+/// Titles for the Dock menu's Recent Projects: the first ten, by folder name;
+/// names that clash get their parent folder (`api — work`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn dock_titles(paths: &[&Path]) -> Vec<String> {
+    let paths = &paths[..paths.len().min(10)];
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    paths
+        .iter()
+        .map(|p| match name(p) {
+            None => p.display().to_string(),
+            Some(n) => {
+                let clashes = paths.iter().filter(|q| name(q).as_ref() == Some(&n)).count() > 1;
+                match p.parent().and_then(name) {
+                    Some(parent) if clashes => format!("{n} — {parent}"),
+                    _ => n,
+                }
+            }
+        })
+        .collect()
+}
+
 /// Menu layout: commands per menu, `None` is a separator.
 pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
     use Cmd as C;
@@ -522,8 +543,27 @@ impl MenuBar {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use crate::commands::COMMANDS;
+
+    #[test]
+    fn dock_titles_use_names_and_tell_clashes_apart() {
+        let paths = [
+            Path::new("/a/work/api"),
+            Path::new("/a/home/api"),
+            Path::new("/a/web"),
+            Path::new("/"),
+        ];
+        assert_eq!(
+            dock_titles(&paths),
+            ["api — work", "api — home", "web", "/"]
+        );
+        let many: Vec<PathBuf> = (0..12).map(|i| PathBuf::from(format!("/p/{i}"))).collect();
+        let many: Vec<&Path> = many.iter().map(PathBuf::as_path).collect();
+        assert_eq!(dock_titles(&many).len(), 10);
+    }
 
     #[test]
     fn every_menu_command_is_laid_out_once() {
