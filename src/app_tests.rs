@@ -5850,6 +5850,8 @@ fn suggestion_configuration_errors_use_a_single_toast_only_when_enabled() {
     let mut h = Harness::new("suggestion-toast");
     assert!(h.ws().toasts.list.is_empty());
     h.app.settings.suggestions.enabled = true;
+    // Chat with no endpoint: something to configure.
+    h.app.settings.suggestions.provider = Some(crate::settings::ProviderKind::Chat);
     h.frame(vec![]);
     h.frame(vec![]);
     assert_eq!(h.ws().toasts.list.len(), 1);
@@ -7841,4 +7843,139 @@ fn dragging_a_prompt_moves_it() {
         .map(|p| p.title.clone())
         .collect();
     assert_eq!(titles, ["Explain", "AI Comments"]);
+}
+
+// ---- Settings › Code Suggestions: one provider at a time (#20) --------
+
+fn suggestions_page(h: &mut Harness) {
+    h.app.settings_ui.open = true;
+    h.app
+        .settings_ui
+        .show_pane(settings_window::Pane::Suggestions);
+    for _ in 0..4 {
+        h.frame(vec![]);
+    }
+}
+
+#[test]
+fn choosing_a_cloud_provider_asks_once() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("provider-cloud");
+    suggestions_page(&mut h);
+    h.click("Provider");
+    h.click("Anthropic");
+    assert!(h.has_text("Send your code to Anthropic?"));
+    assert_eq!(
+        h.app.settings.suggestions.provider(),
+        ProviderKind::Local,
+        "not until you say"
+    );
+    h.click("Use Anthropic");
+    let s = &h.app.settings.suggestions;
+    assert_eq!(s.provider(), ProviderKind::Anthropic);
+    assert!(s.cloud_ok);
+    assert_eq!(s.delay_ms, 650);
+    h.click("Provider");
+    h.click("Google");
+    assert!(!h.has_text("Send your code to Google?"), "asked once");
+    assert_eq!(h.app.settings.suggestions.provider(), ProviderKind::Google);
+}
+
+#[test]
+fn keeping_the_local_provider_changes_nothing() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("provider-keep");
+    suggestions_page(&mut h);
+    h.click("Provider");
+    h.click("Google");
+    h.click("Keep On this Mac");
+    let s = &h.app.settings.suggestions;
+    assert_eq!(s.provider(), ProviderKind::Local);
+    assert!(!s.cloud_ok);
+    assert!(!h.has_text("Send your code to Google?"));
+}
+
+#[test]
+fn a_cloud_provider_says_where_code_goes() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("provider-host");
+    suggestions_page(&mut h);
+    assert!(!h.has_text("Code you edit is sent to api.anthropic.com"));
+    let s = &mut h.app.settings.suggestions;
+    s.cloud_ok = true;
+    s.choose(ProviderKind::Anthropic);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has_text("Code you edit is sent to api.anthropic.com"));
+    let s = &mut h.app.settings.suggestions;
+    s.choose(ProviderKind::Fim);
+    s.fim.endpoint = "https://codestral.mistral.ai/v1".into();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has_text("Code you edit is sent to codestral.mistral.ai"));
+}
+
+#[test]
+fn old_chat_settings_show_chat_without_asking() {
+    let mut h = Harness::new("provider-old");
+    h.app.settings.suggestions = crate::settings::Settings::from_toml(
+        "[suggestions]\nenabled = true\nendpoint = \"https://api.x.ai/v1\"\nmodel = \"grok\"\n",
+    )
+    .unwrap()
+    .suggestions;
+    suggestions_page(&mut h);
+    assert!(h.has_text("OpenAI-compatible (chat)"));
+    assert!(h.has_text("Code you edit is sent to api.x.ai"));
+    assert!(h.has_text("Endpoint:"));
+}
+
+#[test]
+fn apple_intelligence_is_greyed() {
+    let mut h = Harness::new("provider-apple");
+    suggestions_page(&mut h);
+    h.click("Provider");
+    let id = h.button("Apple Intelligence").expect("in the list");
+    assert!(h.nodes.iter().any(|(i, n)| *i == id && n.is_disabled()));
+}
+
+#[test]
+fn each_provider_shows_its_own_settings() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("provider-rows");
+    h.app.settings.suggestions.cloud_ok = true;
+    suggestions_page(&mut h);
+    let shows = |h: &mut Harness, kind: ProviderKind, yes: &[&str], no: &[&str]| {
+        h.app.settings.suggestions.choose(kind);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        for t in yes {
+            assert!(h.has_text(t), "{kind:?} shows {t}");
+        }
+        for t in no {
+            assert!(!h.has_text(t), "{kind:?} hides {t}");
+        }
+    };
+    shows(&mut h, ProviderKind::Anthropic, &["API key:", "Model:"], &["Endpoint:", "Server:"]);
+    shows(&mut h, ProviderKind::Fim, &["Endpoint:", "API key:", "Template:"], &["Server:"]);
+    shows(&mut h, ProviderKind::LocalServer, &["Server:", "Address:"], &["API key:", "Endpoint:"]);
+    shows(&mut h, ProviderKind::Local, &["Suggestion delay:"], &["API key:", "Server:"]);
+}
+
+#[test]
+fn ai_prompts_work_with_a_provider_that_needs_no_endpoint() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::with_files("provider-menu", &[("add.go", COMMENT_ME)]);
+    let s = &mut h.app.settings.suggestions;
+    s.enabled = true;
+    s.automatic = false;
+    s.cloud_ok = true;
+    s.choose(ProviderKind::Anthropic);
+    s.anthropic.api_key = "k".into();
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("\treturn", 3);
+    h.click("AI");
+    let id = h.button("AI Comments").expect("in the menu");
+    assert!(!h.nodes.iter().any(|(i, n)| *i == id && n.is_disabled()));
 }

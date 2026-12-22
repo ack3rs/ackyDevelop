@@ -74,10 +74,9 @@ impl State {
             self.clear();
             return;
         }
-        if self.config.endpoint.trim().is_empty() || self.config.model.trim().is_empty() {
+        if let Some(missing) = self.config.missing() {
             self.clear();
-            self.error =
-                Some("Configure an endpoint and model in Settings › Code Suggestions".into());
+            self.error = Some(missing);
             return;
         }
         if let Err(e) = shortcut(&self.config.trigger_shortcut) {

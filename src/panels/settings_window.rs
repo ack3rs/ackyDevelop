@@ -16,6 +16,7 @@ use crate::widgets;
 
 pub mod ai_prompts;
 mod appearance;
+mod suggestions;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pane {
@@ -104,7 +105,7 @@ pub struct SettingsUi {
     pub ai_preview_key: Option<ai_prompts::PreviewKey>,
     /// The "Sent for" line last worked out.
     ai_sent: Option<(u64, crate::ai_prompts::Prompt, String)>,
-    models: ModelPicker,
+    suggest: suggestions::State,
     toasts: super::toasts::Toasts,
     /// Frames drawn since opening; a new window needs a few to appear.
     frames: u8,
@@ -203,19 +204,36 @@ pub fn index() -> &'static [Entry] {
     static INDEX: std::sync::OnceLock<Vec<Entry>> = std::sync::OnceLock::new();
     INDEX.get_or_init(|| {
         let mut settings = Settings::default();
-        let mut models = ModelPicker::default();
-        groups(&mut settings, &mut models)
-            .into_iter()
-            .flat_map(|g| {
-                let pane = g.pane;
-                g.rows.into_iter().map(move |r| Entry {
-                    pane,
-                    label: r.label,
-                    help: r.help,
+        let mut suggest = suggestions::State::default();
+        let rows = |groups: Vec<Group>| {
+            groups
+                .into_iter()
+                .flat_map(|g| {
+                    let pane = g.pane;
+                    g.rows.into_iter().map(move |r| Entry {
+                        pane,
+                        label: r.label,
+                        help: r.help,
+                    })
                 })
-            })
-            .chain(ai_prompts::ENTRIES)
-            .collect()
+                .collect::<Vec<_>>()
+        };
+        let mut entries = rows(groups(&mut settings, &mut suggest));
+        // Every provider's rows, so "API key" is found whichever is chosen.
+        for kind in crate::settings::ProviderKind::ALL {
+            let mut s = crate::settings::Suggestions {
+                provider: Some(kind),
+                ..Default::default()
+            };
+            let mut usage = Default::default();
+            for e in rows(suggestions::groups(&mut s, &mut usage, &mut suggest)) {
+                if !entries.iter().any(|x| x.pane == e.pane && x.label == e.label) {
+                    entries.push(e);
+                }
+            }
+        }
+        entries.extend(ai_prompts::ENTRIES);
+        entries
     })
 }
 
@@ -236,7 +254,7 @@ impl Default for SettingsUi {
     fn default() -> Self {
         Self {
             open: false,
-            models: ModelPicker::default(),
+            suggest: suggestions::State::default(),
             toasts: Default::default(),
             frames: 0,
             pane: Pane::Appearance,
@@ -384,22 +402,23 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
     );
     ui.add_space(design::TITLE_GAP - ui.spacing().item_spacing.y);
 
-    // The recommendation, always shown (Ackers, 2026-12-14).
+    // What the choice means, always shown (Ackers, 2026-12-14; #20).
     if !searching && state.pane == Pane::Suggestions {
         ui.label(
-            "We recommend a locally hosted model, so your code never leaves your computer. \
-             Any OpenAI-compatible endpoint works, local or remote.",
+            "Choose one provider. Local ones keep your code on this Mac; cloud ones send it \
+             to them as you type.",
         );
         ui.label(widgets::dim(
-            "ackyDevelop makes every effort to keep secrets from being sent to the model, \
-             but it can't recognise every secret: treat whatever you open as visible to the \
-             endpoint.",
+            "Never sent to any provider: .env files, keys, credentials, or lines that set a \
+             secret. ackyDevelop can't recognise every secret, so treat whatever you open as \
+             visible to a cloud provider.",
         ));
         ui.add_space(10.0);
     }
     // What leaves the machine, before any switch (Ackers, 2026-12-14).
     if !searching
         && state.pane == Pane::Suggestions
+        && settings.suggestions.provider().is_cloud()
         && !settings.dismissed.iter().any(|d| d == SUGGESTIONS_WARNING)
     {
         if suggestions_warning(ui) {
@@ -431,7 +450,7 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
             }
             let mut shown = 0;
             let mut last_pane = None;
-            for mut group in groups(settings, &mut state.models) {
+            for mut group in groups(settings, &mut state.suggest) {
                 if searching {
                     group.rows.retain(|r| r.matches(&query));
                 } else if group.pane != state.pane {
@@ -459,7 +478,8 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
                 ui.vertical_centered(|ui| ui.label(widgets::dim("No settings match.")));
             }
         });
-    if let Some(error) = state.models.error.take()
+    suggestions::after(ui.ctx(), &mut state.suggest, &mut settings.suggestions);
+    if let Some(error) = state.suggest.models.error.take()
         && settings.suggestions.enabled
     {
         state.toasts.error("Code suggestions", error);
@@ -483,6 +503,8 @@ enum Control<'a> {
     /// Anything else, after the label.
     Other(Box<dyn FnOnce(&mut Ui) + 'a>),
     Colour(&'a mut Color32, Color32),
+    /// A line across the group, without a label: where code goes.
+    Banner(String),
 }
 
 impl Row<'_> {
@@ -557,7 +579,7 @@ fn draw_group(ui: &mut Ui, group: Group, highlight: &mut Option<Highlight>) {
     let others = group
         .rows
         .iter()
-        .filter(|r| !matches!(r.control, Control::Check(_)));
+        .filter(|r| !matches!(r.control, Control::Check(_) | Control::Banner(_)));
     let labels = others.map(|r| width(ui, r.label)).fold(0.0, f32::max);
     indented(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -583,6 +605,19 @@ fn draw_group(ui: &mut Ui, group: Group, highlight: &mut Option<Highlight>) {
                             widgets::outlined(ui);
                             add(ui);
                         });
+                    }
+                    Control::Banner(text) => {
+                        let c = theme::c();
+                        Frame::new()
+                            .fill(c.orange.gamma_multiply(0.12))
+                            .corner_radius(6)
+                            .inner_margin(Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(icon::CLOUD).color(c.orange));
+                                    ui.label(RichText::new(text).color(c.orange));
+                                });
+                            });
                     }
                     Control::Colour(colour, default) => {
                         ui.horizontal(|ui| {
@@ -639,7 +674,7 @@ fn flash_row(
 
 /// Every setting, as groups of rows. Fields are split out first so each row
 /// can hold its own `&mut`.
-fn groups<'a>(s: &'a mut Settings, models: &'a mut ModelPicker) -> Vec<Group<'a>> {
+fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<Group<'a>> {
     let Settings {
         appearance,
         editor,
@@ -658,9 +693,6 @@ fn groups<'a>(s: &'a mut Settings, models: &'a mut ModelPicker) -> Vec<Group<'a>
         themes,
         problems: _,
     } = s;
-    let suggestion_model = &mut suggestions.model;
-    let model_endpoint = suggestions.endpoint.clone();
-    let model_key = suggestions.api_key.clone();
     let theme = themes.entry(appearance.theme.clone()).or_default();
     let mut groups = appearance::groups(theme);
     groups.extend([
@@ -761,109 +793,6 @@ fn groups<'a>(s: &'a mut Settings, models: &'a mut ModelPicker) -> Vec<Group<'a>
             ],
         },
         Group {
-            pane: Pane::Suggestions,
-            title: Some("Inline code suggestions"),
-            rows: vec![
-                check(
-                    "Enable suggestions",
-                    "Sends nearby code to your configured endpoint. Tab accepts; Esc dismisses. \
-                     Never sent: .env files, keys, credentials, or code that sets a secret",
-                    &mut suggestions.enabled,
-                ),
-                check(
-                    "Automatic suggestions",
-                    "Ask after a pause in typing. Off: only the trigger shortcut asks",
-                    &mut suggestions.automatic,
-                ),
-                row(
-                    "Endpoint",
-                    "API base URL including /v1, or the full /chat/completions URL",
-                    text_field(&mut suggestions.endpoint, "https://api.x.ai/v1"),
-                ),
-                row(
-                    "API key",
-                    "Kept only in your own settings.toml, never in the project",
-                    |ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut suggestions.api_key)
-                                .password(true)
-                                .desired_width(220.),
-                        );
-                    },
-                ),
-                row(
-                    "Suggestion delay",
-                    "Pause after typing before asking, when automatic (0–10000 ms)",
-                    |ui| {
-                        let mut delay = suggestions.delay_ms.min(10_000) as f32;
-                        widgets::stepper(ui, &mut delay, 0.0..=10_000.0, 50.0, |value| {
-                            format!("{value:.0} ms")
-                        });
-                        suggestions.delay_ms = delay as u32;
-                    },
-                ),
-                row(
-                    "Trigger shortcut",
-                    "Asks for a suggestion straight away. Click, then press the keys (with Cmd, Ctrl or Alt); \
-                     Delete clears. With automatic suggestions off, this is the only way to ask",
-                    {
-                        let shortcut = &mut suggestions.trigger_shortcut;
-                        move |ui: &mut Ui| {
-                            widgets::shortcut_recorder(ui, shortcut, "suggestion_trigger");
-                        }
-                    },
-                ),
-                row(
-                    "Lines before the caret",
-                    "Code sent from above the caret. The file's package and imports are always sent too",
-                    {
-                        let lines = &mut suggestions.lines_before;
-                        move |ui: &mut Ui| {
-                            let mut v = (*lines).min(1_000) as f32;
-                            widgets::stepper(ui, &mut v, 0.0..=1_000.0, 10.0, |v| {
-                                format!("{v:.0} lines")
-                            });
-                            *lines = v as u32;
-                        }
-                    },
-                ),
-                row(
-                    "Lines after the caret",
-                    "Code sent from below the caret; mostly helps close brackets",
-                    {
-                        let lines = &mut suggestions.lines_after;
-                        move |ui: &mut Ui| {
-                            let mut v = (*lines).min(1_000) as f32;
-                            widgets::stepper(ui, &mut v, 0.0..=1_000.0, 10.0, |v| {
-                                format!("{v:.0} lines")
-                            });
-                            *lines = v as u32;
-                        }
-                    },
-                ),
-                row(
-                    "Tokens used",
-                    "As your endpoint reported them, including answers that came too late to show",
-                    move |ui: &mut Ui| {
-                        ui.label(widgets::dim(usage_text(suggestion_usage)));
-                        widgets::plain(ui);
-                        if ui
-                            .small_button("Reset")
-                            .on_hover_text("Start counting again from zero")
-                            .clicked()
-                        {
-                            suggestion_usage.reset();
-                        }
-                    },
-                ),
-                row(
-                    "Model",
-                    "Best option favours code and fast text models",
-                    move |ui| models.show(ui, &model_endpoint, &model_key, suggestion_model),
-                ),
-            ],
-        },
-        Group {
             pane: Pane::Mcp,
             title: None,
             rows: vec![
@@ -934,6 +863,14 @@ fn groups<'a>(s: &'a mut Settings, models: &'a mut ModelPicker) -> Vec<Group<'a>
             ],
         },
     ]);
+    let at = groups
+        .iter()
+        .position(|g| g.pane == Pane::Mcp)
+        .unwrap_or(groups.len());
+    groups.splice(
+        at..at,
+        suggestions::groups(suggestions, suggestion_usage, suggest),
+    );
     groups
 }
 
@@ -1134,7 +1071,7 @@ fn suggestions_warning(ui: &mut Ui) -> bool {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!("{} Code is sent to your endpoint", icon::WARNING))
+                    RichText::new(format!("{} Code is sent to your provider", icon::WARNING))
                         .color(c.orange)
                         .strong(),
                 );
@@ -1376,19 +1313,37 @@ fn text_field<'a>(v: &'a mut String, hint: &'static str) -> impl FnOnce(&mut Ui)
 
 #[derive(Default)]
 struct ModelPicker {
-    endpoint: String,
-    key: String,
+    /// The provider and settings the list was asked of.
+    asked: String,
     pending: Option<std::sync::mpsc::Receiver<Result<Vec<String>, String>>>,
     items: Vec<String>,
     error: Option<String>,
     loaded: bool,
 }
 impl ModelPicker {
-    fn show(&mut self, ui: &mut Ui, endpoint: &str, key: &str, model: &mut String) {
-        if self.endpoint != endpoint || self.key != key {
+    /// The model field: the provider's list, best first, or any ID typed.
+    /// `query` holds the provider's own settings; `empty` is shown with no
+    /// model chosen.
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        query: crate::settings::Suggestions,
+        model: &mut String,
+        empty: &str,
+    ) {
+        let kind = query.provider();
+        let asked = format!(
+            "{kind:?}|{}|{}|{}|{}|{}|{}",
+            query.endpoint,
+            query.api_key,
+            query.fim.endpoint,
+            query.fim.api_key,
+            query.anthropic.api_key,
+            query.google.api_key
+        );
+        if self.asked != asked {
             *self = Self {
-                endpoint: endpoint.into(),
-                key: key.into(),
+                asked,
                 ..Default::default()
             };
         }
@@ -1397,7 +1352,7 @@ impl ModelPicker {
                 egui::ComboBox::from_id_salt("suggestion_models")
                     .width(220.)
                     .selected_text(if model.is_empty() {
-                        "Choose a model"
+                        empty
                     } else {
                         model.as_str()
                     })
@@ -1441,16 +1396,11 @@ impl ModelPicker {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        if !endpoint.trim().is_empty() && ((!self.loaded && self.pending.is_none()) || refresh) {
+        if query.missing_to_list().is_none()
+            && ((!self.loaded && self.pending.is_none()) || refresh)
+        {
             self.loaded = true;
-            self.pending = Some(crate::suggestions::models(
-                crate::settings::Suggestions {
-                    endpoint: endpoint.into(),
-                    api_key: key.into(),
-                    ..Default::default()
-                },
-                ui.ctx().clone(),
-            ));
+            self.pending = Some(crate::suggestions::models(query, ui.ctx().clone()));
         }
     }
 }

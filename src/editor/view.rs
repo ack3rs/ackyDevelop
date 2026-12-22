@@ -430,8 +430,11 @@ fn prompt_target(
 ) -> Result<std::ops::Range<usize>, &'static str> {
     use crate::ai_prompts::WorksOn;
     let config = view.inline.config();
-    if !config.enabled || config.endpoint.trim().is_empty() || config.model.trim().is_empty() {
+    if !config.enabled || config.missing().is_some() {
         return Err("Turn on Code Suggestions in Settings to use AI");
+    }
+    if !config.provider().can_chat() {
+        return Err("AI needs a chat provider: choose one in Settings › Code Suggestions");
     }
     if view.ai.is_some() {
         return Err("Already running a prompt in this tab");

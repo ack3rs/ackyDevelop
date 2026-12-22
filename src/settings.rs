@@ -355,6 +355,70 @@ impl Suggestions {
         }
         self.provider = Some(kind);
     }
+    /// What the chosen provider still needs before it can be asked, said
+    /// as the fix; None when it's ready.
+    pub fn missing(&self) -> Option<String> {
+        const WHERE: &str = "in Settings › Code Suggestions";
+        let blank = |s: &str| s.trim().is_empty();
+        let configure = || Some(format!("Configure an endpoint and model {WHERE}"));
+        match self.provider() {
+            ProviderKind::Local => None,
+            ProviderKind::Apple => Some("Apple Intelligence isn't available yet".into()),
+            ProviderKind::Chat if blank(&self.endpoint) || blank(&self.model) => configure(),
+            ProviderKind::Fim if blank(&self.fim.endpoint) || blank(&self.fim.model) => configure(),
+            ProviderKind::Anthropic if blank(&self.anthropic.api_key) => {
+                Some(format!("Add your Anthropic API key {WHERE}"))
+            }
+            ProviderKind::Google if blank(&self.google.api_key) => {
+                Some(format!("Add your Google API key {WHERE}"))
+            }
+            ProviderKind::Google if blank(&self.google.model) => {
+                Some(format!("Choose a Google model {WHERE}"))
+            }
+            ProviderKind::LocalServer if blank(&self.server.model) => {
+                Some(format!("Choose a model {WHERE}"))
+            }
+            _ => None,
+        }
+    }
+    /// Where code goes, for a cloud provider: "api.anthropic.com".
+    pub fn sends_to(&self) -> Option<String> {
+        let host = |url: &str, otherwise: &str| {
+            reqwest::Url::parse(url.trim())
+                .ok()
+                .and_then(|u| {
+                    let host = u.host_str()?.to_owned();
+                    Some(match u.port() {
+                        Some(port) => format!("{host}:{port}"),
+                        None => host,
+                    })
+                })
+                .unwrap_or_else(|| otherwise.to_owned())
+        };
+        match self.provider() {
+            ProviderKind::Chat => Some(host(&self.endpoint, "your endpoint")),
+            ProviderKind::Fim => Some(host(&self.fim.endpoint, "your endpoint")),
+            ProviderKind::Anthropic => Some(host(&self.anthropic.endpoint, "api.anthropic.com")),
+            ProviderKind::Google => Some(host(
+                &self.google.endpoint,
+                "generativelanguage.googleapis.com",
+            )),
+            _ => None,
+        }
+    }
+    /// What's needed before the provider's models can be listed: its
+    /// endpoint or key. None when it can be asked.
+    pub fn missing_to_list(&self) -> Option<&'static str> {
+        let blank = |s: &str| s.trim().is_empty();
+        match self.provider() {
+            ProviderKind::Chat if blank(&self.endpoint) => Some("endpoint"),
+            ProviderKind::Fim if blank(&self.fim.endpoint) => Some("endpoint"),
+            ProviderKind::Anthropic if blank(&self.anthropic.api_key) => Some("key"),
+            ProviderKind::Google if blank(&self.google.api_key) => Some("key"),
+            ProviderKind::Chat | ProviderKind::Fim | ProviderKind::Anthropic | ProviderKind::Google => None,
+            _ => Some("provider"),
+        }
+    }
     /// Code may go to a cloud provider without asking: you agreed, or you
     /// set up a chat endpoint before providers existed.
     pub fn cloud_agreed(&self) -> bool {
@@ -849,6 +913,40 @@ mod hex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_each_provider_still_needs() {
+        let mut s = Suggestions {
+            enabled: true,
+            ..Default::default()
+        };
+        assert_eq!(s.missing(), None, "on this Mac needs nothing typed");
+        let configure = Some("Configure an endpoint and model in Settings › Code Suggestions".to_owned());
+        s.choose(ProviderKind::Chat);
+        assert_eq!(s.missing(), configure);
+        s.choose(ProviderKind::Fim);
+        assert_eq!(s.missing(), configure);
+        s.choose(ProviderKind::Anthropic);
+        assert_eq!(
+            s.missing().as_deref(),
+            Some("Add your Anthropic API key in Settings › Code Suggestions")
+        );
+        s.anthropic.api_key = "k".into();
+        assert_eq!(s.missing(), None, "a default model");
+        s.choose(ProviderKind::Google);
+        s.google.api_key = "k".into();
+        assert_eq!(
+            s.missing().as_deref(),
+            Some("Choose a Google model in Settings › Code Suggestions")
+        );
+        s.choose(ProviderKind::LocalServer);
+        assert_eq!(
+            s.missing().as_deref(),
+            Some("Choose a model in Settings › Code Suggestions")
+        );
+        s.choose(ProviderKind::Apple);
+        assert_eq!(s.missing().as_deref(), Some("Apple Intelligence isn't available yet"));
+    }
 
     #[test]
     fn old_settings_with_an_endpoint_stay_on_chat() {

@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 use std::sync::mpsc::{self, Receiver};
 use tokio::sync::watch;
 
-mod anthropic;
+pub mod anthropic;
 mod chat;
-mod fim;
+pub mod fim;
 mod google;
 pub mod server;
 pub mod provider;
