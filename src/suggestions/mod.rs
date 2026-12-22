@@ -9,6 +9,7 @@ mod anthropic;
 mod chat;
 mod fim;
 mod google;
+pub mod server;
 pub mod provider;
 pub use chat::endpoint;
 #[cfg(test)]

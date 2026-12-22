@@ -1,6 +1,6 @@
 //! One way in for every place suggestions come from (#14). `refuse` has
 //! already run by the time a request gets here.
-use super::{Request, SYSTEM_PROMPT, anthropic, chat, clean, fim, google, user_json};
+use super::{Request, SYSTEM_PROMPT, anthropic, chat, clean, fim, google, server, user_json};
 use crate::settings::{Local, ProviderKind, Remote, Server, Suggestions};
 use serde_json::Value;
 
@@ -55,16 +55,7 @@ impl Provider {
             Self::Chat(remote) => {
                 chat::chat(client, remote, SYSTEM_PROMPT, &user_json(r), 64 * 1024).await?
             }
-            Self::Server(server) => {
-                chat::chat(
-                    client,
-                    &server_chat(server),
-                    SYSTEM_PROMPT,
-                    &user_json(r),
-                    64 * 1024,
-                )
-                .await?
-            }
+            Self::Server(s) => server::complete(client, s, r).await?,
             Self::Fim(remote) => {
                 fim::complete(
                     client,
@@ -104,7 +95,7 @@ impl Provider {
         }
         match self {
             Self::Chat(remote) => chat::chat(client, remote, system, user, limit).await,
-            Self::Server(server) => chat::chat(client, &server_chat(server), system, user, limit).await,
+            Self::Server(s) => chat::chat(client, &server::chat_remote(s), system, user, limit).await,
             Self::Anthropic(remote) => anthropic::chat(client, remote, system, user, 8192, limit).await,
             Self::Google(remote) => google::chat(client, remote, system, user, 8192, limit).await,
             _ => Err(self.not_ready()),
@@ -140,15 +131,6 @@ impl Provider {
             return Err("No text models were listed; enter a model ID".into());
         }
         Ok(models)
-    }
-}
-
-/// Ollama and LM Studio both answer OpenAI-style chat under /v1, with no key.
-fn server_chat(server: &Server) -> Remote {
-    Remote {
-        endpoint: format!("{}/v1", server.address()),
-        model: server.model.clone(),
-        ..Remote::default()
     }
 }
 
