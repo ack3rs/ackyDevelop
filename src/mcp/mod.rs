@@ -5,6 +5,7 @@
 pub mod bridge;
 pub mod host;
 pub mod protocol;
+pub mod route;
 pub mod secrets;
 pub mod server;
 pub mod tools;
