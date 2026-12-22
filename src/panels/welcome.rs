@@ -35,7 +35,11 @@ pub fn show_sidebar(ui: &mut Ui, icon: &egui::TextureHandle, plugins: bool) -> O
         app_icon(ui, icon, 44.0);
         ui.vertical(|ui| {
             ui.add_space(4.0);
-            ui.label(theme::title("ackyDevelop"));
+            ui.label(
+                RichText::new("ackyDevelop")
+                    .font(FontId::new(base(ui) + 1.0, theme::display()))
+                    .color(theme::c().text),
+            );
             ui.label(widgets::dim(env!("CARGO_PKG_VERSION")));
         });
     });
@@ -87,7 +91,7 @@ pub fn show_main(
         ui.set_min_height(30.0);
         ui.label(
             RichText::new("Projects")
-                .font(FontId::new(base(ui) + 9.0, theme::display_semibold()))
+                .font(FontId::new(base(ui) + 4.0, theme::display()))
                 .color(theme::c().text),
         );
 
@@ -103,16 +107,17 @@ pub fn show_main(
             {
                 action = Some(Action::OpenFolder);
             }
-            // The main action: filled in the accent colour.
+            // The main action: quiet, with its + in the accent colour.
             let c = theme::c();
-            let new = ui.add(
-                egui::Button::new(
-                    RichText::new(format!("{} New Project", icon::PLUS))
-                        .color(c.window_bg)
-                        .strong(),
-                )
-                .fill(c.accent),
+            let mut job = egui::text::LayoutJob::default();
+            let font = TextStyle::Button.resolve(ui.style());
+            job.append(
+                icon::PLUS,
+                0.0,
+                egui::TextFormat::simple(font.clone(), c.accent),
             );
+            job.append(" New Project", 0.0, egui::TextFormat::simple(font, c.text));
+            let new = ui.add(egui::Button::new(job));
             if new.clicked() {
                 state.dialog = Some(new_project::Dialog::new(Kind::New, recent.folder()));
             }
@@ -150,7 +155,7 @@ pub fn show_main(
             ui.add_space(12.0);
             ui.label(
                 RichText::new("Welcome to ackyDevelop")
-                    .font(FontId::new(base(ui) + 9.0, theme::display_semibold()))
+                    .font(FontId::new(base(ui) + 4.0, theme::display()))
                     .color(theme::c().text),
             );
             ui.add_space(8.0);
@@ -208,13 +213,13 @@ fn group_heading(ui: &mut Ui, folder: &Path, count: usize) {
         ui.add_space(8.0);
         ui.label(
             RichText::new(name.to_uppercase())
-                .font(FontId::new(size - 1.5, theme::display_semibold()))
+                .font(FontId::new(size - 2.0, theme::display()))
                 .extra_letter_spacing(1.2)
-                .color(c.label),
+                .color(c.text_dim),
         );
         ui.label(
             RichText::new(count.to_string())
-                .font(FontId::new(size - 1.5, theme::display()))
+                .font(FontId::new(size - 2.0, theme::display()))
                 .color(c.text_dim),
         );
         let drawn = ui
@@ -275,7 +280,7 @@ fn project_row(
     let c = theme::c();
     let size = base(ui);
     let missing = !project.path.is_dir();
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::click());
 
     if response.hovered() {
         ui.painter()
@@ -292,10 +297,10 @@ fn project_row(
     } else {
         project.badge_colour()
     };
-    widgets::badge(&mut row, &project.initials(), colour, 36.0);
-    row.add_space(8.0);
+    widgets::badge(&mut row, &project.initials(), colour, 30.0);
+    row.add_space(10.0);
 
-    let name_font = FontId::new(size + 2.0, theme::display_semibold());
+    let name_font = FontId::new(size + 1.0, theme::display());
     let sub_font = FontId::new(size - 1.0, theme::display());
     let mono = FontId::new(size - 2.0, FontFamily::Monospace);
     let subtitle = if missing {

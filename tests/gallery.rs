@@ -375,3 +375,48 @@ fn branch_popup() {
     std::thread::sleep(std::time::Duration::from_millis(500));
     editor.picture(&to.join("branch-popup-end.png")).unwrap();
 }
+
+/// The Projects page, with recent projects in two folders.
+#[test]
+#[ignore]
+fn welcome_projects() {
+    let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/gallery");
+    std::fs::create_dir_all(&to).unwrap();
+    let mut editor = Editor::start_with("Projects/Corner/shop", FILES, false, "", |project| {
+        let home = project.ancestors().nth(3).unwrap().to_owned();
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            let who = ["-c", "user.name=Sam", "-c", "user.email=sam@example.com"];
+            let done = Command::new("git")
+                .args(who)
+                .args(args)
+                .current_dir(dir)
+                .output();
+            assert!(done.unwrap().status.success(), "git {args:?}");
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let mut list = String::new();
+        for (folder, name, branch, hours) in [
+            ("Corner", "till", "main", 2),
+            ("Corner", "stock-api", "feat/barcodes", 26),
+            ("Garden", "planner", "main", 72),
+            ("Garden", "infrastructure", "master", 200),
+        ] {
+            let dir = home.join("Projects").join(folder).join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("main.go"), "package main\n").unwrap();
+            git(&dir, &["init", "-q", "-b", branch]);
+            git(&dir, &["add", "."]);
+            git(&dir, &["commit", "-q", "-m", "Start"]);
+            list.push_str(&format!("{}\t{}\n", dir.display(), now - hours * 3600));
+        }
+        let config = home.join("Library/Application Support/ackyDevelop");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("recent-projects.txt"), list).unwrap();
+    });
+    editor.run("file.close_project");
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    editor.picture(&to.join("welcome-projects.png")).unwrap();
+}
