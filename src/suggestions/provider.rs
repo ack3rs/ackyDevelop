@@ -91,7 +91,7 @@ impl Provider {
                     .await
                     .map_err(|_| "The local model stopped".to_owned())??
             }
-            Self::Apple => return Err(self.not_ready()),
+            Self::Apple => super::apple::complete(client, r).await?,
         };
         Ok(clean(&text))
     }
@@ -119,6 +119,7 @@ impl Provider {
                 anthropic::chat(client, remote, system, user, 8192, limit).await
             }
             Self::Google(remote) => google::chat(client, remote, system, user, 8192, limit).await,
+            Self::Apple => chat::chat(client, &super::apple::remote()?, system, user, limit).await,
             _ => Err(self.not_ready()),
         }
     }

@@ -3,6 +3,7 @@
 //! switch to a cloud provider asks once.
 use super::{Control, Group, ModelPicker, Pane, Row, check, row, text_field, usage_text};
 use crate::settings::{ProviderKind, Remote, Server, ServerKind, SuggestionUsage, Suggestions};
+use crate::suggestions::apple;
 use crate::suggestions::server::Found;
 use crate::{theme, widgets};
 use egui::{RichText, Ui, vec2};
@@ -208,13 +209,7 @@ pub(super) fn groups<'a>(
             "Model on this Mac"
         }
         ProviderKind::Apple => {
-            rows.push(row(
-                "Status",
-                "Apple's on-device model, on Macs with Apple Intelligence",
-                |ui: &mut Ui| {
-                    ui.label(widgets::dim("Not available yet"));
-                },
-            ));
+            rows.push(row("Status", APPLE_HELP, |ui: &mut Ui| apple_status(ui)));
             "Apple Intelligence"
         }
     };
@@ -398,14 +393,14 @@ fn picker(ui: &mut Ui, kind: ProviderKind, picked: &mut Option<ProviderKind>) {
 fn option(ui: &mut Ui, k: ProviderKind, current: ProviderKind, picked: &mut Option<ProviderKind>) {
     let about = match k {
         ProviderKind::Local => "A small coding model, downloaded once",
-        ProviderKind::Apple => "Apple's on-device model · not available yet",
+        ProviderKind::Apple => &apple_about(),
         ProviderKind::LocalServer => "A model server you run",
         ProviderKind::Chat => "OpenAI, xAI, Groq and others",
         ProviderKind::Fim => "Fill-in-the-middle: Codestral, DeepSeek, llama-server",
         ProviderKind::Anthropic => "Claude models",
         ProviderKind::Google => "Gemini models",
     };
-    let enabled = k != ProviderKind::Apple;
+    let enabled = k != ProviderKind::Apple || apple::status().is_none();
     let response = ui
         .add_enabled(enabled, egui::Button::selectable(k == current, k.title()))
         .on_hover_text(about);
@@ -824,7 +819,7 @@ fn provider_help(kind: ProviderKind) -> &'static str {
         ProviderKind::Local => {
             "Local: suggestions run here on the GPU, with no account and no network"
         }
-        ProviderKind::Apple => "Local: Apple's on-device model",
+        ProviderKind::Apple => "Local: Apple's on-device model, through macOS's fm tool",
         ProviderKind::LocalServer => "Local: a model server you already run on this Mac",
         ProviderKind::Chat => "Cloud: any OpenAI-compatible endpoint, with your own API key",
         ProviderKind::Fim => "Cloud: a fill-in-the-middle endpoint, with your own API key",
@@ -833,16 +828,17 @@ fn provider_help(kind: ProviderKind) -> &'static str {
     }
 }
 
-fn provider_about(k: ProviderKind) -> &'static str {
-    match k {
+fn provider_about(k: ProviderKind) -> String {
+    let about = match k {
         ProviderKind::Local => "A small coding model, downloaded once",
-        ProviderKind::Apple => "Apple's on-device model · not on this Mac",
+        ProviderKind::Apple => return apple_about(),
         ProviderKind::LocalServer => "A model server you run",
         ProviderKind::Chat => "OpenAI, xAI, Groq and others",
         ProviderKind::Fim => "Fill-in-the-middle: Codestral, DeepSeek",
         ProviderKind::Anthropic => "Claude models",
         ProviderKind::Google => "Gemini models",
-    }
+    };
+    about.into()
 }
 
 /// The provider field (320 wide, a dot, the name, a chevron) and its list.
@@ -917,7 +913,8 @@ fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind
 /// One provider in the list: a dot, its name, a line about it.
 fn choice(ui: &mut Ui, k: ProviderKind, current: ProviderKind, picked: &mut Option<ProviderKind>) {
     let c = theme::c();
-    let enabled = k != ProviderKind::Apple;
+    let enabled = k != ProviderKind::Apple || apple::status().is_none();
+    let about = provider_about(k);
     let sense = if enabled {
         Sense::click()
     } else {
@@ -955,12 +952,15 @@ fn choice(ui: &mut Ui, k: ProviderKind, current: ProviderKind, picked: &mut Opti
     ui.painter().text(
         egui::pos2(x, rect.top() + 29.0),
         egui::Align2::LEFT_TOP,
-        provider_about(k),
+        &about,
         mono(HELP_SIZE),
         fade(c.text_dim),
     );
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, enabled, k == current, k.title())
+        let mut info =
+            egui::WidgetInfo::selected(egui::Role::Button, enabled, k == current, k.title());
+        info.current_text_value = Some(about.clone());
+        info
     });
     if response.clicked() {
         *picked = Some(k);
@@ -1087,15 +1087,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
         ProviderKind::Apple => {
             caption(ui, "APPLE INTELLIGENCE");
             card(ui, false, |ui| {
-                Rows::new(highlight).row(
-                    ui,
-                    "Status",
-                    help_rich("Apple's on-device model, on Macs with Apple Intelligence"),
-                    200.0,
-                    |ui| {
-                        ui.label(help_rich("Not available yet"));
-                    },
-                );
+                Rows::new(highlight).row(ui, "Status", help_rich(APPLE_HELP), 200.0, apple_status);
             });
         }
         cloud => cloud_section(ui, cloud, s, usage, st, highlight),
@@ -1766,4 +1758,21 @@ pub(super) fn after(ctx: &egui::Context, st: &mut State, s: &mut Suggestions) {
         Some(false) => st.confirm = None,
         None => {}
     }
+}
+
+const APPLE_HELP: &str =
+    "Apple's on-device model, through macOS's fm tool. Nothing leaves this Mac";
+
+/// The line under Apple Intelligence in the list: what it is, or the fix.
+fn apple_about() -> String {
+    apple::status().unwrap_or_else(|| "Apple's on-device model".into())
+}
+
+/// Ready, or what Apple Intelligence still needs.
+fn apple_status(ui: &mut Ui) {
+    let c = theme::c();
+    match apple::status() {
+        None => ui.label(RichText::new("● Ready · on this Mac").color(c.green)),
+        Some(fix) => ui.label(RichText::new(format!("● {fix}")).color(c.orange)),
+    };
 }

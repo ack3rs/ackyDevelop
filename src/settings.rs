@@ -166,7 +166,7 @@ impl SuggestionUsage {
 pub enum ProviderKind {
     /// A model built in, running on this Mac (llama.cpp with Metal).
     Local,
-    /// Apple's on-device model (#22): not available yet.
+    /// Apple's on-device model (#22), through macOS's `fm` tool.
     Apple,
     /// Ollama or LM Studio, running on this Mac.
     LocalServer,
@@ -213,7 +213,7 @@ impl ProviderKind {
     pub fn can_chat(self) -> bool {
         matches!(
             self,
-            Self::Chat | Self::Anthropic | Self::Google | Self::LocalServer
+            Self::Chat | Self::Anthropic | Self::Google | Self::LocalServer | Self::Apple
         )
     }
 }
@@ -375,7 +375,7 @@ impl Suggestions {
                 Some(_) => Some(format!("Download the model {WHERE}")),
                 None => Some(format!("Choose a model {WHERE}")),
             },
-            ProviderKind::Apple => Some("Apple Intelligence isn't available yet".into()),
+            ProviderKind::Apple => crate::suggestions::apple::status(),
             ProviderKind::Chat if blank(&self.endpoint) || blank(&self.model) => configure(),
             ProviderKind::Fim if blank(&self.fim.endpoint) || blank(&self.fim.model) => configure(),
             ProviderKind::Anthropic if blank(&self.anthropic.api_key) => {
@@ -969,10 +969,12 @@ mod tests {
             Some("Choose a model in Settings › Code Suggestions")
         );
         s.choose(ProviderKind::Apple);
-        assert_eq!(
-            s.missing().as_deref(),
-            Some("Apple Intelligence isn't available yet")
-        );
+        let fix = "Run `fm license` in Terminal to agree to Apple's terms";
+        crate::suggestions::apple::pretend(Some(Some(fix.into())));
+        assert_eq!(s.missing().as_deref(), Some(fix));
+        crate::suggestions::apple::pretend(Some(None));
+        assert_eq!(s.missing(), None);
+        crate::suggestions::apple::pretend(None);
     }
 
     #[test]

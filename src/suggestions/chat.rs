@@ -34,10 +34,28 @@ pub async fn chat(
     user: &Value,
     limit: usize,
 ) -> Result<String, String> {
+    chat_text(
+        client,
+        remote,
+        system,
+        &serde_json::to_string(user).unwrap(),
+        limit,
+    )
+    .await
+}
+
+/// `chat`, with the user's message as plain text.
+pub async fn chat_text(
+    client: &reqwest::Client,
+    remote: &Remote,
+    system: &str,
+    user: &str,
+    limit: usize,
+) -> Result<String, String> {
     let url = endpoint(&remote.endpoint)?;
     let body = json!({"model":remote.model.trim(),"stream":false,"messages":[
         {"role":"system","content":system},
-        {"role":"user","content":serde_json::to_string(user).unwrap()}
+        {"role":"user","content":user}
     ]});
     let mut request = client.post(url).json(&body);
     if !remote.api_key.is_empty() {
