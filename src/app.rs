@@ -3213,6 +3213,10 @@ impl AckyDevelop {
     fn app_frame(&mut self, ctx: &egui::Context) {
         let ctx = ctx.clone();
         self.settings_ui.mcp = self.mcp.http();
+        self.settings_ui.mcp_project = match &self.focused_window().screen {
+            Screen::Workspace(ws) => Some(ws.project.name.clone()),
+            Screen::Welcome(_) => None,
+        };
         if self.settings_ui.open && self.settings_ui.pane() == settings_window::Pane::AiPrompts {
             // Made again only when the tab, its text or its caret change:
             // copying a big file every frame would slow Settings down.

@@ -126,6 +126,8 @@ pub struct SettingsUi {
     pub requests: Vec<Request>,
     /// The MCP server (#34): where HTTP is, or why it isn't. None when off.
     pub mcp: Option<Result<std::net::SocketAddr, String>>,
+    /// The focused window's project, by name, for the URL (#28).
+    pub mcp_project: Option<String>,
     show_token: bool,
     /// The app icon, once About has been shown.
     logo: Option<egui::TextureHandle>,
@@ -248,6 +250,7 @@ impl Default for SettingsUi {
             requests: Vec::new(),
             mcp: None,
             show_token: false,
+            mcp_project: None,
             logo: None,
             highlight: None,
             ai_selected: 0,
@@ -1062,7 +1065,11 @@ fn mcp_connect(ui: &mut Ui, state: &mut SettingsUi, mcp: &mut crate::settings::M
         match http {
             Ok(at) => {
                 help(ui, "Send the token as: Authorization: Bearer <token>");
-                line(ui, &format!("http://{at}/mcp"), "URL");
+                let project = state.mcp_project.as_deref().unwrap_or("<project name>");
+                line(ui, &format!("http://{at}/mcp?project={project}"), "URL");
+                if state.mcp_project.is_none() {
+                    help(ui, "Put the project's folder name after ?project=");
+                }
                 ui.horizontal(|ui| {
                     copy(ui, &mcp.token, "token");
                     let shown = if state.show_token {

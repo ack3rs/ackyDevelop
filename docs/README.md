@@ -257,9 +257,15 @@ or by clicking **MCP off** in the status bar. That page shows how to connect:
 
 - **With a command**, for clients that start one: `ackydevelop --mcp`. It finds the
   open window whose project the client is working in. Nothing else to set up.
-- **With a URL**, on this computer only: `http://127.0.0.1:47600/mcp`, sending the
-  token as `Authorization: Bearer <token>`. With several windows open, the first has
-  the port. The status bar says **MCP on, no HTTP** in the others.
+- **With a URL**, on this computer only: `http://127.0.0.1:47600/mcp?project=<name>`,
+  sending the token as `Authorization: Bearer <token>`. `<name>` is the project's
+  folder name as ackyDevelop shows it, never its path; Settings shows the URL for the
+  project you're in. Add one entry to your client for each project.
+
+There is one server for the whole app. It runs whenever it's turned on, even with no
+windows open, and sends each call to the window with that project open. A call for a
+project that isn't open, or with no project named, is refused; ackyDevelop never
+opens a project for a client.
 
 A client can read without asking: files as they are in the editor, with your unsaved
 edits; your tabs, cursor and selection; search, errors and symbols. It can also show

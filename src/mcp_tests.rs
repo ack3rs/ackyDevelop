@@ -417,6 +417,38 @@ fn settings_turn_it_on_and_show_how_to_connect() {
 }
 
 #[test]
+fn settings_show_the_url_for_the_project_you_are_in() {
+    let mut h = Harness::new("mcp-url");
+    let place = tempfile::Builder::new()
+        .prefix("am")
+        .tempdir_in("/tmp")
+        .unwrap();
+    h.app.mcp.set_dir(place.path().join("mcp"));
+    h.app.settings.mcp.port = 0;
+    h.app.settings.mcp.enabled = true;
+    h.frame(vec![]);
+    let at = h.app.mcp.http().unwrap().unwrap();
+    let name = h.ws().project.name.clone();
+    h.app.settings_ui.open = true;
+    h.app
+        .settings_ui
+        .show_pane(crate::panels::settings_window::Pane::Mcp);
+    for _ in 0..4 {
+        h.frame(vec![]);
+    }
+    assert!(h.mentions(&format!("http://{at}/mcp?project={name}")));
+    let path = format!("?project={}", h.dir.display());
+    assert!(!h.mentions(&path), "never the path");
+    let ctx = h.ctx.clone();
+    h.app.handle(&ctx, Action::CloseProject);
+    for _ in 0..4 {
+        h.frame(vec![]);
+    }
+    assert!(h.mentions(&format!("http://{at}/mcp?project=<project name>")));
+    assert!(h.mentions("Put the project's folder name after ?project="));
+}
+
+#[test]
 fn the_settings_file_is_only_for_its_owner() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
