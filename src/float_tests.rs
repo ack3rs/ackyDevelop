@@ -1140,3 +1140,20 @@ fn close_window_is_greyed_with_no_windows_open() {
         Err("No window open")
     );
 }
+
+#[test]
+fn with_no_windows_the_plugin_editor_opens_a_welcome_window_on_plugins() {
+    let mut h = no_windows("mw-none-plugins");
+    h.app
+        .settings_ui
+        .requests
+        .push(crate::panels::settings_window::Request::OpenPluginEditor);
+    for _ in 0..4 {
+        h.frame(vec![]);
+    }
+    assert!(h.app.root_open, "a window to show it in");
+    match &h.app.win.screen {
+        Screen::Welcome(w) => assert!(w.plugins.is_some(), "on its Plugins page"),
+        Screen::Workspace(_) => panic!("expected Welcome"),
+    }
+}

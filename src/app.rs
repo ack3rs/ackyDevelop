@@ -3264,7 +3264,16 @@ impl AckyDevelop {
                 }
                 settings_window::Request::OpenPluginEditor => {
                     self.settings_ui.open = false;
-                    self.focused_window().actions.push(Action::PluginEditor);
+                    if self.nothing_shown() {
+                        // No window to show it in: a Welcome window, on its
+                        // Plugins page (#28).
+                        self.open_window(&ctx, None);
+                        if let Some(win) = self.opening.last_mut() {
+                            win.actions.push(Action::PluginEditor);
+                        }
+                    } else {
+                        self.focused_window().actions.push(Action::PluginEditor);
+                    }
                     ctx.request_repaint();
                 }
             }
