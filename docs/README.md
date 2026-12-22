@@ -245,9 +245,10 @@ workspace checks for external changes every two seconds.
 
 Turn on Settings › Code Suggestions for dim previews after a pause in
 typing, or on an optional shortcut. Tab accepts and Esc dismisses.
-[Choose one provider](suggestions.md): **On this Mac** (the default) runs a
-small coding model here on the GPU, downloaded once and checked against
-its SHA-256; **Apple Intelligence** uses Apple's on-device model through
+Suggestions start with nothing chosen and nothing downloaded.
+[Choose one provider](suggestions.md): **On this Mac** runs a
+small coding model you pick here on the GPU, downloaded once and checked against
+its SHA-256 ([how the models compare](suggestion-benchmark.md)); **Apple Intelligence** uses Apple's on-device model through
 the `fm` tool macOS ships; **Ollama / LM Studio** uses a model server you
 run; cloud
 providers (OpenAI-compatible, FIM endpoints, Anthropic, Google) send
