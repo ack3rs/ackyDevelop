@@ -48,7 +48,6 @@ pub(super) fn groups<'a>(
     let fim_query = query(s, ProviderKind::Fim);
     let anthropic_query = query(s, ProviderKind::Anthropic);
     let google_query = query(s, ProviderKind::Google);
-    let server_now = s.server.clone();
     // What On this Mac still needs, or None when it can run.
     let local_status = s.missing().map(|m| {
         m.trim_end_matches(" in Settings › Code Suggestions")
@@ -67,16 +66,10 @@ pub(super) fn groups<'a>(
         fim,
         anthropic,
         google,
-        server,
         local,
         ..
     } = s;
-    let State {
-        models,
-        picked,
-        server: found,
-        ..
-    } = st;
+    let State { models, picked, .. } = st;
     let mut out = vec![Group {
         pane: Pane::Suggestions,
         title: Some("Inline code suggestions"),
@@ -105,13 +98,13 @@ pub(super) fn groups<'a>(
             banner(&mut rows);
             rows.push(row(
                 "Endpoint",
-                "API base URL including /v1, or the full /chat/completions URL",
+                ENDPOINT_HELP,
                 text_field(endpoint, "https://api.x.ai/v1"),
             ));
             rows.push(key_row(api_key));
             rows.push(model_row(models, chat_query, model, "Choose a model"));
             rows.push(tokens_row(usage));
-            Some("OpenAI-compatible (chat)")
+            Some("OpenAI-compatible")
         }
         Some(ProviderKind::Fim) => {
             banner(&mut rows);
@@ -159,41 +152,6 @@ pub(super) fn groups<'a>(
             ));
             rows.push(tokens_row(usage));
             Some("Google")
-        }
-        Some(ProviderKind::LocalServer) => {
-            let Server {
-                kind: server_kind,
-                address,
-                model,
-            } = server;
-            rows.push(row(
-                "Server",
-                "No API key: it only listens on this Mac",
-                move |ui: &mut Ui| {
-                    for k in [ServerKind::Ollama, ServerKind::LmStudio] {
-                        if widgets::pill(ui, k.title(), *server_kind == k).clicked() {
-                            *server_kind = k;
-                        }
-                    }
-                },
-            ));
-            let hint = server_now.kind.default_address();
-            rows.push(row("Address", "Empty uses the server's usual address", {
-                move |ui: &mut Ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(address)
-                            .hint_text(hint)
-                            .desired_width(220.),
-                    );
-                }
-            }));
-            rows.push(row(
-                "Model",
-                "Models that fill in the middle (FIM) suggest better, so they come first",
-                move |ui: &mut Ui| server_models(ui, found, &server_now, model),
-            ));
-            rows.push(tokens_row(usage));
-            Some("Local server")
         }
         Some(ProviderKind::Local) => {
             rows.push(row(
@@ -405,11 +363,7 @@ fn picker(ui: &mut Ui, kind: Option<ProviderKind>, picked: &mut Option<ProviderK
             ui.label(RichText::new(text).small().color(colour));
         };
         heading(ui, "LOCAL · STAYS ON THIS MAC", c.green);
-        for k in [
-            ProviderKind::Local,
-            ProviderKind::Apple,
-            ProviderKind::LocalServer,
-        ] {
+        for k in [ProviderKind::Local, ProviderKind::Apple] {
             option(ui, k, kind, picked);
         }
         ui.separator();
@@ -434,8 +388,7 @@ fn option(
     let about = match k {
         ProviderKind::Local => "A small coding model, downloaded once",
         ProviderKind::Apple => &apple_about(),
-        ProviderKind::LocalServer => "A model server you run",
-        ProviderKind::Chat => "OpenAI, xAI, Groq and others",
+        ProviderKind::Chat => CHAT_ABOUT,
         ProviderKind::Fim => "Fill-in-the-middle: Codestral, DeepSeek, llama-server",
         ProviderKind::Anthropic => "Claude models",
         ProviderKind::Google => "Gemini models",
@@ -465,70 +418,6 @@ fn template_picker(ui: &mut Ui, template: &mut String) {
                 ui.selectable_value(template, t.name().to_owned(), t.name());
             }
         });
-}
-
-/// What the local server has, asked again when it changes or on Refresh.
-fn server_models(ui: &mut Ui, st: &mut ServerState, server: &Server, model: &mut String) {
-    let mut wanted = Server {
-        model: String::new(),
-        ..server.clone()
-    };
-    wanted.address = wanted.address();
-    let refresh = ui
-        .horizontal(|ui| {
-            match &st.found {
-                Some(Ok(found)) => {
-                    let what = match &found.version {
-                        Some(v) => format!("{} {v} is running", server.kind.title()),
-                        None => format!("{} is running", server.kind.title()),
-                    };
-                    ui.label(RichText::new(format!("● {what}")).color(theme::c().green));
-                }
-                Some(Err(e)) => {
-                    ui.label(RichText::new(format!("● {e}")).color(theme::c().orange));
-                }
-                None => {
-                    ui.spinner();
-                }
-            }
-            widgets::plain(ui);
-            ui.small_button("Refresh").clicked()
-        })
-        .inner;
-    if let Some(Ok(found)) = &st.found {
-        ui.vertical(|ui| {
-            for m in &found.models {
-                ui.horizontal(|ui| {
-                    if ui.radio(*model == m.name, &m.name).clicked() {
-                        *model = m.name.clone();
-                    }
-                    let tag = if m.fim { "FIM" } else { "chat only" };
-                    ui.label(widgets::dim(tag).small());
-                    if let Some(size) = m.size {
-                        ui.label(widgets::dim(gigabytes(size)).small());
-                    }
-                });
-            }
-            if found.models.is_empty() {
-                let pull = match server.kind {
-                    ServerKind::Ollama => "No models yet. Run `ollama pull qwen2.5-coder:1.5b`",
-                    ServerKind::LmStudio => "No models loaded. Load one in LM Studio",
-                };
-                ui.label(theme::help(pull));
-            }
-        });
-    }
-    if let Some(rx) = &st.pending
-        && let Ok(result) = rx.try_recv()
-    {
-        st.found = Some(result);
-        st.pending = None;
-    }
-    if refresh || st.asked.as_ref() != Some(&wanted) {
-        st.asked = Some(wanted.clone());
-        st.found = None;
-        st.pending = Some(crate::suggestions::server::detect(wanted, ui.ctx().clone()));
-    }
 }
 
 /// The models On this Mac can run, each with its download.
@@ -842,6 +731,21 @@ fn dot_colour(kind: ProviderKind) -> Color32 {
     }
 }
 
+/// OpenAI-compatible in the provider list: Ollama and LM Studio are in it.
+const CHAT_ABOUT: &str = "OpenAI, xAI, Groq… or Ollama, LM Studio here";
+const ENDPOINT_HELP: &str = "API base URL including /v1, or the full /chat/completions URL. \
+     Ollama and LM Studio fill in theirs on this Mac";
+
+/// The dot for the provider in use: OpenAI-compatible is green when its
+/// endpoint is on this Mac.
+fn dot_for(s: &Suggestions, kind: ProviderKind) -> Color32 {
+    if kind == ProviderKind::Chat && s.endpoint_on_this_mac() {
+        theme::c().green
+    } else {
+        dot_colour(kind)
+    }
+}
+
 /// What the provider field shows before one is chosen.
 const NO_PROVIDER: &str = "Choose a provider";
 
@@ -871,8 +775,10 @@ fn provider_help(kind: Option<ProviderKind>) -> &'static str {
             "Local: suggestions run here on the GPU, with no account and no network"
         }
         ProviderKind::Apple => "Local: Apple's on-device model, through macOS's fm tool",
-        ProviderKind::LocalServer => "Local: a model server you already run on this Mac",
-        ProviderKind::Chat => "Cloud: any OpenAI-compatible endpoint, with your own API key",
+        ProviderKind::Chat => {
+            "Any OpenAI-compatible endpoint: in the cloud with your own API key, \
+             or Ollama and LM Studio on this Mac"
+        }
         ProviderKind::Fim => "Cloud: a fill-in-the-middle endpoint, with your own API key",
         ProviderKind::Anthropic => "Cloud: Anthropic's models, with your own API key",
         ProviderKind::Google => "Cloud: Google's Gemini models, with your own API key",
@@ -883,8 +789,7 @@ fn provider_about(k: ProviderKind) -> String {
     let about = match k {
         ProviderKind::Local => "A small coding model, downloaded once",
         ProviderKind::Apple => return apple_about(),
-        ProviderKind::LocalServer => "A model server you run",
-        ProviderKind::Chat => "OpenAI, xAI, Groq and others",
+        ProviderKind::Chat => CHAT_ABOUT,
         ProviderKind::Fim => "Fill-in-the-middle: Codestral, DeepSeek",
         ProviderKind::Anthropic => "Claude models",
         ProviderKind::Google => "Gemini models",
@@ -913,7 +818,7 @@ fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind
     dot(
         ui,
         egui::pos2(rect.left() + 14.0, rect.center().y),
-        kind.map_or(c.text_dim, dot_colour),
+        kind.map_or(c.text_dim, |k| dot_for(s, k)),
     );
     ui.painter().text(
         egui::pos2(rect.left() + 26.0, rect.center().y),
@@ -941,11 +846,7 @@ fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind
         .show(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             widgets::popup_caption(ui, "Local · stays on this Mac", c.green);
-            for k in [
-                ProviderKind::Local,
-                ProviderKind::Apple,
-                ProviderKind::LocalServer,
-            ] {
+            for k in [ProviderKind::Local, ProviderKind::Apple] {
                 choice(ui, k, kind, picked);
             }
             widgets::popup_divider(ui);
@@ -1025,8 +926,11 @@ fn choice(
 }
 
 /// "Code you edit is sent to api.anthropic.com".
-fn banner(ui: &mut Ui, host: &str) {
+/// Where code goes. Until you agree, it says where it would go, with
+/// Allow: true when that was clicked.
+fn banner(ui: &mut Ui, host: &str, agreed: bool) -> bool {
     let c = theme::c();
+    let mut allow = false;
     ui.add_space(12.0);
     Frame::new()
         .fill(theme::mix(c.island_bg, c.orange, 0.12))
@@ -1037,16 +941,28 @@ fn banner(ui: &mut Ui, host: &str) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.label(RichText::new(icon::CLOUD).size(18.0).color(c.orange));
+                let text = if agreed {
+                    format!("Code you edit is sent to {host}")
+                } else {
+                    format!("Code you edit would go to {host}. Nothing is sent until you allow it")
+                };
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!("Code you edit is sent to {host}"))
+                        RichText::new(text)
                             .font(mono(13.0))
                             .color(theme::mix(c.orange, c.text, 0.5)),
                     )
+                    .wrap()
                     .selectable(false),
                 );
+                if !agreed {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        allow = button(ui, "Allow").clicked();
+                    });
+                }
             });
         });
+    allow
 }
 
 /// A clickable row in a list card: selected ones are tinted. Returns the
@@ -1134,14 +1050,16 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
             },
         );
     });
-    if let Some(host) = s.sends_to() {
-        banner(ui, &host);
+    if let Some(host) = s.sends_to()
+        && banner(ui, &host, s.cloud_agreed())
+        && let Some(k) = kind
+    {
+        st.confirm = Some(k);
     }
 
     match kind {
         None => {}
         Some(ProviderKind::Local) => local_section(ui, s, highlight),
-        Some(ProviderKind::LocalServer) => server_section(ui, s, st, highlight),
         Some(ProviderKind::Apple) => {
             caption(ui, "APPLE INTELLIGENCE");
             card(ui, false, |ui| {
@@ -1157,7 +1075,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
 
     caption(ui, "WHEN TO ASK");
     let delay_help = match kind {
-        Some(ProviderKind::LocalServer) => {
+        Some(ProviderKind::Chat) if s.endpoint_on_this_mac() => {
             "Pause after typing before asking. 200 ms suits a model on this Mac"
         }
         Some(k) if k.is_cloud() => {
@@ -1502,26 +1420,19 @@ fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highli
     });
 }
 
-fn server_section(
-    ui: &mut Ui,
-    s: &mut Suggestions,
-    st: &mut State,
-    highlight: &mut Option<Highlight>,
-) {
+/// The models of the server an endpoint on this Mac stands for (Ollama,
+/// LM Studio or another), asked again when it changes or on Refresh.
+fn server_models(ui: &mut Ui, s: &mut Suggestions, st: &mut State) {
     let c = theme::c();
     let found = &mut st.server;
-    let mut wanted = Server {
-        model: String::new(),
-        ..s.server.clone()
-    };
-    wanted.address = wanted.address();
+    let wanted = crate::settings::Server::on_this_mac(&s.endpoint, "", &s.api_key);
     if let Some(rx) = &found.pending
         && let Ok(result) = rx.try_recv()
     {
         found.found = Some(result);
         found.pending = None;
     }
-    let title = s.server.kind.title();
+    let title = wanted.kind.title();
     let status: egui::WidgetText = match &found.found {
         Some(Ok(f)) => {
             let n = f.models.len();
@@ -1533,7 +1444,10 @@ fn server_section(
             job(&[
                 ("● ", HELP_SIZE, c.green),
                 (
-                    &format!("{title} is running · {models}"),
+                    &match &f.version {
+                        Some(v) => format!("{title} {v} is running on this Mac · {models}"),
+                        None => format!("{title} is running on this Mac · {models}"),
+                    },
                     HELP_SIZE,
                     c.green,
                 ),
@@ -1543,45 +1457,6 @@ fn server_section(
         Some(Err(e)) => job(&[("● ", HELP_SIZE, c.orange), (e, HELP_SIZE, c.orange)]).into(),
         None => help_rich(&format!("Looking for {title}…")).into(),
     };
-    caption(ui, "LOCAL SERVER");
-    card(ui, false, |ui| {
-        let mut rows = Rows::new(highlight);
-        let kind = &mut s.server.kind;
-        rows.row(
-            ui,
-            "Server",
-            help_rich("No API key: it only listens on this Mac"),
-            220.0,
-            |ui| {
-                Frame::new()
-                    .fill(c.window_bg)
-                    .corner_radius(7)
-                    .inner_margin(Margin::same(3))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            // The column lays out right to left: Ollama ends up first.
-                            for k in [ServerKind::LmStudio, ServerKind::Ollama] {
-                                if widgets::pill(ui, k.title(), *kind == k).clicked() {
-                                    *kind = k;
-                                }
-                            }
-                        });
-                    });
-            },
-        );
-        let hint = s.server.kind.default_address();
-        let address = &mut s.server.address;
-        rows.row(ui, "Address", status, 260.0, |ui| {
-            ui.add_sized(
-                vec2(260.0, 30.0),
-                egui::TextEdit::singleline(address)
-                    .hint_text(hint)
-                    .font(mono(13.0))
-                    .margin(Margin::symmetric(10, 7)),
-            );
-        });
-    });
     // MODEL, with Refresh at the end of the caption.
     ui.add_space(22.0);
     let refresh = ui
@@ -1593,8 +1468,9 @@ fn server_section(
             .inner
         })
         .inner;
+    ui.add(egui::Label::new(status).wrap().selectable(false));
     ui.add_space(8.0);
-    let model = &mut s.server.model;
+    let model = &mut s.model;
     card(ui, true, |ui| match &found.found {
         Some(Ok(f)) if !f.models.is_empty() => {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -1662,7 +1538,7 @@ fn server_section(
             ui.add_space(6.0);
         }
     });
-    let more = match s.server.kind {
+    let more = match wanted.kind {
         ServerKind::Ollama => job(&[
             (
                 "Models that fill in the middle (FIM) suggest better and come first. Missing one? Run ",
@@ -1673,6 +1549,11 @@ fn server_section(
         ]),
         ServerKind::LmStudio => job(&[(
             "Models that fill in the middle (FIM) suggest better and come first. Missing one? Load it in LM Studio",
+            HELP_SIZE,
+            c.text_dim,
+        )]),
+        ServerKind::Other => job(&[(
+            "Models that fill in the middle (FIM) suggest better and come first",
             HELP_SIZE,
             c.text_dim,
         )]),
@@ -1696,14 +1577,16 @@ fn cloud_section(
 ) {
     let query = query(s, kind);
     let (name, who) = match kind {
-        ProviderKind::Chat => ("OPENAI-COMPATIBLE", "your provider"),
+        ProviderKind::Chat => ("OPENAI-COMPATIBLE", "your server"),
         ProviderKind::Fim => ("FIM ENDPOINT", "your provider"),
         ProviderKind::Anthropic => ("ANTHROPIC", "Anthropic"),
         _ => ("GOOGLE", "Google"),
     };
+    let s_here = s.endpoint_on_this_mac();
     caption(ui, name);
     card(ui, false, |ui| {
         let mut rows = Rows::new(highlight);
+        let delay = &mut s.delay_ms;
         let field = |ui: &mut Ui, text: &mut String, hint: &str, password: bool| {
             ui.add_sized(
                 vec2(260.0, 30.0),
@@ -1724,7 +1607,34 @@ fn cloud_section(
             ProviderKind::Anthropic => (None, &mut s.anthropic.api_key, &mut s.anthropic.model),
             _ => (None, &mut s.google.api_key, &mut s.google.model),
         };
-        if let Some(endpoint) = endpoint {
+        let here = kind == ProviderKind::Chat && s_here;
+        if kind == ProviderKind::Chat
+            && let Some(endpoint) = endpoint
+        {
+            let delay = &mut *delay;
+            rows.row(ui, "Endpoint", help_rich(ENDPOINT_HELP), 260.0, |ui| {
+                ui.vertical(|ui| {
+                    field(ui, endpoint, "https://api.x.ai/v1", false);
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        for (name, address) in [
+                            ("Ollama", "http://localhost:11434/v1"),
+                            ("LM Studio", "http://localhost:1234/v1"),
+                        ] {
+                            if button(ui, name)
+                                .on_hover_text(format!("{name} on this Mac: {address}"))
+                                .clicked()
+                            {
+                                *endpoint = address.to_owned();
+                                if *delay == ProviderKind::Chat.default_delay() {
+                                    *delay = ProviderKind::Local.default_delay();
+                                }
+                            }
+                        }
+                    });
+                });
+            });
+        } else if let Some(endpoint) = endpoint {
             let (help, hint) = if kind == ProviderKind::Fim {
                 (
                     "Base URL including /v1, or the full …/completions URL",
@@ -1740,30 +1650,33 @@ fn cloud_section(
                 field(ui, endpoint, hint, false)
             });
         }
-        rows.row(
-            ui,
-            "API key",
-            help_rich("Kept only in your own settings.toml, never in the project"),
-            260.0,
-            |ui| field(ui, key, "", true),
-        );
+        let key_help = if here {
+            "Not needed for a server on this Mac. Kept only in your own settings.toml"
+        } else {
+            "Kept only in your own settings.toml, never in the project"
+        };
+        rows.row(ui, "API key", help_rich(key_help), 260.0, |ui| {
+            field(ui, key, "", true)
+        });
         let empty = if kind == ProviderKind::Anthropic {
             crate::suggestions::anthropic::DEFAULT_MODEL
         } else {
             "Choose a model"
         };
         let models = &mut st.models;
-        rows.row(
-            ui,
-            "Model",
-            help_rich("Small, fast models suit suggestions; big ones are slower to answer"),
-            320.0,
-            |ui| {
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    models.show(ui, query, model, empty);
-                });
-            },
-        );
+        if !here {
+            rows.row(
+                ui,
+                "Model",
+                help_rich("Small, fast models suit suggestions; big ones are slower to answer"),
+                320.0,
+                |ui| {
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        models.show(ui, query, model, empty);
+                    });
+                },
+            );
+        }
         if kind == ProviderKind::Fim {
             let template = &mut s.fim.template;
             rows.row(
@@ -1799,6 +1712,9 @@ fn cloud_section(
             },
         );
     });
+    if kind == ProviderKind::Chat && s_here {
+        server_models(ui, s, st);
+    }
 }
 
 /// "986 MB", "4.7 GB".
@@ -1816,7 +1732,8 @@ pub(super) fn after(ctx: &egui::Context, st: &mut State, s: &mut Suggestions) {
     if let Some(k) = st.picked.take()
         && Some(k) != s.provider()
     {
-        if k.is_cloud() && !s.cloud_agreed() {
+        // OpenAI-compatible has no address yet: it asks from its banner.
+        if k.is_cloud() && k != ProviderKind::Chat && !s.cloud_agreed() {
             st.confirm = Some(k);
         } else {
             s.choose(k);
@@ -1847,6 +1764,7 @@ pub(super) fn after(ctx: &egui::Context, st: &mut State, s: &mut Suggestions) {
                     .color(c.text),
             );
             let now = match current {
+                Some(was) if was == k => String::new(),
                 Some(was) if was.is_cloud() => {
                     format!("Until now suggestions came from {}. ", was.title())
                 }
@@ -1887,8 +1805,11 @@ pub(super) fn after(ctx: &egui::Context, st: &mut State, s: &mut Suggestions) {
                 if ui.add(primary).clicked() {
                     answer = Some(true);
                 }
-                let keep =
-                    current.map_or("Cancel".to_owned(), |was| format!("Keep {}", was.title()));
+                let keep = match current {
+                    Some(was) if was == k => "Not now".to_owned(),
+                    Some(was) => format!("Keep {}", was.title()),
+                    None => "Cancel".to_owned(),
+                };
                 if button(ui, &keep).clicked() {
                     answer = Some(false);
                 }

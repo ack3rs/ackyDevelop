@@ -525,7 +525,7 @@ mod tests {
         assert_eq!(core.text(), "α tail");
         assert_eq!(
             state.inline.shown_from.as_deref(),
-            Some("OpenAI-compatible (chat) · fixture-model")
+            Some("OpenAI-compatible · fixture-model")
         );
         assert_eq!(state.inline.counted().shown, 1);
         frame(&ctx, &mut core, &mut state, 3., vec![key(Key::Tab)]);

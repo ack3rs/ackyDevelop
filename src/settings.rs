@@ -222,9 +222,10 @@ pub enum ProviderKind {
     Local,
     /// Apple's on-device model (#22), through macOS's `fm` tool.
     Apple,
-    /// Ollama or LM Studio, running on this Mac.
-    LocalServer,
-    /// Any OpenAI-compatible chat endpoint (#35).
+    /// Any OpenAI-compatible endpoint (#35): in the cloud, or a server on
+    /// this Mac such as Ollama or LM Studio (once their own provider,
+    /// `local-server`, still read from old settings).
+    #[serde(alias = "local-server")]
     Chat,
     /// A fill-in-the-middle /completions endpoint.
     Fim,
@@ -232,10 +233,9 @@ pub enum ProviderKind {
     Google,
 }
 impl ProviderKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::Local,
         Self::Apple,
-        Self::LocalServer,
         Self::Chat,
         Self::Fim,
         Self::Anthropic,
@@ -245,14 +245,14 @@ impl ProviderKind {
         match self {
             Self::Local => "On this Mac",
             Self::Apple => "Apple Intelligence",
-            Self::LocalServer => "Ollama / LM Studio",
-            Self::Chat => "OpenAI-compatible (chat)",
+            Self::Chat => "OpenAI-compatible",
             Self::Fim => "FIM endpoint",
             Self::Anthropic => "Anthropic",
             Self::Google => "Google",
         }
     }
-    /// Sends code off this Mac.
+    /// Sends code off this Mac (OpenAI-compatible unless its endpoint is
+    /// on this Mac: see [`Suggestions::endpoint_on_this_mac`]).
     pub fn is_cloud(self) -> bool {
         matches!(
             self,
@@ -267,7 +267,7 @@ impl ProviderKind {
     pub fn can_chat(self) -> bool {
         matches!(
             self,
-            Self::Chat | Self::Anthropic | Self::Google | Self::LocalServer | Self::Apple
+            Self::Chat | Self::Anthropic | Self::Google | Self::Apple
         )
     }
 }
@@ -291,23 +291,29 @@ pub enum ServerKind {
     #[default]
     Ollama,
     LmStudio,
+    /// Any other server on this Mac that speaks OpenAI's /v1 (llama-server,
+    /// vLLM, Jan…).
+    Other,
 }
 impl ServerKind {
     pub fn default_address(self) -> &'static str {
         match self {
             Self::Ollama => "http://localhost:11434",
-            Self::LmStudio => "http://localhost:1234",
+            Self::LmStudio | Self::Other => "http://localhost:1234",
         }
     }
     pub fn title(self) -> &'static str {
         match self {
             Self::Ollama => "Ollama",
             Self::LmStudio => "LM Studio",
+            Self::Other => "Your server",
         }
     }
 }
 
-/// Ollama or LM Studio on this Mac. No key: they only listen here.
+/// A model server on this Mac: what an OpenAI-compatible endpoint there
+/// stands for, so models that fill in the middle can (see `on_this_mac`).
+/// Settings from before that kept one of these in `[suggestions.server]`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Server {
@@ -315,8 +321,32 @@ pub struct Server {
     /// Empty: the server's usual address.
     pub address: String,
     pub model: String,
+    /// The OpenAI-compatible key, for a server started with one
+    /// (llama-server --api-key). Never written here: it's `api_key`.
+    #[serde(skip)]
+    pub api_key: String,
 }
 impl Server {
+    /// The server behind an OpenAI-compatible endpoint on this Mac:
+    /// Ollama on its port 11434, LM Studio on 1234, else another.
+    pub fn on_this_mac(endpoint: &str, model: &str, api_key: &str) -> Self {
+        let base = endpoint.trim().trim_end_matches('/');
+        let base = base.strip_suffix("/chat/completions").unwrap_or(base);
+        let base = base.strip_suffix("/completions").unwrap_or(base);
+        let base = base.trim_end_matches('/');
+        let base = base.strip_suffix("/v1").unwrap_or(base);
+        let port = reqwest::Url::parse(base).ok().and_then(|u| u.port());
+        Self {
+            kind: match port {
+                Some(11434) => ServerKind::Ollama,
+                Some(1234) => ServerKind::LmStudio,
+                _ => ServerKind::Other,
+            },
+            address: base.to_owned(),
+            model: model.trim().to_owned(),
+            api_key: api_key.trim().to_owned(),
+        }
+    }
     pub fn address(&self) -> String {
         let a = self.address.trim().trim_end_matches('/');
         if a.is_empty() {
@@ -362,7 +392,6 @@ pub struct Suggestions {
     pub fim: Remote,
     pub anthropic: Remote,
     pub google: Remote,
-    pub server: Server,
     pub local: Local,
 }
 impl Default for Suggestions {
@@ -383,7 +412,6 @@ impl Default for Suggestions {
             fim: Remote::default(),
             anthropic: Remote::default(),
             google: Remote::default(),
-            server: Server::default(),
             local: Local::default(),
         }
     }
@@ -431,6 +459,10 @@ impl Suggestions {
             },
             ProviderKind::Apple => crate::suggestions::apple::status(),
             ProviderKind::Chat if blank(&self.endpoint) || blank(&self.model) => configure(),
+            ProviderKind::Chat if !self.endpoint_on_this_mac() && !self.cloud_agreed() => {
+                let host = self.sends_to().unwrap_or_else(|| "your endpoint".into());
+                Some(format!("Allow your code to go to {host} {WHERE}"))
+            }
             ProviderKind::Fim if blank(&self.fim.endpoint) || blank(&self.fim.model) => configure(),
             ProviderKind::Anthropic if blank(&self.anthropic.api_key) => {
                 Some(format!("Add your Anthropic API key {WHERE}"))
@@ -440,9 +472,6 @@ impl Suggestions {
             }
             ProviderKind::Google if blank(&self.google.model) => {
                 Some(format!("Choose a Google model {WHERE}"))
-            }
-            ProviderKind::LocalServer if blank(&self.server.model) => {
-                Some(format!("Choose a model {WHERE}"))
             }
             _ => None,
         }
@@ -461,16 +490,12 @@ impl Suggestions {
             ProviderKind::Local => crate::suggestions::catalog::find(&self.local.model)
                 .map_or_else(|| self.local.model.clone(), |p| p.title.to_owned()),
             ProviderKind::Apple => String::new(),
-            ProviderKind::LocalServer => self.server.model.clone(),
             ProviderKind::Chat => self.model.clone(),
             ProviderKind::Fim => self.fim.model.clone(),
             ProviderKind::Anthropic => crate::suggestions::anthropic::model(&self.anthropic).into(),
             ProviderKind::Google => self.google.model.clone(),
         };
-        let provider = match kind {
-            ProviderKind::LocalServer => self.server.kind.title(),
-            _ => kind.title(),
-        };
+        let provider = kind.title();
         let model = model.trim();
         Some(if model.is_empty() {
             provider.to_owned()
@@ -493,6 +518,7 @@ impl Suggestions {
                 .unwrap_or_else(|| otherwise.to_owned())
         };
         match self.provider()? {
+            ProviderKind::Chat if self.endpoint_on_this_mac() => None,
             ProviderKind::Chat => Some(host(&self.endpoint, "your endpoint")),
             ProviderKind::Fim => Some(host(&self.fim.endpoint, "your endpoint")),
             ProviderKind::Anthropic => Some(host(&self.anthropic.endpoint, "api.anthropic.com")),
@@ -524,6 +550,19 @@ impl Suggestions {
     }
     /// Code may go to a cloud provider without asking: you agreed, or you
     /// set up a chat endpoint before providers existed.
+    /// The OpenAI-compatible endpoint is a server on this Mac (localhost,
+    /// 127.0.0.0/8 or ::1), such as Ollama or LM Studio: code stays here.
+    pub fn endpoint_on_this_mac(&self) -> bool {
+        let Ok(url) = reqwest::Url::parse(self.endpoint.trim()) else {
+            return false;
+        };
+        let host = url.host_str().unwrap_or_default();
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    }
     pub fn cloud_agreed(&self) -> bool {
         self.cloud_ok || self.provider.is_none() && !self.endpoint.trim().is_empty()
     }
@@ -738,6 +777,21 @@ impl Default for Languages {
     }
 }
 
+/// Before Ollama and LM Studio became presets of OpenAI-compatible:
+/// `provider = "local-server"` with `[suggestions.server]` (kind, address,
+/// model) becomes its endpoint (the address, or the server's usual one,
+/// plus /v1) and model. The old section is dropped either way.
+fn move_local_server(s: &mut toml::Table) {
+    let old = s.remove("server");
+    if s.get("provider").and_then(toml::Value::as_str) != Some("local-server") {
+        return;
+    }
+    let server: Server = old.and_then(|v| v.try_into().ok()).unwrap_or_default();
+    s.insert("provider".into(), "chat".into());
+    s.insert("endpoint".into(), format!("{}/v1", server.address()).into());
+    s.insert("model".into(), server.model.into());
+}
+
 impl Settings {
     /// When `file` last changed, to notice edits made elsewhere.
     pub fn modified(file: &Path) -> Option<std::time::SystemTime> {
@@ -793,6 +847,9 @@ impl Settings {
         // Your AI prompts (#29), one at a time: a mistake in one leaves it
         // out, never the whole file.
         let raw_ai = table.remove("ai");
+        if let Some(toml::Value::Table(s)) = table.get_mut("suggestions") {
+            move_local_server(s);
+        }
 
         let mut settings: Self = toml::Value::Table(table).try_into()?;
         if let Some(raw) = raw_ai {
@@ -1052,11 +1109,19 @@ mod tests {
             s.missing().as_deref(),
             Some("Choose a Google model in Settings › Code Suggestions")
         );
-        s.choose(ProviderKind::LocalServer);
+        s.choose(ProviderKind::Chat);
+        s.endpoint = "http://localhost:11434/v1".into();
+        assert_eq!(s.missing(), configure, "a server on this Mac, no model yet");
+        s.model = "qwen2.5-coder:1.5b".into();
+        assert_eq!(s.missing(), None, "on this Mac: nothing to agree to");
+        s.endpoint = "https://api.x.ai/v1".into();
+        s.cloud_ok = false;
         assert_eq!(
             s.missing().as_deref(),
-            Some("Choose a model in Settings › Code Suggestions")
+            Some("Allow your code to go to api.x.ai in Settings › Code Suggestions")
         );
+        s.cloud_ok = true;
+        assert_eq!(s.missing(), None);
         s.choose(ProviderKind::Apple);
         let fix = "Run `fm license` in Terminal to agree to Apple's terms";
         crate::suggestions::apple::pretend(Some(Some(fix.into())));
@@ -1136,26 +1201,89 @@ mod tests {
         for (name, kind) in [
             ("local", ProviderKind::Local),
             ("apple", ProviderKind::Apple),
-            ("local-server", ProviderKind::LocalServer),
+            ("local-server", ProviderKind::Chat),
             ("chat", ProviderKind::Chat),
             ("fim", ProviderKind::Fim),
             ("anthropic", ProviderKind::Anthropic),
             ("google", ProviderKind::Google),
         ] {
-            let s: Settings =
-                toml::from_str(&format!("[suggestions]\nprovider = \"{name}\"\n")).unwrap();
+            let s =
+                Settings::from_toml(&format!("[suggestions]\nprovider = \"{name}\"\n")).unwrap();
             assert_eq!(s.suggestions.provider(), Some(kind), "{name}");
         }
-        let s: Settings = toml::from_str(
-            "[suggestions.server]\nkind = \"lm-studio\"\n[suggestions.anthropic]\napi_key = \"k\"\n",
-        )
-        .unwrap();
-        assert_eq!(s.suggestions.server.kind, ServerKind::LmStudio);
-        assert_eq!(
-            s.suggestions.server.kind.default_address(),
-            "http://localhost:1234"
-        );
+        let s: Settings = toml::from_str("[suggestions.anthropic]\napi_key = \"k\"\n").unwrap();
         assert_eq!(s.suggestions.anthropic.api_key, "k");
+    }
+
+    #[test]
+    fn ollama_and_lm_studio_settings_become_openai_compatible() {
+        let load = |text: &str| Settings::from_toml(text).unwrap().suggestions;
+        let s = load(
+            "[suggestions]\nprovider = \"local-server\"\n\
+             [suggestions.server]\nkind = \"lm-studio\"\nmodel = \"qwen\"\n",
+        );
+        assert_eq!(s.provider(), Some(ProviderKind::Chat));
+        assert_eq!(
+            (s.endpoint.as_str(), s.model.as_str()),
+            ("http://localhost:1234/v1", "qwen")
+        );
+        // Ollama, its usual address, or one of your own.
+        let s = load(
+            "[suggestions]\nprovider = \"local-server\"\n[suggestions.server]\nmodel = \"m\"\n",
+        );
+        assert_eq!(s.endpoint, "http://localhost:11434/v1");
+        let s = load(
+            "[suggestions]\nprovider = \"local-server\"\n\
+             [suggestions.server]\naddress = \"http://127.0.0.1:9999/\"\n",
+        );
+        assert_eq!(s.endpoint, "http://127.0.0.1:9999/v1");
+        // A chat setup of your own is left alone, and the old section isn't written.
+        let s = load(
+            "[suggestions]\nprovider = \"chat\"\nendpoint = \"https://api.x.ai/v1\"\nmodel = \"grok\"\n\
+             [suggestions.server]\nmodel = \"m\"\n",
+        );
+        assert_eq!(
+            (s.endpoint.as_str(), s.model.as_str()),
+            ("https://api.x.ai/v1", "grok")
+        );
+        let saved = toml::to_string(&Settings {
+            suggestions: s,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!saved.contains("suggestions.server"), "{saved}");
+    }
+
+    #[test]
+    fn an_endpoint_on_this_mac_sends_code_nowhere() {
+        let on_mac = |endpoint: &str| {
+            Suggestions {
+                endpoint: endpoint.into(),
+                ..Default::default()
+            }
+            .endpoint_on_this_mac()
+        };
+        for here in [
+            "http://localhost:11434/v1",
+            "http://127.0.0.1:1234/v1",
+            "http://[::1]:8080/v1",
+        ] {
+            assert!(on_mac(here), "{here}");
+        }
+        for away in [
+            "https://api.x.ai/v1",
+            "http://192.168.1.5:11434/v1",
+            "http://localhost.example.com/v1",
+            "",
+        ] {
+            assert!(!on_mac(away), "{away}");
+        }
+        let mut s = Suggestions::default();
+        s.choose(ProviderKind::Chat);
+        s.endpoint = "http://localhost:1234/v1".into();
+        assert_eq!(s.sends_to(), None);
+        s.endpoint = "https://api.x.ai/v1".into();
+        assert_eq!(s.sends_to().as_deref(), Some("api.x.ai"));
     }
 
     #[test]
@@ -1382,10 +1510,9 @@ mod tests {
             Some("Anthropic · claude-haiku-5-5"),
             "Anthropic's default model when none is set"
         );
-        s.provider = Some(ProviderKind::LocalServer);
-        s.server.kind = ServerKind::LmStudio;
-        s.server.model = " qwen ".into();
-        assert_eq!(s.model_label().as_deref(), Some("LM Studio · qwen"));
+        s.provider = Some(ProviderKind::Chat);
+        s.model = " qwen ".into();
+        assert_eq!(s.model_label().as_deref(), Some("OpenAI-compatible · qwen"));
         s.provider = Some(ProviderKind::Apple);
         assert_eq!(s.model_label().as_deref(), Some("Apple Intelligence"));
         s.provider = Some(ProviderKind::Local);

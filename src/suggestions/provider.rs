@@ -17,6 +17,9 @@ pub enum Provider {
     Apple,
     /// No provider chosen yet: every request says so.
     Unset,
+    /// OpenAI-compatible at an endpoint off this Mac you haven't allowed
+    /// code to go to: every request says how to allow it.
+    NotAllowed(String),
 }
 
 impl Provider {
@@ -25,6 +28,12 @@ impl Provider {
             return Self::Unset;
         };
         match kind {
+            ProviderKind::Chat if s.endpoint_on_this_mac() => {
+                Self::Server(Server::on_this_mac(&s.endpoint, &s.model, &s.api_key))
+            }
+            ProviderKind::Chat if !s.cloud_agreed() => {
+                Self::NotAllowed(s.missing().unwrap_or_default())
+            }
             ProviderKind::Chat => Self::Chat(Remote {
                 endpoint: s.endpoint.clone(),
                 api_key: s.api_key.clone(),
@@ -34,7 +43,6 @@ impl Provider {
             ProviderKind::Fim => Self::Fim(s.fim.clone()),
             ProviderKind::Anthropic => Self::Anthropic(s.anthropic.clone()),
             ProviderKind::Google => Self::Google(s.google.clone()),
-            ProviderKind::LocalServer => Self::Server(s.server.clone()),
             ProviderKind::Local => Self::Local(s.local.clone()),
             ProviderKind::Apple => Self::Apple,
         }
@@ -46,7 +54,7 @@ impl Provider {
             Self::Fim(_) => ProviderKind::Fim,
             Self::Anthropic(_) => ProviderKind::Anthropic,
             Self::Google(_) => ProviderKind::Google,
-            Self::Server(_) => ProviderKind::LocalServer,
+            Self::Server(_) | Self::NotAllowed(_) => ProviderKind::Chat,
             Self::Local(_) => ProviderKind::Local,
             Self::Apple => ProviderKind::Apple,
             Self::Unset => return None,
@@ -54,6 +62,9 @@ impl Provider {
     }
 
     fn not_ready(&self) -> String {
+        if let Self::NotAllowed(why) = self {
+            return why.clone();
+        }
         match self.kind() {
             Some(kind) => format!("{} isn't available yet", kind.title()),
             None => NO_PROVIDER.to_owned(),
@@ -90,7 +101,7 @@ impl Provider {
                 .await
                 .map_err(|_| "The local model stopped".to_owned())??,
             Self::Apple => super::apple::complete(client, r).await?,
-            Self::Unset => return Err(self.not_ready()),
+            Self::Unset | Self::NotAllowed(_) => return Err(self.not_ready()),
         };
         Ok(clean(&text))
     }

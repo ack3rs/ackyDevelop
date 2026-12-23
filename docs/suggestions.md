@@ -53,20 +53,29 @@ groups providers by where your code goes:
   than the JSON other chat providers get. It can answer AI Prompts too.
   Apple's model is shared with macOS's own features, so a suggestion can
   occasionally wait while it's busy.
-- **Ollama / LM Studio** (#17): a model server you run. No key, since it
-  only listens on this Mac. **Address** is empty for the usual one
-  (`http://localhost:11434` for Ollama, `http://localhost:1234` for LM
-  Studio). Settings says whether it's running and lists its models,
-  marking those that fill in the middle (**FIM**); they're asked for the
-  code before and after the caret, and the others through chat.
-
 **Cloud · sends your code**
 
-- **OpenAI-compatible (chat)**: any chat-completions endpoint (Grok, OpenAI,
-  Groq…). Enter the base URL including `/v1`, or the full
-  `/chat/completions` URL, a key (empty when your endpoint needs none) and
-  a model. The model list's first entry, **Best option**, favours code,
-  non-reasoning and fast models by name.
+- **OpenAI-compatible**: any endpoint that speaks OpenAI's API (Grok,
+  OpenAI, Groq…), or a model server on this Mac. Enter the base URL
+  including `/v1`, or the full `/chat/completions` URL, a key (empty when
+  your endpoint needs none) and a model. The model list's first entry,
+  **Best option**, favours code, non-reasoning and fast models by name.
+  - **Ollama** and **LM Studio** under the endpoint fill in theirs on this
+    Mac (`http://localhost:11434/v1`, `http://localhost:1234/v1`) and move
+    a delay still at 650 ms to 200 ms.
+  - **Where it goes decides local or cloud**, not the list it's in. An
+    endpoint on this Mac (`localhost`, `127.0.0.1`, `::1`) has a green dot,
+    no banner and nothing to agree to. Anything else, another machine on
+    your network too, is cloud: its banner says **Code you edit would go to
+    …**, and nothing is sent until you click **Allow** and agree.
+  - **On this Mac** the page says whether the server is running and lists
+    its models, marking those that fill in the middle (**FIM**); they're
+    asked for the code before and after the caret (Ollama, on port 11434,
+    through its own `/api/generate`; others through `/v1/completions`) and
+    the others through chat. A key you set goes too.
+  - Before 2026-12-23 Ollama and LM Studio were their own provider
+    (`local-server` with `[suggestions.server]`); those settings load as
+    OpenAI-compatible with the same address and model.
 - **FIM endpoint** (#15): fill-in-the-middle `…/completions` endpoints such
   as Codestral (`https://codestral.mistral.ai/v1/fim/completions`),
   DeepSeek or llama-server. **Template** lays the code out for the model;
@@ -78,7 +87,8 @@ groups providers by where your code goes:
 - **Google** (#16): a key and a Gemini model.
 
 The first time you choose a cloud provider, ackyDevelop asks: **Send your
-code to …?** with **Keep** (what you had) and **Use**. After **Use** it
+code to …?** with **Keep** (what you had) and **Use**. OpenAI-compatible
+asks once its endpoint is off this Mac, from **Allow** in its banner. After **Use** it
 doesn't ask again (`cloud_ok = true`). While a cloud provider is chosen,
 its group says where code goes (**Code you edit is sent to
 api.anthropic.com**). Local providers have a 200 ms **Suggestion delay** by
@@ -86,8 +96,8 @@ default and cloud ones 650 ms; choosing a provider moves the delay only if
 you haven't changed it.
 
 **AI Prompts** (right-click › AI) use the same provider, so they need one
-that can chat: OpenAI-compatible, Anthropic, Google, Ollama / LM Studio or
-Apple Intelligence.
+that can chat: OpenAI-compatible (Ollama and LM Studio too), Anthropic,
+Google or Apple Intelligence.
 
 Keys are saved only in your global `settings.toml`, never in a project's
 `.acky/` folder, and the fields are masked. The file is at
@@ -98,7 +108,7 @@ Keys are saved only in your global `settings.toml`, never in a project's
 ```toml
 [suggestions]
 enabled = true
-provider = "local"   # local, apple, local-server, chat, fim, anthropic, google
+provider = "local"   # local, apple, chat (OpenAI-compatible), fim, anthropic, google
 cloud_ok = false
 delay_ms = 200
 trigger_shortcut = ""
@@ -110,21 +120,17 @@ lines_after = 20
 model = "qwen2.5-coder-0.5b"   # qwen2.5-coder-1.5b, mellum-4b, or custom
 custom_path = ""
 
-[suggestions.server]
-kind = "ollama"   # or lm-studio
-address = ""
-model = "qwen2.5-coder:1.5b"
-
 [suggestions.anthropic]
 api_key = ""
 model = "claude-haiku-5-5"
 
 # chat keeps its old top-level fields: endpoint, api_key, model
+# (Ollama: endpoint = "http://localhost:11434/v1", model = "qwen2.5-coder:1.5b")
 # [suggestions.fim] and [suggestions.google]: endpoint, api_key, model, template
 ```
 
 **Settings from before #13** have an endpoint and no `provider`: they stay
-on OpenAI-compatible (chat) and nothing is asked. Settings with neither
+on OpenAI-compatible and nothing is asked. Settings with neither
 have nothing chosen: the page shows **Choose a provider** and nothing
 else until you pick one, and a suggestion or AI Prompt asked for says
 "Choose a provider in Settings › Code Suggestions". On this Mac, once

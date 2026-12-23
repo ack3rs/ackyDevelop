@@ -250,10 +250,10 @@ Suggestions start with nothing chosen and nothing downloaded.
 [Choose one provider](suggestions.md): **On this Mac** runs a
 small coding model you pick here on the GPU, downloaded once and checked against
 its SHA-256 ([how the models compare](suggestion-benchmark.md)); **Apple Intelligence** uses Apple's on-device model through
-the `fm` tool macOS ships; **Ollama / LM Studio** uses a model server you
-run; cloud
-providers (OpenAI-compatible, FIM endpoints, Anthropic, Google) send
-nearby code to them, and ackyDevelop asks before the first. Keys stay in
+the `fm` tool macOS ships; **OpenAI-compatible** takes any endpoint, with
+**Ollama** and **LM Studio** a click away and kept on this Mac; cloud
+endpoints (OpenAI-compatible elsewhere, FIM endpoints, Anthropic, Google)
+send nearby code to them, and ackyDevelop asks before the first. Keys stay in
 your global settings file.
 
 ## MCP server
@@ -329,7 +329,7 @@ it isn't on your PATH or in `~/go/bin`). It gives:
 - **AI prompts**: right-click › **AI** lists your prompts, set up in
   Settings › **AI Prompts**, using the Code Suggestions provider (greyed out
   until Code Suggestions is on with a provider that can chat:
-  OpenAI-compatible, Anthropic, Google, Ollama / LM Studio or Apple
+  OpenAI-compatible (Ollama and LM Studio too), Anthropic, Google or Apple
   Intelligence). Each prompt has
   a title, a description shown on hover, and the prompt itself, and says:
   - what it **works on**: the function you clicked in, the selection, or

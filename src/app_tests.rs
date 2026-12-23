@@ -8143,7 +8143,7 @@ fn old_chat_settings_show_chat_without_asking() {
     .unwrap()
     .suggestions;
     suggestions_page(&mut h);
-    assert!(h.has_text("OpenAI-compatible (chat)"));
+    assert!(h.has_text("OpenAI-compatible"));
     assert!(h.has_text("Code you edit is sent to api.x.ai"));
     assert!(h.has_text("Endpoint"));
 }
@@ -8207,12 +8207,6 @@ fn each_provider_shows_its_own_settings() {
         ProviderKind::Fim,
         &["Endpoint", "API key", "Template"],
         &["Server"],
-    );
-    shows(
-        &mut h,
-        ProviderKind::LocalServer,
-        &["Server", "Address"],
-        &["API key", "Endpoint"],
     );
     shows(
         &mut h,
@@ -8335,20 +8329,58 @@ fn a_cloud_provider_has_the_banner_not_the_old_warning() {
 }
 
 #[test]
-fn the_local_server_page_follows_the_design() {
+fn openai_compatible_has_ollama_and_lm_studio_a_click_away() {
     use crate::settings::ProviderKind;
-    let mut h = Harness::new("provider-server-design");
-    h.app.settings.suggestions.choose(ProviderKind::LocalServer);
+    let mut h = Harness::new("provider-presets");
     suggestions_page(&mut h);
-    for t in ["LOCAL SERVER", "MODEL"] {
-        assert!(h.has_text(t), "{t}");
-    }
-    assert!(h.has_button("Ollama"));
-    assert!(h.has_button("LM Studio"));
-    assert!(h.has_button("Refresh"));
-    h.click("LM Studio");
-    assert_eq!(
-        h.app.settings.suggestions.server.kind,
-        crate::settings::ServerKind::LmStudio
+    h.click("Provider");
+    assert!(!h.has_text("Ollama / LM Studio"), "one option, not two");
+    h.click("OpenAI-compatible");
+    assert!(
+        !h.has_text("Send your code to OpenAI-compatible?"),
+        "nowhere to send it yet"
     );
+    let s = &h.app.settings.suggestions;
+    assert_eq!(s.provider(), Some(ProviderKind::Chat));
+    assert!(!s.cloud_ok);
+    h.click("LM Studio");
+    let s = &h.app.settings.suggestions;
+    assert_eq!(s.endpoint, "http://localhost:1234/v1");
+    assert_eq!(s.delay_ms, 200, "a model on this Mac answers fast");
+    h.click("Ollama");
+    assert_eq!(
+        h.app.settings.suggestions.endpoint,
+        "http://localhost:11434/v1"
+    );
+    h.frame(vec![]);
+    assert!(!h.has_text("Code you edit is sent to"), "it stays here");
+    assert!(h.has_button("Refresh"), "the server's own models");
+    assert_eq!(h.app.settings.suggestions.sends_to(), None);
+}
+
+#[test]
+fn a_remote_openai_compatible_endpoint_asks_before_sending() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("provider-allow");
+    let s = &mut h.app.settings.suggestions;
+    s.enabled = true;
+    s.choose(ProviderKind::Chat);
+    s.endpoint = "http://192.168.1.5:11434/v1".into();
+    s.model = "qwen".into();
+    suggestions_page(&mut h);
+    assert!(h.has_text(
+        "Code you edit would go to 192.168.1.5:11434. Nothing is sent until you allow it"
+    ));
+    assert!(
+        h.app.settings.suggestions.missing().is_some(),
+        "nothing sent yet"
+    );
+    h.click("Allow");
+    assert!(h.has_text("Send your code to OpenAI-compatible?"));
+    h.click("Use OpenAI-compatible");
+    let s = &h.app.settings.suggestions;
+    assert!(s.cloud_ok);
+    assert_eq!(s.missing(), None);
+    h.frame(vec![]);
+    assert!(h.has_text("Code you edit is sent to 192.168.1.5:11434"));
 }
