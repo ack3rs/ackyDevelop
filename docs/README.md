@@ -207,7 +207,7 @@ separators dimmed.
 
 | Status bar | Files | Additional highlighting |
 |---|---|---|
-| YAML | `.yaml`, `.yml` | Keys red, plain values in the text colour, quoted text pink, numbers yellow (the **Numbers** colour), booleans and `apiVersion`/`kind` values purple; Helm's `{{ … }}` as in Go templates, and the rest of the file keeps its colours around them |
+| YAML | `.yaml`, `.yml` | Keys red, plain values in the text colour, quoted text pink, numbers yellow (the **Numbers** colour), booleans and `apiVersion`/`kind` values purple; Helm's `{{ … }}` with braces and fields in the text colour, functions lilac and `|` red, and the rest of the file keeps its colours around them |
 | TOML | `.toml`, `Cargo.lock` | Purple `[table]` and `[[array]]` headers, numbers, booleans and dates |
 | Env | `.env`, `.env.*`, `*.env` | Optional `export`, quoted values, comments and `${VAR}` references |
 | Makefile | `Makefile`, `makefile`, `GNUmakefile`, `*.mk` | See below |

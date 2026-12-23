@@ -536,7 +536,9 @@ mod tests {
         let text = "metadata:\n  labels:\n    {{- include \"app.labels\" . | nindent 4 }}\n";
         for (needle, role) in [
             ("metadata", Some("tag")),
-            ("{{-", Some("variable.parameter")),
+            ("{{-", None),
+            ("include", Some("attribute")),
+            ("|", Some("operator")),
             ("\"app.labels\"", Some("string")),
             ("4 ", Some("number")),
         ] {

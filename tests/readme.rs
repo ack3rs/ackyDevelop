@@ -466,7 +466,7 @@ fn wait_long(editor: &mut Editor, what: &str, there: impl Fn(&editor::Screen) ->
     }
 }
 
-const DEPLOY: &str = "# Where the shop runs\nname: shop\nport: 8080\nreplicas 3\nenv:\n  - name: MODE\n    value: live\n";
+const DEPLOY: &str = "# Where the shop runs\napiVersion: v1\nkind: Service\nname: shop\nport: 8080\nreplicas 3\nlabels:\n  {{- include \"shop.labels\" . | nindent 4 }}\nenv:\n  - name: MODE\n    value: live\n";
 
 const DEBUG_MAKEFILE: &str = "# Run the shop\nrun:\n\tgo run .\n\ntest:\n\tgo test ./...\n\n\
 DLV ?= dlv\n\ndebug: ## Run under the debugger\n\t$(DLV) debug . --headless --listen=127.0.0.1:0 --output=/tmp/shop-debug\n";
@@ -572,7 +572,7 @@ fn site_pictures() {
     // Written now, so the pictures before have no error in them.
     fs::write(editor.project.join("deploy.yml"), DEPLOY).unwrap();
     client
-        .tool("open_file", json!({"path": "deploy.yml", "line": 4}))
+        .tool("open_file", json!({"path": "deploy.yml", "line": 6}))
         .unwrap();
     let mut yaml = Animation::new();
     // The check runs a moment after the file opens; its message is drawn.
