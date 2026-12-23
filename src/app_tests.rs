@@ -7020,6 +7020,42 @@ mod plugin_tests {
     }
 
     #[test]
+    fn right_click_runs_a_plugin_on_the_selection() {
+        let mut h = Harness::new("plugin-right-click");
+        h.app.settings.plugins = vec![
+            plugin("Upper", Mode::Selection, "tr a-z A-Z"),
+            Plugin {
+                insert: true,
+                ..plugin("make hash", Mode::Selection, "printf 'ab12\\n'")
+            },
+            plugin("gofmt", Mode::File, "true"),
+        ];
+        let disabled = |h: &Harness, label: &str| {
+            let id = h
+                .button(label)
+                .unwrap_or_else(|| panic!("{label} in the menu"));
+            h.nodes.iter().any(|(i, n)| *i == id && n.is_disabled())
+        };
+        // Nothing selected: only the plugin that inserts can run.
+        h.right_click("package main", 2);
+        h.click("Plugins");
+        assert!(disabled(&h, "Upper"), "needs a selection");
+        assert!(!disabled(&h, "make hash"));
+        assert!(disabled(&h, "gofmt"), "file plugins aren't for here");
+        h.press(Key::Escape, Modifiers::NONE);
+        h.settle();
+        // With "main" selected, a right-click on it runs Upper on it.
+        h.select(8..12);
+        h.right_click("package main", 9);
+        h.click("Plugins");
+        assert!(!disabled(&h, "Upper"));
+        assert!(disabled(&h, "gofmt"));
+        h.click("Upper");
+        h.plugin_idle();
+        assert_eq!(h.doc_text(), "package MAIN\n");
+    }
+
+    #[test]
     fn a_plugin_that_worked_is_in_activity_not_a_popup() {
         let mut h = Harness::new("plugin-activity");
         h.app.settings.plugins = vec![plugin("Upper ran-log", Mode::Selection, "tr a-z A-Z")];

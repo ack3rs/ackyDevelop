@@ -192,6 +192,8 @@ pub struct ViewState {
     pub ai_notes: Vec<AiNote>,
     /// Your AI prompts, for Right-click › AI (#29).
     pub prompts: Vec<crate::ai_prompts::Prompt>,
+    /// Every plugin, with why it can't run now, for Right-click › Plugins.
+    pub plugins: Vec<crate::app::PluginRow>,
     /// The mouse went down on something in the gutter or on a popup: until
     /// the next press it doesn't select text or open links.
     gutter_press: bool,
@@ -816,6 +818,10 @@ pub struct Output {
     pub link: Option<(usize, String)>,
     /// Right-click › AI › Edit AI Prompts… (#29).
     pub edit_prompts: bool,
+    /// A plugin picked in Right-click › Plugins, to run.
+    pub run_plugin: Option<crate::plugins::Id>,
+    /// Right-click › Plugins › Plugin Editor….
+    pub edit_plugins: bool,
 }
 
 /// What a key press did.
@@ -889,6 +895,8 @@ pub fn show(
     let mut breakpoint = None;
     let mut watch = None;
     let mut edit_prompts = false;
+    let mut run_plugin = None;
+    let mut edit_plugins = false;
     let mut open = None;
     let mut link = None;
     let now = ui.input(|i| i.time);
@@ -1313,6 +1321,44 @@ pub fn show(
                             .clicked()
                         {
                             edit_prompts = true;
+                            ui.close();
+                        }
+                    });
+                    submenu(ui, icon::PUZZLE_PIECE, c.purple, "Plugins", |ui| {
+                        roomy(ui);
+                        for row in &view.plugins {
+                            // Here they work on what's selected; file
+                            // plugins run from the ⋮ menu or a shortcut.
+                            let why = if row.mode == crate::plugins::Mode::File {
+                                Some("Works on the whole file: run it from the ⋮ menu")
+                            } else {
+                                row.reason.as_deref()
+                            };
+                            let glyph = crate::panels::plugin_icons::glyph(&row.icon);
+                            let mut item = menu_item(
+                                ui,
+                                glyph,
+                                row.colour,
+                                &row.label,
+                                &crate::commands::shortcut_label(&row.shortcut),
+                                why.is_none(),
+                            );
+                            if let Some(why) = why {
+                                item = item.on_disabled_hover_text(why);
+                            }
+                            if item.clicked() {
+                                run_plugin = Some(row.id.clone());
+                                ui.close();
+                            }
+                        }
+                        if view.plugins.is_empty() {
+                            ui.add_enabled(false, egui::Button::new("No plugins yet"));
+                        }
+                        ui.separator();
+                        if menu_item(ui, icon::PENCIL_SIMPLE, c.text_dim, "Plugin Editor…", "", true)
+                            .clicked()
+                        {
+                            edit_plugins = true;
                             ui.close();
                         }
                     });
@@ -2040,6 +2086,8 @@ pub fn show(
         open,
         link,
         edit_prompts,
+        run_plugin,
+        edit_plugins,
     }
 }
 

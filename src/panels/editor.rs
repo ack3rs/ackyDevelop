@@ -667,6 +667,11 @@ pub struct EditorState {
     pub watch: Option<String>,
     /// Right-click › AI › Edit AI Prompts… was picked this frame (#29).
     pub edit_prompts: bool,
+    /// Every plugin, for Right-click › Plugins; set by the workspace.
+    pub plugin_menu: Vec<crate::app::PluginRow>,
+    /// A plugin picked there this frame, and Plugin Editor… picked.
+    pub run_plugin: Option<crate::plugins::Id>,
+    pub edit_plugins: bool,
     /// Breakpoints of tabs closed without saving, back on the saved text.
     closed_breakpoints: Vec<(PathBuf, BTreeSet<usize>)>,
     /// Fold version last saved, per tab id.
@@ -1471,6 +1476,9 @@ pub fn show(ui: &mut Ui, state: &mut EditorState, settings: &Settings) -> Option
         .and_then(Path::parent)
         .map(Path::to_owned);
     doc.view.debugging = state.debugging;
+    if doc.view.plugins != state.plugin_menu {
+        doc.view.plugins.clone_from(&state.plugin_menu);
+    }
     let output = text_area(ui, doc, settings);
     let (definition, breakpoint) = (output.definition, output.breakpoint);
     if let Some((line, name)) = output.link {
@@ -1491,6 +1499,10 @@ pub fn show(ui: &mut Ui, state: &mut EditorState, settings: &Settings) -> Option
         state.watch = output.watch;
     }
     state.edit_prompts |= output.edit_prompts;
+    state.edit_plugins |= output.edit_plugins;
+    if output.run_plugin.is_some() {
+        state.run_plugin = output.run_plugin;
+    }
     if let (Some(line), Some(path)) = (breakpoint, state.docs[state.active].path.clone()) {
         state.breakpoint_toggle = Some((path, line));
     }
