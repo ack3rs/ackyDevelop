@@ -731,6 +731,32 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
                     "The open file's path under the title bar (a navigation bar); click a part to list that folder",
                     &mut editor.breadcrumbs,
                 ),
+                row(
+                    "Open files",
+                    "Tabs above the editor, or a list at the top of the Project panel with no tabs",
+                    {
+                        let mode = &mut editor.open_files;
+                        move |ui: &mut Ui| {
+                            use crate::settings::OpenFiles;
+                            let name = |m: OpenFiles| match m {
+                                OpenFiles::Tabs => "Tabs",
+                                OpenFiles::List => "List",
+                            };
+                            egui::ComboBox::from_id_salt("open_files")
+                                .selected_text(name(*mode))
+                                .show_ui(ui, |ui| {
+                                    for m in [OpenFiles::Tabs, OpenFiles::List] {
+                                        ui.selectable_value(mode, m, name(m));
+                                    }
+                                });
+                        }
+                    },
+                ),
+                check(
+                    "Show the open files list",
+                    "In List mode. Off shows neither tabs nor the list: switch files with Recent Files (⌘E)",
+                    &mut editor.open_files_list,
+                ),
             ],
         },
         Group {

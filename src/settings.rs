@@ -722,6 +722,32 @@ pub struct Editor {
     pub breadcrumbs: bool,
     /// Row height as a multiple of the font's line height.
     pub line_height: f32,
+    /// Open files as tabs above the editor, or as a list in the Project
+    /// panel with no tabs.
+    pub open_files: OpenFiles,
+    /// In List mode, show the list (off: no tabs and no list; ⌘E switches).
+    pub open_files_list: bool,
+}
+
+/// Where the open files are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OpenFiles {
+    #[default]
+    Tabs,
+    List,
+}
+
+impl Editor {
+    /// Whether the tab strip is drawn above the editor.
+    pub fn tabs(&self) -> bool {
+        self.open_files == OpenFiles::Tabs
+    }
+
+    /// Whether the open files are listed in the Project panel.
+    pub fn list(&self) -> bool {
+        self.open_files == OpenFiles::List && self.open_files_list
+    }
 }
 
 impl Default for Editor {
@@ -733,6 +759,8 @@ impl Default for Editor {
             nesting_guides: false,
             breadcrumbs: true,
             line_height: 1.1, // 10% more than the font's own spacing
+            open_files: OpenFiles::Tabs,
+            open_files_list: true,
         }
     }
 }

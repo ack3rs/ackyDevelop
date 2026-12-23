@@ -54,6 +54,15 @@ last tab hides the panel; the icons at the bottom of the left strip show
 or hide it without closing tabs. Open tabs are remembered with the
 project.
 
+Open files show as **tabs** above the editor, or as a **list**: Settings ›
+Editor › **Open files**. In List mode there are no tabs; the open files are
+listed at the top of the Project panel, under **Open Files**, each with its
+folder dimmed after the name. Names take the same Git colours as the
+Project view, and a dot marks unsaved changes. Click a file to show it; its
+× (on hover) or a middle click closes it. **Show the open files list** turns
+the list off as well, for no tabs and no list at all: switch files with
+Recent Files (⌘E) or Go to File (⇧⌘O).
+
 **Structure** (⌘7) outlines the file you're in: Go declarations and routes,
 Markdown headings, YAML and TOML keys, CSS rules, Makefile targets, and the
 templates and classes in a page. Click an entry to go to it. The one the caret is

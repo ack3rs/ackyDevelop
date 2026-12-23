@@ -3928,6 +3928,14 @@ fn show_workspace(
                     ui.take_available_space();
                     return;
                 }
+                if tool == SideTool::Project && settings.editor.list() {
+                    crate::panels::open_files::show(
+                        ui,
+                        &mut ws.editor,
+                        &ws.file_tree,
+                        &ws.project.path,
+                    );
+                }
                 if let Some(nav) = side_panel::show(
                     ui,
                     tool,

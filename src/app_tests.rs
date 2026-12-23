@@ -8565,3 +8565,48 @@ mod breadcrumbs {
         assert!(h.has_button("Path › panels"));
     }
 }
+
+// ---- Open files as tabs or a list ------------------------------------------
+
+#[test]
+fn open_files_show_as_tabs_or_as_a_list_in_the_project_panel() {
+    use crate::settings::OpenFiles;
+    let mut h = Harness::with_files("open-files-list", &[("cmd/a.go", "package a\n")]);
+    let a = h.dir.join("cmd/a.go");
+    h.ws().editor.open(&a);
+    h.settle();
+    let tabs = |h: &Harness| {
+        h.nodes
+            .iter()
+            .filter(|(_, n)| n.role() == accesskit::Role::Tab)
+            .count()
+    };
+    // Tabs, as ever: no list.
+    assert_eq!(tabs(&h), 2);
+    assert!(!h.has_text("Open Files"));
+
+    // List: no tabs, and the files at the top of the Project panel. (cmd
+    // is closed in the tree, so the only a.go is the list's.)
+    h.app.settings.editor.open_files = OpenFiles::List;
+    h.settle();
+    assert_eq!(tabs(&h), 0);
+    assert!(h.has_text("Open Files"));
+    let y = |h: &Harness, text: &str| {
+        h.nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(text) || n.value() == Some(text))
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("no {text}"))
+            .y0
+    };
+    assert!(y(&h, "Open Files") < y(&h, "Project"), "above the tree");
+    h.ws().editor.active = 0;
+    h.click("a.go");
+    assert_eq!(h.ws().editor.active_path(), Some(a.as_path()));
+
+    // The list switched off too: neither.
+    h.app.settings.editor.open_files_list = false;
+    h.settle();
+    assert_eq!(tabs(&h), 0);
+    assert!(!h.has_text("Open Files") && !h.has_button("a.go"));
+}

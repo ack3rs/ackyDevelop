@@ -142,6 +142,7 @@ src/
     tool_strip.rs    left/right icon strips
     side_panel.rs    left panel: Project, Bookmarks (Commit and Structure: app.rs)
     file_tree.rs     cached listing, expansion, pending Project operation
+    open_files.rs    List mode: the open files atop the Project panel
     file_tree/menu.rs context menu, clipboard, inline names and deletion prompt
     bookmarks.rs     Bookmarks/TODOs/Links pane
     editor.rs        Doc + EditorState (tabs, save, disk state, open_at)

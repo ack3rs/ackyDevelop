@@ -1406,8 +1406,11 @@ pub fn show(ui: &mut Ui, state: &mut EditorState, settings: &Settings) -> Option
     let mut action = None;
     if !state.docs.is_empty() {
         state.active = state.active.min(state.docs.len() - 1);
-        tab_bar(ui, state);
-        ui.add(egui::Separator::default().spacing(4.0));
+        // List mode: the open files are in the Project panel instead.
+        if settings.editor.tabs() {
+            tab_bar(ui, state);
+            ui.add(egui::Separator::default().spacing(4.0));
+        }
     }
 
     if let Some(error) = state.error.clone() {
@@ -1837,6 +1840,8 @@ fn tab(ui: &mut Ui, doc: &Doc, selected: bool) -> TabClick {
             .map_or_else(|| "Not saved yet".to_owned(), |p| crate::projects::tilde(p))
     };
     let response = response.on_hover_text(hover_path);
+    let said = doc.title();
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, &said));
     if response.middle_clicked() || (response.clicked() && close_hovered) {
         TabClick::Close
     } else if response.clicked() {
