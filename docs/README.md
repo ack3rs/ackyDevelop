@@ -136,8 +136,9 @@ Finder**, **Copy Path** or **Copy Relative Path**. Relative paths start
 at the project root.
 
 - **New** appears on folders, including the project root. Pick Go File,
-  Go Test File, Go Template, HTML, CSS, JavaScript, Markdown, Makefile,
-  .env, Plain File or New Folder. Type a name over the selected suggestion
+  Go Test File, Go Template, HTML, CSS, JavaScript, Markdown, YAML
+  (`.yml`, or `.yaml` if you type it), Makefile, .env, Plain File or New
+  Folder. Type a name over the selected suggestion
   and press Enter. New files open in a tab. For example, creating a Go file
   called `invoice` inside `internal/orders` gives you `invoice.go` with
   `package orders`.

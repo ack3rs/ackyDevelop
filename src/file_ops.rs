@@ -13,6 +13,7 @@ pub enum Template {
     Css,
     JavaScript,
     Markdown,
+    Yaml,
     Makefile,
     Env,
     Plain,
@@ -28,6 +29,7 @@ impl Template {
         (Self::Css, "CSS", "style.css"),
         (Self::JavaScript, "JavaScript", "index.js"),
         (Self::Markdown, "Markdown", "README.md"),
+        (Self::Yaml, "YAML", "config.yml"),
         (Self::Makefile, "Makefile", "Makefile"),
         (Self::Env, ".env", ".env"),
         (Self::Plain, "Plain File", "untitled.txt"),
@@ -43,6 +45,7 @@ impl Template {
             Self::Css => ".css",
             Self::JavaScript => ".js",
             Self::Markdown => ".md",
+            Self::Yaml => ".yml",
             Self::Env => ".env",
             _ => "",
         }
@@ -52,6 +55,7 @@ impl Template {
         let suffix = self.suffix();
         if name.to_ascii_lowercase().ends_with(suffix)
             || (self == Self::Env && name.starts_with(".env."))
+            || (self == Self::Yaml && name.to_ascii_lowercase().ends_with(".yaml"))
         {
             return name.to_owned();
         }
@@ -93,7 +97,7 @@ impl Template {
             Self::Markdown => format!("# {stem}\n"),
             Self::Makefile => ".PHONY: all\n\nall:\n\t@echo \"Ready\"\n".into(),
             Self::Env => "# Environment variables\n".into(),
-            Self::Plain | Self::Folder => String::new(),
+            Self::Yaml | Self::Plain | Self::Folder => String::new(),
         }
     }
 }
@@ -323,6 +327,10 @@ mod tests {
         assert_eq!(Template::GoTest.filename("order_test"), "order_test.go");
         assert_eq!(Template::Env.filename(".env.local"), ".env.local");
         assert_eq!(Template::Markdown.filename("notes"), "notes.md");
+        assert_eq!(Template::Yaml.filename("deploy"), "deploy.yml");
+        assert_eq!(Template::Yaml.filename("deploy.yml"), "deploy.yml");
+        assert_eq!(Template::Yaml.filename("deploy.yaml"), "deploy.yaml");
+        assert!(parent.join("config.yml").is_file(), "from the menu's name");
         assert_eq!(
             go_package(Path::new("/internal/123-orders/x.go")),
             "_123orders"
