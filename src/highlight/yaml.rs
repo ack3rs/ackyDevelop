@@ -59,7 +59,7 @@ pub fn tokens(text: &str) -> Vec<Token> {
             block = Some(indent);
         }
     }
-    let templates = crate::gotmpl::tokens(text);
+    let templates = helm(text, crate::gotmpl::tokens(text));
     // Template actions win: a key never sits inside one.
     out.retain(|(r, _)| {
         !templates
@@ -69,6 +69,30 @@ pub fn tokens(text: &str) -> Vec<Token> {
     out.extend(templates);
     out.sort_by_key(|(r, _)| r.start);
     out
+}
+
+/// Helm's own colours for template actions in YAML, as in JetBrains:
+/// braces and fields in the text colour, functions lilac, the pipe red.
+fn helm(text: &str, tokens: Vec<Token>) -> Vec<Token> {
+    let delimiter = capture_index("variable.parameter");
+    let field = capture_index("variable.builtin");
+    let function = [capture_index("function"), capture_index("function.builtin")];
+    let punctuation = capture_index("punctuation");
+    tokens
+        .into_iter()
+        .map(|(r, c)| {
+            let c = if c == delimiter || c == field {
+                None
+            } else if function.contains(&c) {
+                capture_index("attribute")
+            } else if c == punctuation && &text[r.clone()] == "|" {
+                capture_index("operator")
+            } else {
+                c
+            };
+            (r, c)
+        })
+        .collect()
 }
 
 /// A plain value's colour: numbers, true/false, null, quoted text. Others
@@ -186,6 +210,33 @@ mod tests {
         let spans = crate::highlight::spans(crate::highlight::Lang::Yaml, text);
         let (_, c) = spans.iter().find(|(r, _)| r.contains(&at)).unwrap();
         assert_eq!(*c, capture_index("number.yaml"));
+    }
+
+    #[test]
+    fn helm_actions_have_yamls_own_colours() {
+        // As in JetBrains: braces and fields in the text colour, functions
+        // lilac, the pipe red; strings and numbers as elsewhere.
+        let text = "x:\n  {{- include \"a.b\" .Values.x | nindent 4 }}\n";
+        let role = |needle: &str| {
+            let at = text.find(needle).unwrap();
+            tokens(text)
+                .into_iter()
+                .find(|(r, _)| r.start == at)
+                .and_then(|(_, c)| c)
+        };
+        assert_eq!(role("{{-"), None);
+        assert_eq!(role("}}"), None);
+        assert_eq!(role(".Values"), None);
+        assert_eq!(role("include"), capture_index("attribute"));
+        assert_eq!(role("nindent"), capture_index("attribute"));
+        assert_eq!(role("|"), capture_index("operator"));
+        assert_eq!(role("\"a.b\""), capture_index("string"));
+        assert_eq!(role("4 "), capture_index("number"));
+        // .gohtml keeps its own.
+        let html = crate::gotmpl::tokens(text);
+        let at = text.find("include").unwrap();
+        let (_, c) = html.iter().find(|(r, _)| r.start == at).unwrap();
+        assert_eq!(*c, capture_index("function"));
     }
 
     #[test]
