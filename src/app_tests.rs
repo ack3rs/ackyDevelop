@@ -479,7 +479,7 @@ fn themes_switch_save_and_reload_from_settings_toml() {
     h.frame(vec![]);
     assert_eq!(spacing(&h), egui::vec2(5.0, 2.0));
     assert_eq!(h.app.settings.problems.len(), 1);
-    let toast = h.last_toast().expect("a toast about the problem");
+    let toast = h.last_notice().expect("a toast about the problem");
     assert!(
         toast.body.contains("themes.Night.palette.text"),
         "{toast:?}"
@@ -2494,7 +2494,7 @@ fn ai_comments_that_change_the_code_are_refused() {
     h.click("AI");
     h.click("AI Comments");
     h.until("the refusal", |h| {
-        h.ws().toasts.said.iter().any(|t| t.title == "AI Comments")
+        h.ws().notices.said.iter().any(|t| t.title == "AI Comments")
     });
     server.join().unwrap();
     assert_eq!(h.doc_text(), COMMENT_ME);
@@ -3441,8 +3441,8 @@ fn a_refused_checkout_keeps_the_branch_and_says_why() {
     h.ws()
         .git
         .run(crate::git::Action::Checkout("feat/x".into()));
-    h.until("git's answer", |h| !h.ws().toasts.said.is_empty());
-    let toast = h.ws().toasts.said[0].clone();
+    h.until("git's answer", |h| !h.ws().notices.said.is_empty());
+    let toast = h.ws().notices.said[0].clone();
     assert!(toast.error);
     assert_eq!(toast.title, "Checking out feat/x failed");
     assert!(
@@ -3579,15 +3579,15 @@ impl Harness {
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
 
-    fn last_toast(&mut self) -> Option<crate::panels::toasts::Toast> {
-        self.ws().toasts.said.last().cloned()
+    fn last_notice(&mut self) -> Option<crate::panels::notices::Notice> {
+        self.ws().notices.said.last().cloned()
     }
 
-    fn wait_toast(&mut self) -> crate::panels::toasts::Toast {
+    fn wait_notice(&mut self) -> crate::panels::notices::Notice {
         self.until("a notification", |h| {
-            h.ws().git.busy().is_none() && !h.ws().toasts.said.is_empty()
+            h.ws().git.busy().is_none() && !h.ws().notices.said.is_empty()
         });
-        self.last_toast().unwrap()
+        self.last_notice().unwrap()
     }
 
     fn commit_tool(&mut self) {
@@ -3624,7 +3624,7 @@ fn committing_takes_only_the_ticked_file_as_on_screen() {
         "⌘K put the cursor in the message"
     );
     h.click("Commit");
-    let toast = h.wait_toast();
+    let toast = h.wait_notice();
     assert!(!toast.error, "{toast:?}");
     assert_eq!(
         h.git_out(&["show", "--name-only", "--format=", "HEAD"]),
@@ -3670,7 +3670,7 @@ fn a_failed_commit_keeps_the_message_and_doesnt_push() {
     };
     let before = remote_head(remote.path());
     h.click("Commit and Push");
-    let toast = h.wait_toast();
+    let toast = h.wait_notice();
     assert!(toast.error);
     assert!(toast.body.contains("no commits today"), "{}", toast.body);
     assert_eq!(h.ws().commit.message, "Try", "kept for another go");
@@ -3704,7 +3704,7 @@ fn push_offers_an_upstream_and_never_forces_a_rejected_push() {
         Some(true)
     );
     h.click("Push");
-    let toast = h.wait_toast();
+    let toast = h.wait_notice();
     assert_eq!(toast.title, "Pushed feat", "{toast:?}");
     assert!(
         h.git_out(&["rev-parse", "--abbrev-ref", "feat@{upstream}"])
@@ -3718,13 +3718,13 @@ fn push_offers_an_upstream_and_never_forces_a_rejected_push() {
     g(&clone, &["push", "-q"]);
     fs::write(dir.join("a.txt"), "mine\n").unwrap();
     g(&dir, &["commit", "-qam", "Mine"]);
-    h.ws().toasts.said.clear();
+    h.ws().notices.said.clear();
     h.ws().git.run(crate::git::Action::PushWith {
         branch: "main".into(),
         force_with_lease: false,
         set_upstream: false,
     });
-    let toast = h.wait_toast();
+    let toast = h.wait_notice();
     assert!(toast.error);
     assert!(toast.body.contains("rejected"), "{}", toast.body);
     assert_eq!(
@@ -3750,7 +3750,7 @@ fn update_project_pulls_and_keeps_local_edits() {
         .replace_ranges(&[(0..1, "A local".into())], None);
     h.app.settings.git.rebase_on_update = true;
     h.menu(Cmd::UpdateProject);
-    let toast = h.wait_toast();
+    let toast = h.wait_notice();
     assert!(!toast.error, "{toast:?}");
     assert!(dir.join("theirs.txt").exists());
     assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "A local\n");
@@ -4764,7 +4764,7 @@ fn debugging_without_a_makefile_creates_one() {
 fn other_projects_are_told_what_a_debug_target_is() {
     let mut h = Harness::with_files("offer-none", &[("main.go", "not go\n")]);
     h.menu(Cmd::Debug);
-    let toast = h.last_toast().expect("a notification");
+    let toast = h.last_notice().expect("a notification");
     assert!(toast.body.contains("--headless"), "{}", toast.body);
 }
 
@@ -5005,9 +5005,9 @@ fn a_stash_that_conflicts_goes_to_the_resolver_and_is_kept() {
     crate::git::tests::git_isolated(&dir, &["commit", "-qam", "second"]);
     h.click("clash");
     h.settle();
-    h.ws().toasts.said.clear();
+    h.ws().notices.said.clear();
     h.click("Apply");
-    let toast = h.wait_toast();
+    let toast = h.wait_notice();
     assert!(toast.error && toast.body.contains("a.txt"), "{toast:?}");
     h.until("the conflicts", |h| h.has_button("Resolve…"));
     h.click("Resolve…");
@@ -5035,9 +5035,9 @@ fn applying_never_overwrites_an_edited_tab() {
     h.settle();
     h.click("older");
     h.settle();
-    h.ws().toasts.said.clear();
+    h.ws().notices.said.clear();
     h.click("Pop");
-    let toast = h.wait_toast();
+    let toast = h.wait_notice();
     assert!(toast.error && toast.body.contains("a.txt"), "{toast:?}");
     assert_eq!(h.doc_text(), "typed\n");
     assert!(h.git_out(&["stash", "list"]).contains("older"));
@@ -5223,7 +5223,7 @@ fn a_merge_conflict_is_resolved_in_the_three_pane_tool_and_continued() {
     let dir = h.dir.clone();
     let file = dir.join("main.go");
     h.ws().git.run(crate::git::Action::Merge("feat".into()));
-    let toast = h.wait_toast();
+    let toast = h.wait_notice();
     assert!(toast.error, "the merge stopped with conflicts: {toast:?}");
     h.frame(vec![]);
     assert_eq!(
@@ -5260,9 +5260,9 @@ fn a_merge_conflict_is_resolved_in_the_three_pane_tool_and_continued() {
     h.settle();
     h.settle();
     // Cleared first: on a fast machine git is done within the click.
-    h.ws().toasts.said.clear();
+    h.ws().notices.said.clear();
     h.click("Apply");
-    let toast = h.wait_toast();
+    let toast = h.wait_notice();
     assert_eq!(toast.title, "Marked as resolved", "{toast:?}");
     let text = fs::read_to_string(&file).unwrap();
     assert!(
@@ -5275,9 +5275,9 @@ fn a_merge_conflict_is_resolved_in_the_three_pane_tool_and_continued() {
         "git agrees"
     );
     // Nothing in conflict: Continue makes the merge commit.
-    h.ws().toasts.said.clear();
+    h.ws().notices.said.clear();
     h.ws().git.run(crate::git::Action::Continue);
-    let toast = h.wait_toast();
+    let toast = h.wait_notice();
     assert!(!toast.error, "{toast:?}");
     assert_eq!(h.ws().git.operation(), None);
     assert_eq!(
@@ -5294,7 +5294,7 @@ fn the_branch_popups_git_actions_do_what_the_git_menu_does() {
     h.until("the branch", |h| h.ws().git.branch().is_some());
     for keyboard in [false, true] {
         let pick = |h: &mut Harness, label: &str| {
-            h.ws().toasts.said.clear();
+            h.ws().notices.said.clear();
             h.ws().layout.side = None;
             h.ws().layout.bottom = None;
             h.app.handle(&h.ctx.clone(), Action::Branches(None));
@@ -5319,7 +5319,7 @@ fn the_branch_popups_git_actions_do_what_the_git_menu_does() {
         assert!(h.ws().git_tool.add.take().is_some(), "asks for a name");
         pick(&mut h, "Update Project…");
         // There's nowhere to update from here; that it tried is enough.
-        let toast = h.wait_toast();
+        let toast = h.wait_notice();
         assert!(toast.title.starts_with("Updating the project"), "{toast:?}");
     }
 }
@@ -5444,16 +5444,22 @@ fn the_activity_window_opens_from_the_status_bar() {
     let mut h = Harness::new("activity-window");
     h.settle();
     assert!(!h.has_button("Notifications"), "the bell has gone");
-    // Git's successes go only to the log; a failure still pops up.
+    // A success opens nothing; a failure opens Activity, which closes
+    // again by itself.
     h.ws()
-        .toasts
+        .notices
         .log_only(crate::activity::Kind::Git, "Fetched zebra-7", "");
-    h.ws().toasts.error("Update failed zebra-7", "no network");
+    h.settle();
+    assert!(!h.has_button("Hide Activity"), "nothing pops up");
+    h.ws().notices.error("Update failed zebra-7", "no network");
     h.settle();
     h.settle();
-    assert!(h.has_text("Update failed zebra-7") && !h.has_text("Fetched zebra-7"));
-    // Out of the way: it has a Close button too.
-    h.ws().toasts.list.clear();
+    assert!(h.has_button("Hide Activity"), "a failure opens it");
+    assert!(h.has_text("Update failed zebra-7: no network"));
+    h.time += crate::panels::activity::FAILURE_SECS;
+    h.settle();
+    h.settle();
+    assert!(!h.has_button("Hide Activity"), "and it closes by itself");
     // The log is shared by tests running at once, so the icon's name may
     // say there's something to see.
     let icon = [
@@ -5466,6 +5472,9 @@ fn the_activity_window_opens_from_the_status_bar() {
     .expect("the Activity icon");
     h.click(icon);
     h.settle();
+    h.settle();
+    // Opened by you, it stays.
+    h.time += crate::panels::activity::FAILURE_SECS * 2.0;
     h.settle();
     assert!(h.has_text("Fetched zebra-7"));
     assert!(h.has_text("Update failed zebra-7: no network"));
@@ -5557,8 +5566,8 @@ fn rolling_back_a_file_asks_then_can_be_undone_in_its_tab() {
     h.until("the rollback", |h| {
         h.file() == COMMITTED && h.doc_text() == COMMITTED
     });
-    h.until("a toast", |h| !h.ws().toasts.said.is_empty());
-    assert_eq!(h.ws().toasts.said[0].title, "Rolled back main.go");
+    h.until("a toast", |h| !h.ws().notices.said.is_empty());
+    assert_eq!(h.ws().notices.said[0].title, "Rolled back main.go");
     assert!(!h.ws().editor.doc_at(&main).unwrap().is_dirty());
     // One undo brings everything back, unsaved edits too.
     h.ws().editor.focus_active();
@@ -5816,7 +5825,7 @@ fn worktrees_are_added_from_the_branch_popup_and_removed_safely() {
         "a folder beside the project by default"
     );
     h.click("Create");
-    let toast = h.wait_toast();
+    let toast = h.wait_notice();
     assert!(!toast.error, "{toast:?}");
     h.until("the list", |h| {
         h.ws()
@@ -5838,9 +5847,9 @@ fn worktrees_are_added_from_the_branch_popup_and_removed_safely() {
         "cancelling keeps everything"
     );
     h.click_enabled("Remove…");
-    h.ws().toasts.said.clear();
+    h.ws().notices.said.clear();
     h.click("Remove Anyway");
-    let toast = h.wait_toast();
+    let toast = h.wait_notice();
     assert_eq!(toast.title, "Worktree removed", "{toast:?}");
     h.until("the shorter list", |h| {
         h.ws()
@@ -5888,24 +5897,34 @@ impl Harness {
 }
 
 #[test]
-fn suggestion_configuration_errors_use_a_single_toast_only_when_enabled() {
+fn suggestion_configuration_errors_go_to_activity_once_only_when_enabled() {
     let mut h = Harness::new("suggestion-toast");
-    assert!(h.ws().toasts.list.is_empty());
+    let said = |h: &mut Harness| {
+        let n = h.ws().notices.said.iter();
+        n.filter(|t| t.title == "Code suggestions").count()
+    };
+    assert_eq!(said(&mut h), 0);
     h.app.settings.suggestions.enabled = true;
     // Chat with no endpoint: something to configure.
     h.app.settings.suggestions.provider = Some(crate::settings::ProviderKind::Chat);
     h.frame(vec![]);
     h.frame(vec![]);
-    assert_eq!(h.ws().toasts.list.len(), 1);
-    assert_eq!(h.ws().toasts.list[0].title, "Code suggestions");
+    assert_eq!(said(&mut h), 1);
+    assert!(h.has_button("Hide Activity"), "Activity opens to show it");
+    assert!(!h.has_text("Configure an endpoint"), "no corner pop-up");
     for _ in 0..3 {
         h.type_text(" ");
         h.frame(vec![]);
     }
-    assert_eq!(h.ws().toasts.list.len(), 1);
+    assert_eq!(said(&mut h), 1, "not again on every keystroke");
+    // Switched off and on: said again.
     h.app.settings.suggestions.enabled = false;
     h.frame(vec![]);
-    assert!(h.ws().toasts.list.is_empty());
+    h.app.settings.suggestions.enabled = true;
+    h.type_text(" ");
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(said(&mut h), 2);
 }
 
 // ---- reopening a project where you left it (#50) ------------------------
@@ -7084,24 +7103,29 @@ mod plugin_tests {
         h.run_plugin(id("Upper ran-log"));
         h.plugin_idle();
         assert_eq!(h.doc_text(), "package MAIN\n");
-        assert!(h.ws().toasts.list.is_empty(), "{:?}", h.ws().toasts.list);
+        assert!(
+            !h.ws().notices.failed && !h.ws().activity.open,
+            "nothing pops up"
+        );
         assert!(
             crate::activity::newest_first()
                 .iter()
                 .any(|e| e.text == "Plugin Upper ran-log changed the selection in main.go")
         );
-        // A failure still pops up.
+        // A failure is in Activity, which opens.
         h.app.settings.plugins = vec![plugin("Broken ran-log", Mode::Selection, "exit 3")];
         h.select(8..12);
         h.run_plugin(id("Broken ran-log"));
         h.plugin_idle();
         assert!(
             h.ws()
-                .toasts
-                .list
+                .notices
+                .said
                 .iter()
                 .any(|t| t.error && t.title == "Broken ran-log failed")
         );
+        h.frame(vec![]);
+        assert!(h.ws().activity.open);
     }
 
     #[test]
@@ -7183,7 +7207,7 @@ mod plugin_tests {
         h.run_plugin(id("bad"));
         h.plugin_idle();
         assert_eq!(h.doc_text(), "package main\n");
-        let toast = h.last_toast().expect("a message");
+        let toast = h.last_notice().expect("a message");
         assert!(toast.error && toast.title == "bad failed", "{toast:?}");
         assert!(
             toast.body.contains("exited with 3") && toast.body.contains("cannot parse that"),
@@ -7274,7 +7298,7 @@ mod plugin_tests {
         assert!(!h.ws().editor.active_doc().unwrap().is_dirty());
         // Quiet when it works.
         assert!(
-            h.last_toast()
+            h.last_notice()
                 .is_none_or(|t| !t.error && !t.title.contains("sign"))
         );
     }
@@ -7301,7 +7325,7 @@ mod plugin_tests {
         h.run_plugin(id_project("tidy"));
         assert!(h.ws().plugins.running().is_none(), "it didn't start");
         assert!(
-            h.last_toast()
+            h.last_notice()
                 .is_some_and(|t| t.error && t.title == "tidy didn't run")
         );
         // Not even on save.
@@ -7730,8 +7754,8 @@ fn insert_below_is_refused_when_the_code_changed() {
     h.type_text(" + 0");
     h.until("refused", |h| {
         h.ws()
-            .toasts
-            .list
+            .notices
+            .said
             .iter()
             .any(|t| t.title == "Rewrite" && t.body.contains("changed"))
     });
@@ -7749,8 +7773,8 @@ fn copy_puts_the_answer_on_the_clipboard() {
     h.frame(vec![]);
     assert!(
         h.ws()
-            .toasts
-            .list
+            .notices
+            .said
             .iter()
             .any(|t| t.body == "Copied the answer to the clipboard")
     );

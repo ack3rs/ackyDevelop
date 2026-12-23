@@ -655,9 +655,8 @@ stash in the repository, newest first, with its branch and age.
   Pop.
 - You can't stash or apply during a merge or rebase.
 
-Git's successes go to the [Activity window](#activity) and don't pop up: the
-change shows for itself. A failure pops up in the bottom-right corner and
-stays, with git's full output, until closed.
+Git's results go to the [Activity window](#activity). A failure opens it;
+point at the line for git's full output, or right-click it to copy.
 
 ## Git log, conflicts and worktrees
 
@@ -713,12 +712,14 @@ and a description, newest first:
 - saves, reloads, and files changed or deleted outside the editor
 - plugin runs, including those on save: how many lines a plugin rewrote,
   and whether only the spacing changed. A plugin that worked is only
-  logged here, since its change shows for itself; one that failed also
-  pops up a message
+  logged here, since its change shows for itself; one that failed opens
+  the window
 - git actions, gopls starting and stopping, AI prompts, YAML fixes
 - MCP calls: the client, the tool and the file or command it named, never
   what was read or written
-- every notification
+- every message the editor has for you: nothing pops up in a corner. Code
+  suggestions that need setting up, Run or Debug with no target, a file
+  that couldn't be saved first, AI prompts starting, finishing or failing
 
 The window floats over the editor and can stay open while you work: drag it
 anywhere, and drag its edges to resize it. **Clear** empties the log,
@@ -726,6 +727,12 @@ anywhere, and drag its edges to resize it. **Clear** empties the log,
 it. The lines use the panel font and size (Settings › Appearance). When
 something worth a look is logged while the window is closed, the icon turns
 orange, or red for a failure, until you open it.
+
+**A failure opens the window by itself** and it closes again after
+8 seconds, unless you point at it (then it stays until you close it). If
+you had it open already, it stays open. A line with more to say than fits,
+such as git's output or a plugin's error, shows all of it when you point
+at it; right-click a line and **Copy** to copy all of it.
 
 The log is kept in memory only, for all open projects together, and is gone
 when the app quits.

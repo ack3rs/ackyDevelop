@@ -421,7 +421,7 @@ impl Workspace {
                     Some(PanelAction::Copy(i)) => {
                         ui.ctx().copy_text(self.ai.answers[i].text.clone());
                         let title = self.ai.answers[i].title.clone();
-                        self.toasts
+                        self.notices
                             .success(&title, "Copied the answer to the clipboard");
                     }
                     Some(PanelAction::InsertBelow(i)) => {
@@ -435,7 +435,7 @@ impl Workspace {
                             if put {
                                 outcome = Some(Outcome::Editor);
                             } else {
-                                self.toasts.error(
+                                self.notices.error(
                                     &a.title,
                                     "The code it was sent has changed, so nothing was inserted",
                                 );

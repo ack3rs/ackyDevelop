@@ -106,7 +106,7 @@ pub struct SettingsUi {
     /// The "Sent for" line last worked out.
     ai_sent: Option<(u64, crate::ai_prompts::Prompt, String)>,
     suggest: suggestions::State,
-    toasts: super::toasts::Toasts,
+    pub notices: super::notices::Notices,
     /// Frames drawn since opening; a new window needs a few to appear.
     frames: u8,
     pane: Pane,
@@ -264,7 +264,7 @@ impl Default for SettingsUi {
         Self {
             open: false,
             suggest: suggestions::State::default(),
-            toasts: Default::default(),
+            notices: Default::default(),
             frames: 0,
             pane: Pane::Appearance,
             search: String::new(),
@@ -471,12 +471,10 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
     if let Some(error) = state.suggest.models.error.take()
         && settings.suggestions.enabled
     {
-        state.toasts.error("Code suggestions", error);
+        state
+            .notices
+            .error_as(crate::activity::Kind::Ai, "Code suggestions", error);
     }
-    if !settings.suggestions.enabled {
-        state.toasts.dismiss_title("Code suggestions");
-    }
-    state.toasts.show(ui.ctx());
 }
 
 /// One setting, with optional help under it.

@@ -335,7 +335,7 @@ impl Workspace {
             && let Some(plugin) = self.find_plugin(settings, &id)
             && let Err(e) = self.start(ctx, settings, &plugin, doc)
         {
-            self.toasts
+            self.notices
                 .error_as(Kind::Plugin, format!("{} didn't run", id.name), e);
         }
         self.sync_project_plugins(ctx, settings);
@@ -391,7 +391,7 @@ impl Workspace {
         let output = match result {
             Ok(output) => output,
             Err(why) => {
-                self.toasts.error_as(Kind::Plugin, title("failed"), why);
+                self.notices.error_as(Kind::Plugin, title("failed"), why);
                 return;
             }
         };
@@ -422,7 +422,7 @@ impl Workspace {
                     .take(range.len())
                     .collect();
                 if current != original {
-                    self.toasts.error_as(
+                    self.notices.error_as(
                         Kind::Plugin,
                         title("didn't change anything"),
                         "The text changed while the plugin ran, so its result wasn't applied.",
@@ -461,7 +461,7 @@ impl Workspace {
                     return;
                 };
                 if doc.is_dirty() {
-                    self.toasts.error_as(
+                    self.notices.error_as(
                         Kind::Plugin,
                         title("changed the file"),
                         "You edited the file while it ran, so it wasn't reloaded. Use the \
@@ -483,7 +483,7 @@ impl Workspace {
                         }
                     }
                     Err(e) => self
-                        .toasts
+                        .notices
                         .error_as(Kind::Plugin, title("changed the file"), e),
                 }
             }
@@ -508,7 +508,7 @@ impl Workspace {
                 self.plugins.text = text;
                 self.plugins.error = error;
                 self.plugins.checked = now;
-                self.toasts.error(
+                self.notices.error(
                     "Project plugins changed on disk",
                     ".acky/plugins.toml was changed elsewhere, so your last edit to it wasn't \
                      saved. It shows the new file now.",
@@ -524,7 +524,7 @@ impl Workspace {
                     }
                     self.plugins.error = None;
                 }
-                Err(e) => self.toasts.error("Project plugins not saved", e),
+                Err(e) => self.notices.error("Project plugins not saved", e),
             }
             self.plugins.saved = self.plugins.project.clone();
             self.plugins.checked = now;
@@ -547,7 +547,7 @@ impl Workspace {
             && !self.plugins_approved(settings)
         {
             self.plugins.notified = true;
-            self.toasts.success(
+            self.notices.success(
                 "This project has plugins",
                 "They're in .acky/plugins.toml and stay off until you approve them in the Plugin Editor (Run › Plugin Editor…).",
             );

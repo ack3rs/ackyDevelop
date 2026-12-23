@@ -165,7 +165,7 @@ src/
     plugin_settings.rs  Settings › Plugins (#40)
     structure.rs     the Structure panel (#68)
     stash.rs         the Commit tool's Stash tab (#65)
-    toasts.rs        bottom-right notifications (#15), each also in Activity
+    notices.rs       messages for the Activity log; a failure opens it
     activity.rs      the floating Activity window: the log, newest first
     status_bar.rs    status bar items (position, indent, branch, tasks) (#14)
     settings_window.rs  Settings window (its own OS window)

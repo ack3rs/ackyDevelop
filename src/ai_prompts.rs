@@ -238,7 +238,7 @@ pub struct Sent {
     pub all_text: String,
     /// "add.go › func Add(…) · 3 lines + 4 around · about 120 characters"
     pub summary: String,
-    /// What it works on, for toasts and the AI panel: "func Add(…)".
+    /// What it works on, for Activity and the AI panel: "func Add(…)".
     pub name: String,
     /// The buffer's version when it was sent: unchanged, `range` still
     /// holds the code it was sent.
