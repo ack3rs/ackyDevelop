@@ -22,6 +22,23 @@ const MIN: egui::Vec2 = egui::vec2(320.0, 120.0);
 pub struct State {
     pub open: bool,
     pub collapsed: bool,
+    /// Opened by a failure: when it closes by itself (egui time). Gone once
+    /// you point at it or open it yourself.
+    pub closes_at: Option<f64>,
+}
+
+/// How long a window opened by a failure stays, in seconds.
+pub const FAILURE_SECS: f64 = 8.0;
+
+/// A failure was logged: show it. Opened this way, the window closes by
+/// itself after `FAILURE_SECS`; if you had it open already, it stays.
+pub fn open_for_failure(ctx: &egui::Context, state: &mut State) {
+    if state.open && state.closes_at.is_none() {
+        return;
+    }
+    state.open = true;
+    state.collapsed = false;
+    state.closes_at = Some(ctx.input(|i| i.time) + FAILURE_SECS);
 }
 
 /// A line's icon and its colour.
@@ -90,13 +107,26 @@ pub fn show(ctx: &egui::Context, state: &mut State, panel_size: f32) {
             .default_height(HEIGHT)
             .min_height(MIN.y)
     };
-    window.show(ctx, |ui| {
+    let shown = window.show(ctx, |ui| {
         header(ui, state);
         if !state.collapsed {
             theme::panel_fonts(ui, panel_size);
             list(ui);
         }
     });
+    if let Some(at) = state.closes_at {
+        let touched = shown.is_some_and(|s| s.response.contains_pointer());
+        let now = ctx.input(|i| i.time);
+        if touched || !state.open {
+            // You're reading it, or closed it: it's yours now.
+            state.closes_at = None;
+        } else if now >= at {
+            state.open = false;
+            state.closes_at = None;
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(at - now));
+        }
+    }
 }
 
 fn header(ui: &mut Ui, state: &mut State) {
@@ -193,6 +223,18 @@ fn line(ui: &mut Ui, entry: &Entry) {
             .font(FontId::new(size * 0.85, theme::icons()))
             .color(colour),
     );
-    ui.add(egui::Label::new(RichText::new(&entry.text).color(text_colour(entry.tone))).truncate())
-        .on_hover_text(&entry.text);
+    // The whole message on hover (git's output, say), and Copy for it.
+    let text = ui
+        .add(
+            egui::Label::new(RichText::new(&entry.text).color(text_colour(entry.tone)))
+                .truncate()
+                .sense(egui::Sense::click()),
+        )
+        .on_hover_text(&entry.detail);
+    text.context_menu(|ui| {
+        if ui.button("Copy").clicked() {
+            ui.ctx().copy_text(entry.detail.clone());
+            ui.close();
+        }
+    });
 }

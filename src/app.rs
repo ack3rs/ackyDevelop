@@ -309,7 +309,9 @@ pub struct Workspace {
     /// The Commit tool and Push dialog (#15).
     pub commit: crate::panels::commit::CommitPanel,
     /// Notifications in the corner (#15), each also in the Activity log.
-    pub toasts: crate::panels::toasts::Toasts,
+    pub notices: crate::panels::notices::Notices,
+    /// The code suggestion error last said in Activity, so it's said once.
+    pub suggestion_error: Option<String>,
     /// The floating Activity window: open, collapsed.
     pub activity: crate::panels::activity::State,
     /// Breakpoints (#30), saved per project.
@@ -705,7 +707,7 @@ impl Workspace {
                 };
                 // Successes go only to the Activity log: the change shows
                 // for itself. Failures still pop up, with git's output.
-                self.toasts.log_only(Kind::Git, done, body);
+                self.notices.log_only(Kind::Git, done, body);
             }
             Err(e) => {
                 if let Git::Delete { name, force: false } = &outcome.action
@@ -729,7 +731,7 @@ impl Workspace {
                     .lines()
                     .filter(|l| !l.starts_with("hint:") && !l.trim().is_empty())
                     .collect();
-                self.toasts
+                self.notices
                     .error_as(Kind::Git, format!("{title} failed"), reason.join("\n"));
             }
         }
@@ -775,7 +777,7 @@ impl Workspace {
             None if crate::makefile::is_go(&self.project.path) => {
                 self.offer_target(Wanted::Debug, true);
             }
-            None => self.toasts.error(
+            None => self.notices.error(
                 "No debug target",
                 "Add a target to the Makefile that runs `dlv` with `--headless`.",
             ),
@@ -789,7 +791,7 @@ impl Workspace {
         } else if crate::makefile::is_go(&self.project.path) {
             self.offer_target(Wanted::Run, true);
         } else {
-            self.toasts.error(
+            self.notices.error(
                 "No run target",
                 "Add a target called `run` to the Makefile.",
             );
@@ -826,7 +828,7 @@ impl Workspace {
             // Once the offer has gone, so the terminal can take focus.
             Ok(target) if offer.start => self.start_next = Some(target),
             Ok(_) => self.editor.focus_active(),
-            Err(e) => self.toasts.error("Couldn't change the Makefile", e),
+            Err(e) => self.notices.error("Couldn't change the Makefile", e),
         }
     }
 
@@ -874,7 +876,8 @@ impl Workspace {
                 return;
             }
             if let Err(e) = self.editor.save_files() {
-                self.toasts.error("Couldn't save files before debugging", e);
+                self.notices
+                    .error("Couldn't save files before debugging", e);
                 return;
             }
         }
@@ -1201,7 +1204,7 @@ impl Workspace {
         let changes = self.changes().unwrap_or_default();
         let paths = self.commit.selection(&changes);
         if let Err(e) = self.editor.save_files() {
-            self.toasts
+            self.notices
                 .error("Couldn't save files before committing", e);
             return;
         }
@@ -1218,7 +1221,7 @@ impl Workspace {
     fn start_stash(&mut self, action: crate::git::Action) {
         let drop = matches!(action, crate::git::Action::StashDrop { .. });
         if !drop && let Err(e) = self.editor.save_files() {
-            self.toasts.error("Couldn't save files first", e);
+            self.notices.error("Couldn't save files first", e);
             return;
         }
         self.git.run(action);
@@ -1227,7 +1230,7 @@ impl Workspace {
     /// Update Project (#15): save, then stash, pull and restore.
     fn start_update(&mut self, rebase: bool) {
         if let Err(e) = self.editor.save_files() {
-            self.toasts.error("Couldn't save files before updating", e);
+            self.notices.error("Couldn't save files before updating", e);
             return;
         }
         self.git.run(crate::git::Action::Update { rebase });
@@ -1269,7 +1272,7 @@ impl Workspace {
         let sides = crate::git::conflict::sides(&top);
         match crate::panels::merge::MergeTool::open(path, sides) {
             Ok(m) => self.merge = Some(m),
-            Err(e) => self.toasts.error("Can't resolve this file", e),
+            Err(e) => self.notices.error("Can't resolve this file", e),
         }
     }
 
@@ -1325,7 +1328,7 @@ impl Workspace {
             }
             Some(Answer::Cancel) => self.rollback = None,
             Some(Answer::Nothing(why)) => {
-                self.toasts.error("Nothing was rolled back", why);
+                self.notices.error("Nothing was rolled back", why);
                 self.rollback = None;
             }
             None => {}
@@ -1356,7 +1359,6 @@ impl Workspace {
                 self.commit.push = None;
             }
         }
-        self.toasts.show(ctx);
     }
 
     /// Every problem known, by file: gopls' and the YAML checker's.
@@ -1785,7 +1787,7 @@ impl AckyDevelop {
                     );
                     let noun = if n == 1 { "plugin" } else { "plugins" };
                     if let Screen::Workspace(ws) = &mut self.win.screen {
-                        ws.toasts
+                        ws.notices
                             .success(
                             format!("Added {n} {noun} to yours"),
                             "Switched off until you've read them: turn each on in the Plugin Editor.",
@@ -1794,7 +1796,7 @@ impl AckyDevelop {
                 }
                 Err(e) => {
                     if let Screen::Workspace(ws) = &mut self.win.screen {
-                        ws.toasts.error("Couldn't import plugins", e);
+                        ws.notices.error("Couldn't import plugins", e);
                     }
                 }
             },
@@ -2073,7 +2075,7 @@ impl AckyDevelop {
                 if let Screen::Workspace(ws) = &mut self.win.screen
                     && let Err(why) = ws.run_plugin(ctx, &self.settings, &id)
                 {
-                    ws.toasts.error(format!("{} didn't run", id.name), why);
+                    ws.notices.error(format!("{} didn't run", id.name), why);
                 }
             }
             Action::StopPlugin => {
@@ -2139,7 +2141,7 @@ impl AckyDevelop {
         if !self.settings.problems.is_empty()
             && let Screen::Workspace(ws) = &mut self.win.screen
         {
-            ws.toasts.error(
+            ws.notices.error(
                 "Problems in settings.toml",
                 self.settings.problems.join("\n"),
             );
@@ -2867,7 +2869,8 @@ impl AckyDevelop {
             git,
             branch_popup: Default::default(),
             commit: Default::default(),
-            toasts: Default::default(),
+            notices: Default::default(),
+            suggestion_error: None,
             activity: Default::default(),
             breakpoints: crate::dap::load_breakpoints(path),
             watches: crate::panels::debug::Watches::new(crate::dap::load_watches(path)),
@@ -3289,6 +3292,10 @@ impl AckyDevelop {
                     actions.push(Action::OpenProject(folder));
                 }
                 ws.git_overlays(&ctx);
+                // A failure opens Activity, which closes again by itself.
+                if std::mem::take(&mut ws.notices.failed) {
+                    crate::panels::activity::open_for_failure(&ctx, &mut ws.activity);
+                }
                 crate::panels::activity::show(
                     &ctx,
                     &mut ws.activity,
@@ -3375,6 +3382,15 @@ impl AckyDevelop {
             }
         }
         settings_window::show(&ctx, &mut self.settings_ui, &mut self.settings);
+        // Its failures open Activity in the window you came from.
+        if std::mem::take(&mut self.settings_ui.notices.failed) {
+            let id = self.focused;
+            self.in_window(id, |app| {
+                if let Screen::Workspace(ws) = &mut app.win.screen {
+                    ws.notices.failed = true;
+                }
+            });
+        }
         for request in std::mem::take(&mut self.settings_ui.requests) {
             match request {
                 settings_window::Request::EditFile => {
@@ -3687,7 +3703,11 @@ fn show_workspace(
                     actions.push(Action::Command(Cmd::GoToLine));
                 }
                 Some((status_bar::Click::Mcp, _)) => actions.push(Action::McpSettings),
-                Some((status_bar::Click::Activity, _)) => ws.activity.open = !ws.activity.open,
+                Some((status_bar::Click::Activity, _)) => {
+                    // Opened or closed by you: no closing by itself.
+                    ws.activity.open = !ws.activity.open;
+                    ws.activity.closes_at = None;
+                }
                 Some((status_bar::Click::Bookmarks, _)) => {
                     ws.layout.side = Some(SideTool::Bookmarks)
                 }
@@ -3950,42 +3970,34 @@ fn show_workspace(
             {
                 use crate::editor::view::AiNote;
                 match note {
-                    AiNote::Started { title, body } => {
-                        ws.toasts.dismiss_title(&title);
-                        ws.toasts.success_as(Kind::Ai, &title, body);
-                    }
-                    AiNote::Done { title, body } => {
-                        ws.toasts.dismiss_title(&title);
-                        ws.toasts.success_as(Kind::Ai, &title, body);
+                    AiNote::Started { title, body } | AiNote::Done { title, body } => {
+                        ws.notices.success_as(Kind::Ai, &title, body);
                     }
                     AiNote::Failed { title, body } => {
-                        ws.toasts.dismiss_title(&title);
-                        ws.toasts.error_as(Kind::Ai, &title, body);
+                        ws.notices.error_as(Kind::Ai, &title, body);
                     }
                     AiNote::Answer(answer) => {
-                        ws.toasts.dismiss_title(&answer.title);
                         ws.ai.add(answer);
                         ws.layout.show_bottom(BottomTool::Ai);
                     }
                 }
             }
             if let Some(Err((title, error))) = ws.ai.poll() {
-                ws.toasts.error_as(Kind::Ai, &title, error);
+                ws.notices.error_as(Kind::Ai, &title, error);
             }
+            // Said once in Activity, not on every keystroke: again only
+            // when it changes, or after suggestions were switched off.
             if !settings.suggestions.enabled {
-                ws.toasts.dismiss_title("Code suggestions");
+                ws.suggestion_error = None;
             } else if let Some(error) = ws
                 .editor
                 .docs
                 .get_mut(ws.editor.active)
                 .and_then(editor::Doc::take_suggestion_error)
-                && !ws
-                    .toasts
-                    .list
-                    .iter()
-                    .any(|t| t.title == "Code suggestions" && t.body == error)
+                && ws.suggestion_error.as_deref() != Some(error.as_str())
             {
-                ws.toasts.error("Code suggestions", error);
+                ws.notices.error_as(Kind::Ai, "Code suggestions", &error);
+                ws.suggestion_error = Some(error);
             }
         });
 }

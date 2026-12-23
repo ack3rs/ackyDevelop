@@ -48,6 +48,9 @@ pub struct Entry {
     pub kind: Kind,
     pub tone: Tone,
     pub text: String,
+    /// Everything there is to say, when more than the line (git's output):
+    /// shown on hover and copied. Otherwise the line itself.
+    pub detail: String,
 }
 
 #[derive(Default)]
@@ -71,6 +74,12 @@ fn with<R>(f: impl FnOnce(&mut Log) -> R) -> R {
 /// Add a line. `text` is one line: anything after a newline is dropped.
 pub fn add(kind: Kind, tone: Tone, text: impl AsRef<str>) {
     let text = text.as_ref().lines().next().unwrap_or("").trim().to_owned();
+    add_with_detail(kind, tone, text.clone(), text);
+}
+
+/// Add a line with more to say on hover (`detail`, any number of lines).
+pub fn add_with_detail(kind: Kind, tone: Tone, text: impl AsRef<str>, detail: impl Into<String>) {
+    let text = text.as_ref().lines().next().unwrap_or("").trim().to_owned();
     if text.is_empty() {
         return;
     }
@@ -79,6 +88,7 @@ pub fn add(kind: Kind, tone: Tone, text: impl AsRef<str>) {
         kind,
         tone,
         text,
+        detail: detail.into(),
     };
     with(|log| {
         if log.entries.len() >= KEPT {

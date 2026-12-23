@@ -84,6 +84,8 @@ tracks cleanup of Git notifications, branch controls and the project tree.
 
 - #39 Palette: find settings (2026-12-14): the palette lists settings by label (and help text) beside commands and files; picking one opens Settings on its pane, scrolls to the row and flashes it.
 
+- Notifications into Activity (2026-12-23): no more corner pop-ups. Every message (Git, plugins, Run/Debug, saving first, AI prompts, code suggestions, settings.toml problems) is an Activity line with its full text on hover and right-click › Copy. A failure opens the Activity window, which closes after 8 seconds unless you point at it or had it open. A code suggestion error is said once, not on every keystroke.
+
 - YAML colours (2026-12-23): keys red, plain values in the text colour, numbers in a new yellow **Numbers** palette colour, `apiVersion`/`kind` values purple, Helm `{{ … }}` coloured as Go templates. Keys and values are also read line by line, since a Helm line can stop the YAML grammar parsing the file.
 
 - Breadcrumbs (2026-12-23): a strip under the title bar with the open file's path; each part lists its folder, folders open beside, files open in a tab; right-click for Reveal in Project, Copy Path, Reveal in Finder; folds the middle into `…` when narrow. Settings › Editor › Show breadcrumbs and View › Breadcrumbs, on by default. App tests click and key through the lists. Design: `superpowers/specs/2026-12-23-breadcrumbs-design.md`.
