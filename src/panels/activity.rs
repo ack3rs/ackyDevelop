@@ -2,7 +2,9 @@
 //! editor so it can stay open while you work. Each line is a time, an icon
 //! and a description, newest first. Clear empties the log; collapse leaves
 //! the title bar with the newest line; close hides it until the status bar's
-//! icon opens it again.
+//! icon opens it again. Its title bar is in the interface font; the lines
+//! are panel content, in the panel font and size (Settings › Appearance).
+//! Drag its edges or corners to resize it.
 
 use egui::{Align, Color32, FontId, Id, Layout, RichText, Ui};
 use egui_phosphor::regular as icon;
@@ -10,10 +12,11 @@ use egui_phosphor::regular as icon;
 use crate::activity::{self, Entry, Kind, Tone};
 use crate::{theme, widgets};
 
-/// How wide the window is, room allowing.
+/// How big the window starts, room allowing.
 const WIDTH: f32 = 720.0;
-/// The list's greatest height before it scrolls.
-const LIST_HEIGHT: f32 = 320.0;
+const HEIGHT: f32 = 320.0;
+/// Smaller than this and it's no use.
+const MIN: egui::Vec2 = egui::vec2(320.0, 120.0);
 
 #[derive(Default)]
 pub struct State {
@@ -56,34 +59,44 @@ fn text_colour(tone: Tone) -> Color32 {
     }
 }
 
-pub fn show(ctx: &egui::Context, state: &mut State) {
+pub fn show(ctx: &egui::Context, state: &mut State, panel_size: f32) {
     if !state.open {
         return;
     }
     // Open, so whatever it shows has been seen.
     activity::mark_read();
     let screen = ctx.content_rect();
-    let width = WIDTH.min(screen.width() - 48.0).max(280.0);
+    let width = WIDTH.min(screen.width() - 48.0).max(MIN.x);
     let frame = egui::Frame::popup(&ctx.global_style())
         .inner_margin(egui::Margin::symmetric(0, 4))
         .corner_radius(egui::CornerRadius::same(10));
-    egui::Window::new("Activity")
+    let window = egui::Window::new("Activity")
         .id(Id::unique("activity_window"))
         .title_bar(false)
-        .resizable(false)
         .collapsible(false)
         .frame(frame)
         .default_pos(egui::pos2(
             screen.right() - width - 24.0,
-            screen.bottom() - theme::STATUS_BAR_HEIGHT - LIST_HEIGHT - 80.0,
+            screen.bottom() - theme::STATUS_BAR_HEIGHT - HEIGHT - 40.0,
         ))
-        .show(ctx, |ui| {
-            ui.set_width(width);
-            header(ui, state);
-            if !state.collapsed {
-                list(ui);
-            }
-        });
+        .default_width(width)
+        .min_width(MIN.x);
+    // Collapsed, only its width can change: the height is the title bar's.
+    let window = if state.collapsed {
+        window.resizable([true, false])
+    } else {
+        window
+            .resizable(true)
+            .default_height(HEIGHT)
+            .min_height(MIN.y)
+    };
+    window.show(ctx, |ui| {
+        header(ui, state);
+        if !state.collapsed {
+            theme::panel_fonts(ui, panel_size);
+            list(ui);
+        }
+    });
 }
 
 fn header(ui: &mut Ui, state: &mut State) {
@@ -140,13 +153,13 @@ fn list(ui: &mut Ui) {
                 "Nothing yet. Saves, plugins, git, MCP calls and reloads show here.",
             ));
         });
-        ui.add_space(6.0);
+        // Fill the window, so it keeps the size it was given.
+        ui.allocate_space(ui.available_size());
         return;
     }
     egui::ScrollArea::vertical()
         .id_salt("activity_list")
-        .max_height(LIST_HEIGHT)
-        .auto_shrink([false, true])
+        .auto_shrink([false, false])
         .show_rows(ui, row_height(ui), entries.len(), |ui, rows| {
             for entry in &entries[rows] {
                 ui.horizontal(|ui| {
@@ -172,8 +185,14 @@ fn line(ui: &mut Ui, entry: &Entry) {
             .font(FontId::monospace(small))
             .color(c.text_dim),
     );
+    // The icon font by name: the panel font may have no icons of its own.
     let (glyph, colour) = look(entry.kind, entry.tone);
-    ui.label(RichText::new(glyph).color(colour));
+    let size = ui.text_style_height(&egui::TextStyle::Body);
+    ui.label(
+        RichText::new(glyph)
+            .font(FontId::new(size * 0.85, theme::icons()))
+            .color(colour),
+    );
     ui.add(egui::Label::new(RichText::new(&entry.text).color(text_colour(entry.tone))).truncate())
         .on_hover_text(&entry.text);
 }

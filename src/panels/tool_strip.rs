@@ -1,11 +1,10 @@
 //! The thin icon strips down the left and right edges. The left strip picks
 //! the side panel (top group) and the bottom panel (bottom group); the right
-//! has Notifications and the plugins pinned there.
+//! has the plugins pinned there.
 
 use egui::{Align, Layout, Ui};
 
 use super::plugin_icons;
-use super::toasts::Toasts;
 use crate::app::{BottomTool, Layout as AppLayout, PluginRow, SideTool};
 use crate::plugins::Id;
 use crate::widgets;
@@ -44,13 +43,12 @@ pub fn show_left(ui: &mut Ui, layout: &mut AppLayout) -> Option<BottomTool> {
     picked
 }
 
-/// Notifications, then the pinned plugins (#59), which scroll when the
+/// The pinned plugins (#59), which scroll when the
 /// window is too short for them. Returns the plugin whose icon was clicked.
-pub fn show_right(ui: &mut Ui, toasts: &mut Toasts, plugins: &[PluginRow]) -> Option<Id> {
+pub fn show_right(ui: &mut Ui, plugins: &[PluginRow]) -> Option<Id> {
     let mut picked = None;
     ui.vertical_centered(|ui| {
         ui.add_space(2.0);
-        toasts.bell(ui);
         egui::ScrollArea::vertical()
             .id_salt("pinned_plugins")
             // A scrollbar would sit on top of the buttons; users already have

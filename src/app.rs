@@ -306,7 +306,7 @@ pub struct Workspace {
     pub branch_popup: crate::panels::branches::BranchPopup,
     /// The Commit tool and Push dialog (#15).
     pub commit: crate::panels::commit::CommitPanel,
-    /// Notifications in the corner (#15: what git did).
+    /// Notifications in the corner (#15), each also in the Activity log.
     pub toasts: crate::panels::toasts::Toasts,
     /// The floating Activity window: open, collapsed.
     pub activity: crate::panels::activity::State,
@@ -701,7 +701,9 @@ impl Workspace {
                     Git::PushWith { .. } | Git::Push(_) => String::new(),
                     _ => out.lines().take(6).collect::<Vec<_>>().join("\n"),
                 };
-                self.toasts.success_as(Kind::Git, done, body);
+                // Successes go only to the Activity log: the change shows
+                // for itself. Failures still pop up, with git's output.
+                self.toasts.log_only(Kind::Git, done, body);
             }
             Err(e) => {
                 if let Git::Delete { name, force: false } = &outcome.action
@@ -1353,7 +1355,6 @@ impl Workspace {
             }
         }
         self.toasts.show(ctx);
-        crate::panels::activity::show(ctx, &mut self.activity);
     }
 
     /// Every problem known, by file: gopls' and the YAML checker's.
@@ -3269,6 +3270,11 @@ impl AckyDevelop {
                     actions.push(Action::OpenProject(folder));
                 }
                 ws.git_overlays(&ctx);
+                crate::panels::activity::show(
+                    &ctx,
+                    &mut ws.activity,
+                    self.settings.theme().panel_font_size,
+                );
                 let typed = ws.floating_windows(&ctx, &self.settings, &state);
                 actions.extend(typed.into_iter().map(Action::Command));
                 ws.debug_offers(&ctx, &self.settings);
@@ -3663,7 +3669,7 @@ fn show_workspace(
         .show_separator_line(false)
         .show(ui, |ui| {
             let plugins = ws.plugin_rows(settings);
-            let picked = tool_strip::show_right(ui, &mut ws.toasts, &plugins);
+            let picked = tool_strip::show_right(ui, &plugins);
             actions.extend(picked.map(Action::RunPlugin));
         });
 

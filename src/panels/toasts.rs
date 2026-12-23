@@ -1,11 +1,10 @@
-//! Notifications in the bottom-right corner (#15): what a git action did.
-//! Successes fade after a few seconds; failures stay, with git's output,
-//! until closed. Nothing here bounces the Dock icon (Ackers' rule). Each
-//! toast is also a line in the Activity log.
+//! Notifications in the bottom-right corner (#15). Successes fade after a
+//! few seconds; failures stay, with their full output, until closed.
+//! Nothing here bounces the Dock icon (Ackers' rule). Every message is also
+//! a line in the Activity log, which is where earlier ones are found; some
+//! (git's successes) go only there.
 
-use std::time::Instant;
-
-use egui::{Align2, Id, Popup, PopupCloseBehavior, RectAlign, RichText, Ui};
+use egui::{Align2, Id, RichText};
 use egui_phosphor::regular as icon;
 
 use crate::activity::{self, Kind};
@@ -24,24 +23,16 @@ pub struct Toast {
     at: Option<f64>,
 }
 
-/// A message in the bell's list (#68), kept after its toast has gone.
-struct Note {
-    id: u64,
-    title: String,
-    body: String,
-    error: bool,
-    when: Instant,
-    unread: bool,
-}
-
-/// The most messages the bell keeps.
+/// The most messages kept in `said`.
 const KEPT: usize = 200;
 
 #[derive(Default)]
 pub struct Toasts {
+    /// Showing in the corner.
     pub list: Vec<Toast>,
-    /// Every message this session, oldest first.
-    notes: Vec<Note>,
+    /// Every message, shown or only logged, oldest first: the newest few
+    /// hundred, for tests and for code that asks what was last said.
+    pub said: Vec<Toast>,
     next: u64,
     ids: Vec<u64>,
 }
@@ -69,6 +60,25 @@ impl Toasts {
         self.push(title, body, true);
     }
 
+    /// A success that only goes in the Activity log: no toast.
+    pub fn log_only(&mut self, kind: Kind, title: impl Into<String>, body: impl Into<String>) {
+        let (title, body) = (title.into(), body.into());
+        activity::note(kind, log_line(&title, &body));
+        self.remember(Toast {
+            title,
+            body,
+            error: false,
+            at: None,
+        });
+    }
+
+    fn remember(&mut self, toast: Toast) {
+        if self.said.len() >= KEPT {
+            self.said.remove(0);
+        }
+        self.said.push(toast);
+    }
+
     /// A success already logged in Activity, in its own words.
     pub fn success_unlogged(&mut self, title: impl Into<String>, body: impl Into<String>) {
         self.push(title.into(), body.into(), false);
@@ -90,103 +100,15 @@ impl Toasts {
             self.ids.remove(0);
         }
         self.next += 1;
-        if self.notes.len() >= KEPT {
-            self.notes.remove(0);
-        }
-        self.notes.push(Note {
-            id: self.next,
-            title: title.clone(),
-            body: body.trim().to_owned(),
-            error,
-            when: Instant::now(),
-            unread: true,
-        });
         self.ids.push(self.next);
-        self.list.push(Toast {
+        let toast = Toast {
             title,
             body,
             error,
             at: None,
-        });
-    }
-
-    /// The bell in the right-hand strip: a dot when something is unread, and
-    /// a list of this session's messages when clicked.
-    pub fn bell(&mut self, ui: &mut Ui) {
-        let c = theme::c();
-        let unread = self.notes.iter().filter(|n| n.unread).count();
-        let label = match unread {
-            0 => "Notifications".to_owned(),
-            n => format!("Notifications ({n} unread)"),
         };
-        // A fixed id: the label changes, and the list hangs off it.
-        let bell = ui
-            .push_id("bell", |ui| {
-                widgets::icon_button(ui, icon::BELL, false, &label)
-            })
-            .inner;
-        if unread > 0 {
-            let at = bell.rect.right_top() + egui::vec2(-8.0, 8.0);
-            ui.painter().circle_filled(at, 3.5, c.accent);
-        }
-        let list = Popup::from_toggle_button_response(&bell)
-            .align(RectAlign::LEFT_START)
-            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| self.notes_list(ui));
-        if list.is_some() && unread > 0 {
-            // They've been read now: draw the bell without its dot.
-            ui.ctx().request_repaint();
-        }
-    }
-
-    fn notes_list(&mut self, ui: &mut Ui) {
-        ui.set_width(360.0);
-        ui.horizontal(|ui| {
-            ui.label(crate::theme::title("Notifications"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let any = !self.notes.is_empty();
-                if ui
-                    .add_enabled(any, egui::Button::new("Clear All"))
-                    .clicked()
-                {
-                    self.notes.clear();
-                }
-            });
-        });
-        ui.separator();
-        if self.notes.is_empty() {
-            ui.label(widgets::dim("No notifications yet"));
-            return;
-        }
-        let c = theme::c();
-        egui::ScrollArea::vertical()
-            .id_salt("notifications")
-            .max_height(420.0)
-            .show(ui, |ui| {
-                for note in self.notes.iter_mut().rev() {
-                    note.unread = false;
-                    ui.horizontal(|ui| {
-                        let (glyph, colour) = if note.error {
-                            (icon::WARNING_CIRCLE, c.red)
-                        } else {
-                            (icon::CHECK_CIRCLE, c.green)
-                        };
-                        ui.label(RichText::new(glyph).color(colour));
-                        let ago = ago(note.when.elapsed().as_secs());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(widgets::dim(&ago));
-                            ui.with_layout(
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| ui.add(egui::Label::new(&note.title).truncate()),
-                            );
-                        });
-                    });
-                    if !note.body.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(&note.body).monospace()).wrap());
-                    }
-                    ui.add_space(6.0);
-                }
-            });
+        self.remember(toast.clone());
+        self.list.push(toast);
     }
 
     /// Draw them stacked above the status bar.
@@ -199,7 +121,6 @@ impl Toasts {
         let screen = ctx.content_rect();
         let mut bottom = screen.bottom() - theme::STATUS_BAR_HEIGHT - 12.0;
         let mut close = None;
-        let mut read = None;
         for (i, toast) in self.list.iter_mut().enumerate().rev() {
             let at = *toast.at.get_or_insert(now);
             if !toast.error && now - at > SUCCESS_SECS {
@@ -227,7 +148,6 @@ impl Toasts {
                                 |ui| {
                                     if widgets::icon_button(ui, icon::X, false, "Close").clicked() {
                                         close = Some(i);
-                                        read = Some(self.ids[i]);
                                     }
                                 },
                             );
@@ -254,10 +174,6 @@ impl Toasts {
                 ctx.request_repaint_after(std::time::Duration::from_millis(500));
             }
         }
-        // Closing one counts as reading it; fading away doesn't.
-        if let Some(note) = self.notes.iter_mut().find(|n| Some(n.id) == read) {
-            note.unread = false;
-        }
         if let Some(i) = close {
             self.list.remove(i);
             self.ids.remove(i);
@@ -271,14 +187,6 @@ fn log_line(title: &str, body: &str) -> String {
     match body.lines().map(str::trim).find(|l| !l.is_empty()) {
         Some(first) => format!("{title}: {first}"),
         None => title.to_owned(),
-    }
-}
-
-fn ago(secs: u64) -> String {
-    match secs / 60 {
-        0 => "just now".to_owned(),
-        m @ 1..60 => format!("{m} min ago"),
-        m => format!("{} h ago", m / 60),
     }
 }
 
@@ -327,16 +235,15 @@ mod tests {
     }
 
     #[test]
-    fn the_bell_keeps_the_newest_messages_and_says_how_old_they_are() {
+    fn keeps_the_newest_messages_said() {
         let mut t = Toasts::default();
         for i in 0..KEPT + 3 {
             t.success(format!("{i}"), "");
         }
-        assert_eq!(t.notes.len(), KEPT);
-        assert_eq!(t.notes[0].title, "3");
-        assert_eq!(
-            [0, 59, 60, 3599, 7300].map(ago),
-            ["just now", "just now", "1 min ago", "59 min ago", "2 h ago"]
-        );
+        t.log_only(Kind::Git, "Fetched", "");
+        assert_eq!(t.said.len(), KEPT);
+        assert_eq!(t.said[0].title, "4");
+        assert_eq!(t.said.last().unwrap().title, "Fetched");
+        assert!(t.list.len() <= 4, "the corner keeps only a few");
     }
 }

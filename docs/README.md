@@ -635,14 +635,9 @@ stash in the repository, newest first, with its branch and age.
   Pop.
 - You can't stash or apply during a merge or rebase.
 
-The **bell** at the top of the right-hand strip lists this session's messages,
-newest first, with **Clear All**. A dot means there are some you haven't read:
-opening the list reads them, and so does closing a message with its ×. The list
-belongs to the open project and isn't kept when you close it.
-
-Git results appear as notifications in the bottom-right corner: successes
-fade after a few seconds; failures stay, with git's full output, until
-closed.
+Git's successes go to the [Activity window](#activity) and don't pop up: the
+change shows for itself. A failure pops up in the bottom-right corner and
+stays, with git's full output, until closed.
 
 ## Git log, conflicts and worktrees
 
@@ -673,7 +668,8 @@ deleting them.
 
 ## Status bar
 
-Along the bottom, right to left as in GoLand: background work (a spinner:
+Along the bottom, right to left as in GoLand: the [Activity](#activity) icon ·
+background work (a spinner:
 a running git action, gopls starting) · the lock (click to make the file
 read-only or writable) · the branch (click for the popup) · the file type ·
 the indent (click to choose
@@ -686,6 +682,33 @@ read-only one. Clicking it changes the file's permission on disk, so Git, other
 editors and the terminal see the same thing; locking saves unsaved changes first.
 **Toggle Read-Only** in the command palette, or **File › Toggle Read-Only**, does the
 same.
+
+## Activity
+
+The pulse icon at the far right of the status bar opens the **Activity**
+window: a log of what the editor did, so a file that changed under you or a
+tool that failed quietly can always be traced. Each line is a time, an icon
+and a description, newest first:
+
+- saves, reloads, and files changed or deleted outside the editor
+- plugin runs, including those on save: how many lines a plugin rewrote,
+  and whether only the spacing changed
+- git actions, gopls starting and stopping, AI prompts, YAML fixes
+- MCP calls: the client, the tool and the file or command it named, never
+  what was read or written
+- every notification
+
+The window floats over the editor and can stay open while you work: drag it
+anywhere, and drag its edges to resize it. **Clear** empties the log,
+**Collapse** shrinks it to its title bar with the newest line, and **×** closes
+it. The lines use the panel font and size (Settings › Appearance). When
+something worth a look is logged while the window is closed, the icon turns
+orange, or red for a failure, until you open it.
+
+The log is kept in memory only, for all open projects together, and is gone
+when the app quits.
+
+![The Activity window over the editor](screenshots/activity.png)
 
 ## Code folding
 
@@ -814,7 +837,7 @@ does. Plugins find what Homebrew installs (`/opt/homebrew/bin`,
 
 **Run one** from the **⋮** menu at the top right, the command palette
 (⇧⌘P, by name; "Plugin" rows), or its shortcut. Switch on **Tool strip button** to have a button for it,
-in its colour, below **Notifications** as well; if there are more than fit,
+in its colour, in the right-hand strip as well; if there are more than fit,
 scroll them. One that can't run now is greyed out and says why
 ("Select some text first", "Only for *.go").
 

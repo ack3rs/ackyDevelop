@@ -367,6 +367,20 @@ fn readme_pictures() {
     shot(&mut editor, "git");
     editor.run("view.git");
 
+    // The Activity window, over the editor, with what the tour did so far
+    // and a save.
+    editor.run("file.save");
+    let icon = editor
+        .look()
+        .buttons
+        .into_iter()
+        .find(|b| b.starts_with("Activity"))
+        .expect("the Activity icon");
+    editor.click(&icon);
+    editor.wait_for("the log", |s| s.says("MCP: "));
+    shot(&mut editor, "activity");
+    editor.click("Close");
+
     // The Plugin Editor, a Python script open.
     editor.run("plugins.editor");
     shot(&mut editor, "plugin-editor");
