@@ -665,6 +665,9 @@ pub struct Palette {
     pub strings: Color32,
     #[serde(with = "hex")]
     pub parameters: Color32,
+    /// Numbers in YAML (yellow). Themes saved before it get the default.
+    #[serde(with = "hex")]
+    pub numbers: Color32,
     #[serde(with = "hex")]
     pub cyan: Color32,
     /// File and folder names in the Project panel. The default matches
@@ -686,6 +689,7 @@ impl Default for Palette {
             variables: Color32::from_rgb(0xAB, 0x9D, 0xF2),
             strings: Color32::from_rgb(0xFF, 0x66, 0xF0),
             parameters: Color32::from_rgb(0xFC, 0x98, 0x67),
+            numbers: Color32::from_rgb(0xFF, 0xD8, 0x66),
             cyan: Color32::from_rgb(0x78, 0xDC, 0xE8),
             project_text: Color32::from_rgb(0x9F, 0x9E, 0x9E),
         }

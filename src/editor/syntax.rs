@@ -24,9 +24,9 @@ pub(super) struct Syntax {
     key: Option<(u64, Lang, Range<usize>)>,
     spans: Vec<Span>,
     pub(super) errors: Vec<Range<usize>>,
-    /// Go template action tokens for the whole buffer, by buffer version
-    /// (only for `Lang::GoTemplate`; `set_text` resets this struct).
-    template: Option<(u64, Vec<Span>)>,
+    /// Tokens laid over the grammar for the whole buffer, by buffer version
+    /// and language (`Lang::has_templates`; `set_text` resets this struct).
+    template: Option<((u64, Lang), Vec<Span>)>,
     /// Makefile tokens for the whole buffer, by buffer version.
     make: Option<(u64, Vec<Span>)>,
     /// Foldable regions (#28) for (buffer version, language).
@@ -320,18 +320,18 @@ impl Syntax {
             );
         }
         flatten(captures, visible.clone(), &mut self.spans);
-        if lang == Lang::GoTemplate {
-            self.overlay_template(buf, &visible);
+        if lang.has_templates() {
+            self.overlay_template(buf, lang, &visible);
         }
     }
 
     /// Lay Go template actions over the HTML colours, and drop HTML
     /// "syntax errors" that are only `{{ … }}` inside markup.
-    fn overlay_template(&mut self, buf: &Buffer, visible: &Range<usize>) {
-        let version = buf.version();
+    fn overlay_template(&mut self, buf: &Buffer, lang: Lang, visible: &Range<usize>) {
+        let version = (buf.version(), lang);
         if self.template.as_ref().map(|(v, _)| *v) != Some(version) {
             let text = buf.rope().to_string();
-            self.template = Some((version, crate::gotmpl::tokens(&text)));
+            self.template = Some((version, lang.overlay_tokens(&text)));
         }
         let Some((_, tokens)) = &self.template else {
             return;

@@ -41,6 +41,29 @@ func main() {
 }
 "#;
 
+const HELM: &str = r#"# templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  labels:
+    {{- include "rabbitmq-minimal.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: amqp
+      protocol: TCP
+    - name: management
+      port: 15672
+      targetPort: 15672
+      protocol: TCP
+  enabled: true
+  selector:
+    {{- include "rabbitmq-minimal.selectorLabels" . | nindent 4 }}
+"#;
+
 const FILES: &[(&str, &str)] = &[
     ("main.go", GO),
     ("go.mod", "module shop\n\ngo 1.24\n"),
@@ -50,6 +73,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     ("config.yml", "name: shop\nport: 8080\nport: 9090\n"),
     ("README.md", "# Shop\n\nSells **milk** and eggs.\n"),
+    ("chart/service.yaml", HELM),
     (
         "static/site.css",
         ".card { color: teal; }\n.card-title { font-weight: 600; }\n",
@@ -106,6 +130,13 @@ fn every_page() {
         .unwrap();
     editor.wait_for("the branch", |s| s.says("main"));
     shot(&mut editor, "workspace");
+    client
+        .tool("open_file", json!({"path": "chart/service.yaml"}))
+        .unwrap();
+    shot(&mut editor, "yaml-helm");
+    client
+        .tool("open_file", json!({"path": "main.go", "line": 14}))
+        .unwrap();
     // Breadcrumbs: a part's list open (the Project panel hidden, so the
     // only "templates" on screen is the crumb).
     editor.run("view.project");

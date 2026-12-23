@@ -56,6 +56,7 @@ attributes = "#B8B0F2"
 variables = "#AB9DF2"
 strings = "#FF66F0"
 parameters = "#FC9867"
+numbers = "#FFD866"
 cyan = "#78DCE8"
 project_text = "#9F9E9E"
 ```
@@ -68,7 +69,7 @@ project_text = "#9F9E9E"
 | `terminal_font`, `terminal_font_size` | The terminal. A monospaced font keeps columns lined up. |
 | `item_spacing` | Gap between controls, `[across, down]` in points. |
 | `button_padding` | Space inside buttons, `[across, down]` in points. |
-| `palette` | Twelve `#RRGGBB` colours. Every other shade (sidebars, hover, selection, dim text) is worked out from them. |
+| `palette` | Thirteen `#RRGGBB` colours. Every other shade (sidebars, hover, selection, dim text) is worked out from them. |
 
 The palette colours also have second jobs: **cyan** is the accent
 (selection, active items), **comments** is green: Run, added files and
@@ -79,7 +80,8 @@ functions or methods, like `authController.Login`), and **attributes**
 struct fields, literal keys and HTML attributes. In Go, reading a field
 (`s.listenAddr`) stays in the text colour.
 **variables** the project badge, **parameters** warnings, and **deleted**
-errors. **project_text** is only for file and folder names in the Project
+errors. **numbers** colours numbers in YAML (themes saved before it get
+the default yellow). **project_text** is only for file and folder names in the Project
 panel; its default matches the dim text of the editor's start-up hints.
 
 ## Fonts

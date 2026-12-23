@@ -16,6 +16,7 @@ use crate::theme::Colours;
 
 pub(crate) mod env;
 pub(crate) mod make;
+pub(crate) mod yaml;
 
 /// Files bigger than this are shown uncoloured, to keep typing responsive.
 pub(crate) const MAX_HIGHLIGHT_BYTES: usize = 2 * 1024 * 1024;
@@ -42,6 +43,20 @@ pub enum Lang {
 }
 
 impl Lang {
+    /// Go template actions (`{{ … }}`) are coloured on top: `.gohtml`, and
+    /// YAML for Helm charts.
+    pub fn has_templates(self) -> bool {
+        matches!(self, Self::GoTemplate | Self::Yaml)
+    }
+
+    /// What is laid over the grammar's colours (see `has_templates`).
+    pub fn overlay_tokens(self, text: &str) -> Vec<crate::gotmpl::Token> {
+        match self {
+            Self::Yaml => yaml::tokens(text),
+            _ => crate::gotmpl::tokens(text),
+        }
+    }
+
     pub fn from_path(path: &Path) -> Self {
         let file = path
             .file_name()
@@ -118,6 +133,8 @@ pub(crate) const NAMES: &[&str] = &[
     "function.builtin",
     "keyword",
     "number",
+    // YAML's numbers: yellow, where other languages' stay purple.
+    "number.yaml",
     "operator",
     "property",
     "punctuation",
@@ -160,6 +177,7 @@ fn colour(name: &str, c: &Colours) -> Color32 {
         "variable.member" => c.text,
         "type" | "constructor" | "property" => c.cyan,
         "variable.parameter" => c.orange,
+        "number.yaml" => c.yellow,
         "boolean" | "number" | "constant" | "constant.builtin" | "variable.builtin" => c.purple,
         "punctuation" => c.text_dim,
         // Plain identifiers stay in the default text colour; colouring
@@ -259,7 +277,7 @@ fn configs() -> &'static Configs {
             include_str!("highlight/inline.scm"),
             "",
         ),
-        yaml: config(tree_sitter_yaml::LANGUAGE, "yaml", tree_sitter_yaml::HIGHLIGHTS_QUERY, ""),
+        yaml: config(tree_sitter_yaml::LANGUAGE, "yaml", include_str!("highlight/yaml.scm"), ""),
         toml: config(tree_sitter_toml_ng::LANGUAGE, "toml", include_str!("highlight/toml.scm"), ""),
         go: config(
             tree_sitter_go::LANGUAGE,
@@ -368,8 +386,8 @@ pub fn spans(lang: Lang, text: &str) -> Vec<(Range<usize>, Option<usize>)> {
             Err(_) => return plain(),
         }
     }
-    if lang == Lang::GoTemplate {
-        out = crate::gotmpl::overlay(&out, &crate::gotmpl::tokens(text));
+    if lang.has_templates() {
+        out = crate::gotmpl::overlay(&out, &lang.overlay_tokens(text));
     }
     out
 }
@@ -491,19 +509,49 @@ mod tests {
 
     #[test]
     fn yaml_keys_values_and_comments() {
-        let text = "server:\n  'host': café\n  port: 8080 # local\n  config: {enabled: true}\n";
+        // Keys red, plain words in the text colour, numbers yellow;
+        // apiVersion's and kind's values purple (#yaml-colours).
+        let text = "apiVersion: v1\nkind: Service\nserver:\n  'host': café\n  port: 8080 # local\n  name: \"web\"\n  config: {enabled: true}\n  - TCP\n";
         for (needle, role) in [
-            ("server", "property"),
-            ("'host'", "property"),
-            ("café", "string"),
-            (":", "punctuation"),
-            ("8080", "number"),
-            ("#", "comment"),
-            ("enabled", "property"),
-            ("true", "boolean"),
+            ("apiVersion", Some("tag")),
+            ("v1", Some("constant")),
+            ("Service", Some("constant")),
+            ("server", Some("tag")),
+            ("'host'", Some("tag")),
+            ("café", None),
+            (":", None),
+            ("8080", Some("number.yaml")),
+            ("#", Some("comment")),
+            ("\"web\"", Some("string")),
+            ("enabled", Some("tag")),
+            ("true", Some("boolean")),
+            ("TCP", None),
         ] {
-            assert_eq!(name_at(Lang::Yaml, text, needle), Some(role), "{needle}");
+            assert_eq!(name_at(Lang::Yaml, text, needle), role, "{needle}");
         }
+    }
+
+    #[test]
+    fn helm_template_actions_in_yaml_are_coloured() {
+        let text = "metadata:\n  labels:\n    {{- include \"app.labels\" . | nindent 4 }}\n";
+        for (needle, role) in [
+            ("metadata", Some("tag")),
+            ("{{-", Some("variable.parameter")),
+            ("\"app.labels\"", Some("string")),
+            ("4 ", Some("number")),
+        ] {
+            assert_eq!(name_at(Lang::Yaml, text, needle), role, "{needle}");
+        }
+    }
+
+    #[test]
+    fn yaml_numbers_are_yellow_and_other_numbers_stay_purple() {
+        let c = Colours::from_palette(&crate::settings::Palette::default());
+        let of = |name| colour_of(capture_index(name), &c);
+        assert_eq!(of("number.yaml"), c.yellow);
+        assert_eq!(c.yellow, Color32::from_rgb(0xFF, 0xD8, 0x66));
+        assert_eq!(of("number"), c.purple);
+        assert_eq!(of("tag"), c.red);
     }
 
     #[test]
