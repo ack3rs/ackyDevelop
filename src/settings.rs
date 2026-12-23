@@ -811,17 +811,16 @@ impl Settings {
             return Self::default();
         };
         match Self::from_toml(&text) {
-            Ok(settings) => {
-                for problem in &settings.problems {
-                    eprintln!("ackyDevelop: {}: {problem}", file.display());
-                }
-                settings
-            }
+            // Problems are said in Activity when a window opens.
+            Ok(settings) => settings,
             Err(err) => {
-                eprintln!(
-                    "ackyDevelop: ignoring invalid settings {} (parse offset {:?})",
-                    file.display(),
-                    err.span()
+                crate::activity::error(
+                    crate::activity::Kind::Info,
+                    format!(
+                        "Ignored {}: it isn't valid TOML (at byte {:?})",
+                        file.display(),
+                        err.span().map(|s| s.start)
+                    ),
                 );
                 Self::default()
             }
@@ -963,10 +962,16 @@ impl Settings {
         match toml::to_string_pretty(self) {
             Ok(text) => {
                 if let Err(err) = write_private(file, &text) {
-                    eprintln!("ackyDevelop: could not save {}: {err}", file.display());
+                    crate::activity::error(
+                        crate::activity::Kind::Info,
+                        format!("Couldn't save {}: {err}", file.display()),
+                    );
                 }
             }
-            Err(err) => eprintln!("ackyDevelop: could not encode settings: {err}"),
+            Err(err) => crate::activity::error(
+                crate::activity::Kind::Info,
+                format!("Couldn't save the settings: {err}"),
+            ),
         }
     }
 }
@@ -1079,6 +1084,22 @@ mod hex {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_broken_settings_file_is_said_in_activity() {
+        let dir = std::env::temp_dir().join(format!("acky-broken-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings-broken-zq.toml");
+        fs::write(&file, "[editor\ntab_width = 4\n").unwrap();
+        assert_eq!(Settings::load_from(&file), Settings::default());
+        assert!(crate::activity::newest_first().iter().any(|e| {
+            e.tone == crate::activity::Tone::Error
+                && e.text.contains("settings-broken-zq.toml")
+                && e.text.contains("isn't valid TOML")
+        }));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]
