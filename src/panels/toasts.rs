@@ -79,11 +79,6 @@ impl Toasts {
         self.said.push(toast);
     }
 
-    /// A success already logged in Activity, in its own words.
-    pub fn success_unlogged(&mut self, title: impl Into<String>, body: impl Into<String>) {
-        self.push(title.into(), body.into(), false);
-    }
-
     pub fn dismiss_title(&mut self, title: &str) {
         for index in (0..self.list.len()).rev() {
             if self.list[index].title == title {

@@ -36,8 +36,6 @@ pub struct PluginRun {
     name: String,
     running: plugins::Running,
     apply: Apply,
-    /// A run on save: success says nothing.
-    silent: bool,
 }
 
 enum Apply {
@@ -47,6 +45,8 @@ enum Apply {
         doc: u64,
         range: Range<usize>,
         original: String,
+        /// Its output is new text: the caret goes after it.
+        insert: bool,
     },
     /// Take the changed file into tab `doc`.
     File { doc: u64 },
@@ -176,7 +176,7 @@ impl Workspace {
                 }
             }
             Mode::Selection => {
-                if doc.selection().is_empty() {
+                if !plugin.insert && doc.selection().is_empty() {
                     return Err("Select some text first".into());
                 }
             }
@@ -229,7 +229,7 @@ impl Workspace {
             .find_plugin(settings, id)
             .ok_or("That plugin no longer exists")?;
         self.availability(&plugin, id.project, settings)?;
-        self.start(ctx, settings, &plugin, doc, false)
+        self.start(ctx, settings, &plugin, doc)
     }
 
     fn start(
@@ -238,7 +238,6 @@ impl Workspace {
         settings: &Settings,
         plugin: &Plugin,
         doc_id: u64,
-        silent: bool,
     ) -> Result<(), String> {
         if self.plugins.run.is_some() {
             return Err("Another plugin is running".into());
@@ -280,7 +279,7 @@ impl Workspace {
             }
             Mode::Selection => {
                 let range = doc.selection();
-                if range.is_empty() {
+                if range.is_empty() && !plugin.insert {
                     return Err("Select some text first".into());
                 }
                 let original: String = doc
@@ -290,14 +289,17 @@ impl Workspace {
                     .take(range.len())
                     .collect();
                 let file = doc.path.clone();
+                // Inserting, the command is given none of the text.
+                let given = (!plugin.insert).then_some(original.clone());
                 (
                     Apply::Selection {
                         doc: doc_id,
                         range,
-                        original: original.clone(),
+                        original,
+                        insert: plugin.insert,
                     },
-                    plugins::environment(file.as_deref(), &root, line, Some(&original)),
-                    Some(original),
+                    plugins::environment(file.as_deref(), &root, line, given.as_deref()),
+                    given,
                 )
             }
         };
@@ -318,7 +320,6 @@ impl Workspace {
             name: plugin.name.clone(),
             running,
             apply,
-            silent,
         });
         Ok(())
     }
@@ -332,7 +333,7 @@ impl Workspace {
         if self.plugins.run.is_none()
             && let Some((id, doc)) = self.plugins.queue.pop_front()
             && let Some(plugin) = self.find_plugin(settings, &id)
-            && let Err(e) = self.start(ctx, settings, &plugin, doc, true)
+            && let Err(e) = self.start(ctx, settings, &plugin, doc)
         {
             self.toasts
                 .error_as(Kind::Plugin, format!("{} didn't run", id.name), e);
@@ -409,6 +410,7 @@ impl Workspace {
                 doc,
                 range,
                 original,
+                insert,
             } => {
                 let Some(doc) = self.editor.doc_mut(doc) else {
                     return;
@@ -427,28 +429,31 @@ impl Workspace {
                     );
                     return;
                 }
-                let new = plugins::selection_result(&original, &output.stdout);
-                if new == original {
+                // Inserted text never ends in the command's last newline.
+                let new =
+                    plugins::selection_result(if insert { "" } else { &original }, &output.stdout);
+                if new == original || insert && new.is_empty() {
                     activity::note(
                         Kind::Plugin,
                         format!("Plugin {} ran on {on}: no change", run.name),
                     );
-                    if !run.silent {
-                        self.toasts
-                            .success_unlogged(title("ran"), "It left the selection as it was.");
-                    }
                     return;
                 }
                 let end = range.start + new.chars().count();
                 doc.replace_ranges(&[(range.clone(), new)], None);
-                doc.select_and_show(range.start..end);
-                activity::note(
-                    Kind::Plugin,
-                    format!("Plugin {} changed the selection in {on}", run.name),
-                );
-                if !run.silent {
-                    self.toasts
-                        .success_unlogged(title("ran"), "⌘Z puts the selection back.");
+                // Successes are only in Activity: the change shows itself.
+                if insert {
+                    doc.select_and_show(end..end);
+                    activity::note(
+                        Kind::Plugin,
+                        format!("Plugin {} inserted its output in {on}", run.name),
+                    );
+                } else {
+                    doc.select_and_show(range.start..end);
+                    activity::note(
+                        Kind::Plugin,
+                        format!("Plugin {} changed the selection in {on}", run.name),
+                    );
                 }
             }
             Apply::File { doc } => {
@@ -469,20 +474,12 @@ impl Workspace {
                     Ok(changed) => {
                         let what = rewrite_summary(&before, &doc.text);
                         let line = format!("Plugin {} {what} {on}", run.name);
+                        // Successes are only in Activity; a rewrite of
+                        // most of the file is a warning there.
                         if changed {
                             activity::warn(Kind::Plugin, line);
                         } else {
                             activity::note(Kind::Plugin, line);
-                        }
-                        if !run.silent {
-                            self.toasts.success_unlogged(
-                                title("ran"),
-                                if changed {
-                                    "The file was updated. ⌘Z undoes it."
-                                } else {
-                                    "It left the file as it was."
-                                },
-                            );
                         }
                     }
                     Err(e) => self

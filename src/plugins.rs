@@ -66,6 +66,10 @@ pub struct Plugin {
     pub files: String,
     /// Run after each save of a matching file (file plugins).
     pub on_save: bool,
+    /// Selection plugins: run without a selection and give the command no
+    /// text; its output goes in at the caret, replacing any selection.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub insert: bool,
     /// The icon's name (`panels::plugin_icons`). Empty or unknown: the
     /// generic one.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -96,6 +100,7 @@ impl Default for Plugin {
             shortcut: String::new(),
             files: String::new(),
             on_save: false,
+            insert: false,
             icon: String::new(),
             pinned: false,
             enabled: true,
@@ -813,6 +818,26 @@ mod tests {
         })
         .unwrap();
         assert!(off.contains("enabled = false"));
+    }
+
+    #[test]
+    fn insert_is_written_only_when_on() {
+        let file = |plugin: Plugin| {
+            toml::to_string(&ProjectFile {
+                plugins: vec![plugin],
+            })
+            .unwrap()
+        };
+        assert!(!file(Plugin::default()).contains("insert"));
+        let on = file(Plugin {
+            name: "make hash".into(),
+            mode: Mode::Selection,
+            insert: true,
+            ..Plugin::default()
+        });
+        assert!(on.contains("insert = true"), "{on}");
+        let back: ProjectFile = toml::from_str(&on).unwrap();
+        assert!(back.plugins[0].insert);
     }
 
     #[test]

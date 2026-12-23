@@ -692,7 +692,9 @@ and a description, newest first:
 
 - saves, reloads, and files changed or deleted outside the editor
 - plugin runs, including those on save: how many lines a plugin rewrote,
-  and whether only the spacing changed
+  and whether only the spacing changed. A plugin that worked is only
+  logged here, since its change shows for itself; one that failed also
+  pops up a message
 - git actions, gopls starting and stopping, AI prompts, YAML fixes
 - MCP calls: the client, the tool and the file or command it named, never
   what was read or written
@@ -850,6 +852,11 @@ scroll them. One that can't run now is greyed out and says why
   it, selected, as one undo step. One trailing newline is dropped if your
   selection didn't end with one, so `echo PREFIX; cat; echo POSTFIX` wraps
   text without adding a blank line.
+- **Insert output** (a switch for selection plugins) runs one without a
+  selection and gives the command none of your text: what it prints goes in
+  at the caret, without its last newline, as one undo step, with the caret
+  after it. Anything selected is replaced, as typing would. A plugin running
+  `openssl rand -hex 32` this way puts a fresh hash wherever you are.
 - Commands run in the project folder with `$FILE`, `$PROJECT`, `$LINE`
   (the caret's) and `$SELECTION`, one at a time. If one fails (non-zero
   exit, or it prints nothing usable), you get a message with its error

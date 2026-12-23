@@ -1243,7 +1243,8 @@ it to each row's height and F7 would land short.
 ## Plugin Runner (#40)
 
 `src/plugins.rs` is the UI-free core: `Plugin` (name, `Mode::File` or
-`Selection`, command, shortcut, `files` globs, `on_save`), the project file
+`Selection`, command, shortcut, `files` globs, `on_save`, `insert` for a
+selection plugin that inserts its output at the caret), the project file
 (`load_project`, and `save_project`, which writes through
 `project_dir::write_shared` and refuses a command that `sets_a_secret`),
 `run` (a thread running `sh -c` in its own process group, with stdin fed
