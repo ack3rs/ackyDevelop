@@ -6,6 +6,7 @@ pub mod bookmarks;
 pub mod bottom_panel;
 pub mod bottom_tabs;
 pub mod branches;
+pub mod breadcrumbs;
 pub mod commit;
 pub mod debug;
 pub mod diff;

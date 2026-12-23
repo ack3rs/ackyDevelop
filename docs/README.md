@@ -129,6 +129,22 @@ with its colours, interface, editor and terminal fonts, and spacing (see
 signed off: see the [visual design](2026-12-12-look-and-feel.md). Every page's layout, and the sizes and shades
 the app is built from, are in [design.md](design.md).
 
+## Breadcrumbs
+
+A strip under the title bar shows where the open file is: the project,
+each folder, then the file. Click a part to list that folder (folders
+first, the file you're in highlighted, ignored files dimmed). Point at or
+click a folder in the list to open it beside; click a file to open it.
+↑ ↓ move, → or Enter opens, ← goes back, Esc closes. In a narrow window
+the middle folders fold into `…`, which lists them. A file from outside
+the project shows from `~`. Right-click a part for **Reveal in Project**,
+**Copy Path** and **Reveal in Finder**.
+
+![The breadcrumbs with the templates folder listed](screenshots/breadcrumbs.png)
+
+Switch it off with **Settings › Editor › Show breadcrumbs** or
+**View › Breadcrumbs**.
+
 ## Project file operations
 
 Right-click a file or folder in **Project**. Choose **Open**, **Reveal in

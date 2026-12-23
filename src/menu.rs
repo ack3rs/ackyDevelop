@@ -34,6 +34,7 @@ pub struct Checks {
     pub problems: bool,
     pub git: bool,
     pub wrap: bool,
+    pub breadcrumbs: bool,
 }
 
 /// No window is on screen (#28): a menu pick has to bring the hidden root
@@ -138,6 +139,7 @@ pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
                 Some(C::ToggleGit),
                 None,
                 Some(C::WrapLines),
+                Some(C::Breadcrumbs),
                 None,
                 Some(C::Fold),
                 Some(C::Unfold),
@@ -208,6 +210,7 @@ fn is_check(cmd: Cmd) -> bool {
             | Cmd::ToggleProblems
             | Cmd::ToggleGit
             | Cmd::WrapLines
+            | Cmd::Breadcrumbs
     )
 }
 
@@ -221,6 +224,7 @@ fn checked(cmd: Cmd, c: &Checks) -> bool {
         Cmd::ToggleProblems => c.problems,
         Cmd::ToggleGit => c.git,
         Cmd::WrapLines => c.wrap,
+        Cmd::Breadcrumbs => c.breadcrumbs,
         _ => false,
     }
 }

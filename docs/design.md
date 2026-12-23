@@ -65,6 +65,7 @@ go from 0 (the theme's text colour) to 1 (its background).
 | `title_bar_height` | 40 | |
 | `tool_strip_width` | 40 | The icons down each side |
 | `status_bar_height` | 24 | |
+| `breadcrumb_height` | 30 | The open file's path under the title bar |
 | `panel_radius` | 8 | Outer corners of the panels |
 | `icon_size` | 16 | |
 | `nav_row_height` | 30 | Rows in the Settings and Welcome sidebars |
@@ -106,6 +107,10 @@ go from 0 (the theme's text colour) to 1 (its background).
 
 - **Title bar:** project badge and name, branch; then at the right Build, the target,
   Run, Debug, plugins, errors, Search, Settings.
+- **Breadcrumbs:** `breadcrumbs.png`. Under the title bar, in its colour, the left edge
+  in line with the panels: the project and the file with their icons, the folders
+  without, dim `›` between. A part's list is a pop-up of rows 26 high, the open file in
+  the accent colour, folders with a `›`; a folder opens its list beside.
 - **Left strip:** side panels at the top, bottom panels at the bottom. The open one has a
   filled square behind it. **Right strip:** notifications and pinned plugins.
 - **Status bar:** small dim text at the right, with no boxes. Green is on, orange is a

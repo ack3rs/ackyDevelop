@@ -49,6 +49,7 @@ pub enum Cmd {
     ToggleDebug,
     ToggleGit,
     WrapLines,
+    Breadcrumbs,
     Fold,
     Unfold,
     FoldAll,
@@ -210,6 +211,7 @@ pub const COMMANDS: &[Command] = &[
     c(C::ToggleDebug, "view.debug", "Debug", Some("Cmd+5")),
     c(C::ToggleGit, "view.git", "Git", Some("Cmd+9")),
     c(C::WrapLines, "view.wrap", "Wrap Lines", None),
+    c(C::Breadcrumbs, "view.breadcrumbs", "Breadcrumbs", None),
     c(C::Fold, "view.fold", "Fold", Some("Cmd+Alt+[")),
     c(C::Unfold, "view.unfold", "Unfold", Some("Cmd+Alt+]")),
     c(
@@ -535,7 +537,7 @@ pub fn available(cmd: Cmd, s: &State) -> Result<(), &'static str> {
         | C::ToggleDebug
         | C::ToggleStructure
         | C::ToggleGit => need(s.workspace, NO_PROJECT),
-        C::WrapLines | C::ZoomIn | C::ZoomOut | C::ActualSize => Ok(()),
+        C::WrapLines | C::Breadcrumbs | C::ZoomIn | C::ZoomOut | C::ActualSize => Ok(()),
         C::Fold | C::Unfold | C::FoldAll | C::UnfoldAll => need(s.has_doc, NO_FILE),
         C::NextTab | C::PreviousTab => need(s.several_tabs, "Only one tab open"),
         // A focused terminal searches its scrollback (#37).

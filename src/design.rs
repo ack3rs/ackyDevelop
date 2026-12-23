@@ -99,6 +99,7 @@ numbers! {
     TITLE_BAR_HEIGHT = "title_bar_height"
     TOOL_STRIP_WIDTH = "tool_strip_width"
     STATUS_BAR_HEIGHT = "status_bar_height"
+    BREADCRUMB_HEIGHT = "breadcrumb_height"
     PANEL_RADIUS = "panel_radius"
     ICON_SIZE = "icon_size"
     NAV_ROW_HEIGHT = "nav_row_height"

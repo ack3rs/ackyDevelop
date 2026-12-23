@@ -722,6 +722,11 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
                     "Vertical guides follow indentation through nested blocks",
                     &mut editor.nesting_guides,
                 ),
+                check(
+                    "Show breadcrumbs",
+                    "The open file's path under the title bar (a navigation bar); click a part to list that folder",
+                    &mut editor.breadcrumbs,
+                ),
             ],
         },
         Group {
