@@ -853,6 +853,33 @@ fn project_rename_preserves_dirty_tab_and_bookmark() {
 }
 
 #[test]
+fn project_folder_menu_creates_a_plain_file() {
+    let mut h = Harness::with_files("project-new-plain", &[("notes/keep.md", "# keep\n")]);
+    h.tree_menu("notes");
+    h.click("New");
+    h.click("Plain File");
+    h.type_line("todo.txt");
+    h.settle();
+    assert!(h.dir.join("notes/todo.txt").exists(), "made");
+    assert_eq!(h.ws().editor.active_doc().unwrap().title(), "todo.txt");
+}
+
+#[test]
+fn project_folder_menu_creates_a_yaml_file() {
+    let mut h = Harness::with_files("project-new-yaml", &[("deploy/keep.md", "# keep\n")]);
+    h.tree_menu("deploy");
+    h.click("New");
+    h.click("YAML");
+    h.shortcut(Key::A);
+    h.type_line("staging");
+    h.settle();
+    assert!(h.dir.join("deploy/staging.yml").is_file());
+    let doc = h.ws().editor.active_doc().unwrap();
+    assert_eq!(doc.title(), "staging.yml");
+    assert_eq!(doc.lang, crate::highlight::Lang::Yaml);
+}
+
+#[test]
 fn project_folder_menu_creates_go_file_and_rejects_bad_names() {
     let mut h = Harness::with_files("project-new", &[("internal/orders/existing.go", "safe")]);
     h.click("internal");
