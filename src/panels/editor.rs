@@ -1279,6 +1279,17 @@ impl EditorState {
         ok
     }
 
+    /// Open tabs of `path` (or inside it, a folder) were deleted here, by
+    /// the Project tree: they say so, and the next disk check doesn't call
+    /// it a change from outside. ⌘S still saves them again.
+    pub fn deleted_here(&mut self, path: &std::path::Path) {
+        for doc in &mut self.docs {
+            if doc.path.as_deref().is_some_and(|p| p.starts_with(path)) {
+                doc.external = Some(External::Deleted);
+            }
+        }
+    }
+
     /// Look for outside changes to open files. Tabs without unsaved edits
     /// reload quietly; tabs with edits get a "changed on disk" bar.
     /// Returns true if anything changed.
