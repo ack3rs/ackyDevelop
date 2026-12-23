@@ -101,6 +101,26 @@ pub fn shutdown() {
     }
 }
 
+/// Set once a model has loaded: exit then unloads it first.
+static EXIT_HOOK: std::sync::Once = std::sync::Once::new();
+
+/// Have exit() unload the model before llama.cpp tidies up. A quit that
+/// comes as an Apple Event (the Dock's Quit, logging out, another app
+/// closing this one) calls exit() from inside AppKit, so main() never
+/// reaches its own `shutdown()`. Exit runs its handlers newest first, so
+/// one added after llama.cpp has started runs before its own tidying.
+fn unload_at_exit() {
+    extern "C" fn at_exit() {
+        shutdown();
+    }
+    EXIT_HOOK.call_once(|| {
+        // SAFETY: registers a plain function; it only messages the worker.
+        unsafe {
+            libc::atexit(at_exit);
+        }
+    });
+}
+
 /// How many leading tokens two lists share.
 pub fn common_prefix(a: &[i32], b: &[i32]) -> usize {
     a.iter().zip(b).take_while(|(x, y)| x == y).count()
@@ -205,6 +225,7 @@ fn work(
                 started.elapsed().as_millis()
             );
             loaded = Some(job.model.clone());
+            unload_at_exit();
         }
         let tokens = prompt(g.as_ref(), &job);
         // One token at least is evaluated, for the logits to sample from.
@@ -566,6 +587,21 @@ mod tests {
             futures_lite(h.complete(job("a"))).is_err(),
             "nothing answers after shutdown"
         );
+    }
+
+    /// A quit that comes as an Apple Event (the Dock's Quit, logging out)
+    /// calls exit() from inside AppKit, so main() never gets to unload:
+    /// loading a model also has exit unload it first.
+    #[test]
+    fn loading_a_model_has_exit_unload_it() {
+        let fake = Fake {
+            output: "y\n".into(),
+            ..Default::default()
+        };
+        let h = Handle::new(Box::new(fake.clone()), Duration::from_secs(60));
+        answer(&h, job("a")).unwrap();
+        assert!(EXIT_HOOK.is_completed());
+        h.shutdown();
     }
 
     #[test]
