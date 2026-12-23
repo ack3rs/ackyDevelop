@@ -44,9 +44,8 @@ groups providers by where your code goes:
   free port only this Mac can reach the first time it's asked, stops it
   after five idle minutes and at quit, and a small watcher stops it if the
   app ever dies. A suggestion is read only to the end of the answer's
-  first line, then the app hangs up so the model stops writing: `fm serve`
-  ignores the usual output limit, and the model sometimes writes a whole
-  block when one line is shown. In the benchmark it finished only 2% of
+  first six lines, then the app hangs up so the model stops writing: `fm
+  serve` ignores the usual output limit, and the model writes slowly. In the benchmark it finished only 2% of
   lines exactly, against 47–65% for On this Mac's models: it suits AI
   Prompts better than suggestions. It gets its own prompt (the code as text
   with the caret marked), which this small general model answers better
@@ -210,16 +209,36 @@ one shows a notification. Shifted punctuation matches however the system reports
 alone. Choose a shortcut that doesn't clash with another command; on
 macOS, Cmd+? may open the Help menu's search instead.
 
-The proposed insertion appears as dim text at the caret. **Tab** accepts it
-as one undoable edit and **Esc** dismisses it. The gopls and project
+The proposed insertion appears as dim text at the caret: the first line
+after the caret, any further lines below it, with the rows after the
+caret's moved down while it shows and the rest of the caret's line after
+the last suggested line (#24). **Tab** accepts all of it as one undoable
+edit, the caret at its end, and **Esc** dismisses it. The gopls and project
 completion popup takes keyboard priority while open. Ghost text becomes
 visible when that popup closes. Movement, typing, selection, IME composition,
 focus loss and switching tabs discard the preview and cancel its request.
 Changing provider settings also discards previous requests and answers.
 
-Previews contain one line, capped at 300 characters. The endpoint is asked
+Previews can be several lines (#24): every provider is asked to finish the
+line, and the statement or block when the code calls for it. Answers keep
+their lines, up to 2,000 characters; the built-in model stops at 64
+tokens, Ollama, LM Studio and FIM endpoints at 128, Anthropic and Google
+at 256. The editor then fits the lines (`editor::inline::fit`):
+
+- With text after the caret other than closing `)]}"';,`, only the first
+  line shows, as a mid-line suggestion over several lines reads badly.
+- At most 12 lines.
+- It stops before a line indented less than the caret's line. When the
+  caret's line opens a block (`{`, `(`, `[`, `:`), a closing `}`, `)` or
+  `]` back at its indentation is kept and ends it.
+- Lines at the end that repeat the lines below the caret, indentation and
+  all, are dropped, and so are trailing blank lines. When the rest of the
+  caret's line is a closing `}`, the model's own `}` gives way to it, so it
+  lands on a line of its own.
+
+The endpoint is asked
 to return only the insertion, but models often repeat what's already typed,
-so the answer is fitted to the line first (`editor::inline::fit`): a start
+so the first line is fitted to the caret's line too: a start
 that repeats the end of the line before the caret (from a word boundary:
 the current word, more, or the whole line with or without its
 indentation) is dropped, and so is an end that repeats punctuation

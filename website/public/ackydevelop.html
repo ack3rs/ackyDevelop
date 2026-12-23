@@ -1090,10 +1090,10 @@ html.js .swish:focus-within .ticks li {
               <p class="label-row"><svg class="icon" aria-hidden="true"><use href="#i-magic-wand"></use></svg><span class="mono caption-3">Inline code suggestions</span></p>
             </div>
             <h3 class="heading-3">Choose the model behind suggestions</h3>
-            <p class="body-3">Choose where suggestions come from: a coding model that runs on your Mac's GPU, Apple Intelligence, a model server you run, or a cloud provider with your own key. They appear dimmed at the cursor after a pause you choose. Tab accepts and Esc dismisses. They are off, with nothing chosen and nothing downloaded, until you set them up, and nearby code leaves your Mac only for a cloud provider you pick.</p>
+            <p class="body-3">Choose where suggestions come from: a coding model that runs on your Mac's GPU, Apple Intelligence, a model server you run, or a cloud provider with your own key. They appear dimmed at the cursor after a pause you choose, finishing the line or the next few lines. Tab accepts and Esc dismisses. They are off, with nothing chosen and nothing downloaded, until you set them up, and nearby code leaves your Mac only for a cloud provider you pick.</p>
             <p class="code-strip mono caption-4">return renderNotes(w, results)  Tab</p>
             <ul class="ticks">
-              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Tab accepts a dimmed suggestion and Esc dismisses it</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Tab accepts a dimmed suggestion, all its lines in one undo, and Esc dismisses it</span></li>
               <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">You set how much code is sent and you see the token count</span></li>
               <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Your .env files and known credential files are never sent</span></li>
             </ul>
@@ -1101,7 +1101,7 @@ html.js .swish:focus-within .ticks li {
           <figure class="feature-media">
             <div class="frame">
               <div class="frame-bar"><span class="dots" aria-hidden="true"><span class="dot dot-red"></span><span class="dot dot-yellow"></span><span class="dot dot-green"></span></span></div>
-              <picture><source srcset="/ackydevelop-suggestion-still.webp" media="(prefers-reduced-motion: reduce)"><img class="shot" src="/ackydevelop-suggestion.gif" width="1280" height="840" loading="lazy" decoding="async" alt="Typing fmt brings a dimmed suggestion of the rest of the line, and Tab accepts it"></picture>
+              <picture><source srcset="/ackydevelop-suggestion-still.webp" media="(prefers-reduced-motion: reduce)"><img class="shot" src="/ackydevelop-suggestion.gif" width="1280" height="840" loading="lazy" decoding="async" alt="Typing fmt brings a dimmed suggestion of four lines, pushing the code below down, and Tab accepts it"></picture>
             </div>
             <figcaption class="mono caption-5" aria-hidden="true">A dimmed suggestion at the cursor; Tab takes it</figcaption>
           </figure>

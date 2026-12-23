@@ -245,7 +245,9 @@ workspace checks for external changes every two seconds.
 ## Inline code suggestions
 
 Turn on Settings › Code Suggestions for dim previews after a pause in
-typing, or on an optional shortcut. Tab accepts and Esc dismisses.
+typing, or on an optional shortcut. A preview can finish the line or go
+on for a few lines, pushing the code below down while it shows. Tab
+accepts all of it as one undo step, and Esc dismisses.
 Suggestions start with nothing chosen and nothing downloaded.
 [Choose one provider](suggestions.md): **On this Mac** runs a
 small coding model you pick here on the GPU, downloaded once and checked against

@@ -107,7 +107,9 @@ fn mark(o: &mut Outcome, p: &Position, answer: Result<String, String>) {
         o.errors += 1;
         return;
     };
+    // The caret's line is what's scored: answers can go on (#24).
     let text = crate::suggestions::clean(&text);
+    let text = text.lines().next().unwrap_or("").to_owned();
     if o.samples.len() < 12 {
         let line = p.request.before.rsplit('\n').next().unwrap_or("");
         o.samples.push((

@@ -112,7 +112,7 @@ mod tests {
             "usage":{"input_tokens":300,"output_tokens":4}
         }));
         let text = suggest(&config(&base, ""), request("a.go", "x := ", ""));
-        assert_eq!(text.unwrap(), "1");
+        assert_eq!(text.unwrap(), "1\nmore", "several lines (#24)");
         let seen = seen.recv().unwrap();
         assert!(seen.line.starts_with("POST /v1/messages "), "{}", seen.line);
         assert_eq!(seen.header("x-api-key"), Some("fixture-key"));

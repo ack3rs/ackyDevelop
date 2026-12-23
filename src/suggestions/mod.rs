@@ -148,7 +148,8 @@ const SYSTEM_PROMPT: &str = "Complete the code at the caret in the file at path.
 top of the file (its package and imports), when it isn't already in before_caret; it's context only. \
 Complete the code at the caret. before_caret is already in the file: \
 never repeat any of it, not even the start of the word at the caret; continue from exactly where \
-it ends. Return only the new text to insert at the caret, on a single line. No explanation, \
+it ends. Return only the new text to insert at the caret: finish the line, and when the code \
+calls for it the statement or block, over several lines indented as the file is. No explanation, \
 markdown fences or text that is already in after_caret. An empty answer is allowed.";
 
 /// Tokens the endpoint reported, since the app last collected them:
@@ -260,18 +261,21 @@ pub fn ask(
     answer
 }
 
+/// An answer as text to insert: no code fences or control characters, and
+/// no longer than any suggestion shown. The editor fits its lines (#24).
 fn clean(text: &str) -> String {
     let text = if text.trim_start().starts_with("```") {
         text.split_once('\n').map_or("", |(_, rest)| rest)
     } else {
         text
     };
-    text.split(['\r', '\n'])
-        .next()
-        .unwrap_or("")
-        .chars()
-        .filter(|c| !c.is_control() || *c == '\t')
-        .take(300)
+    let text = match text.find("\n```") {
+        Some(end) => &text[..end],
+        None => text.strip_suffix("```").unwrap_or(text),
+    };
+    text.chars()
+        .filter(|c| !c.is_control() || *c == '\t' || *c == '\n')
+        .take(2000)
         .collect()
 }
 
@@ -752,6 +756,15 @@ pub mod tests {
         );
         assert!(model_score("grok-4.20-non-reasoning") > model_score("grok-4.20-reasoning"));
         assert_eq!(clean("```go\nvalue()\n```"), "value()");
-        assert_eq!(clean("return value\nexplanation"), "return value");
+        assert_eq!(
+            clean("```go\nif ok {\n\tgo()\n}\n```\nThis runs go."),
+            "if ok {\n\tgo()\n}"
+        );
+        assert_eq!(
+            clean("a()\r\n\tb()\u{7}"),
+            "a()\n\tb()",
+            "several lines (#24)"
+        );
+        assert_eq!(clean(&"x".repeat(5000)).len(), 2000);
     }
 }

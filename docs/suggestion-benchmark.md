@@ -9,7 +9,8 @@ Measured on a Mac14,13 (Apple M2 Max, 64 GB), macOS 27.3, 2026-12-22, at commit 
 - **Answer**: request to reply, warm, as you'd wait for it after the pause.
 - **Memory**: what the model added to the process at its peak.
 - **Cancel**: from a newer request to the one in progress stopping.
-- Apple Intelligence runs in a macOS service, so its memory and tokens aren't counted here, and its answers are streamed to the first line.
+- Apple Intelligence runs in a macOS service, so its memory and tokens aren't counted here.
+- Only the caret's line is scored: answers can go on for several lines (#24), which counts in Answer time. The results below were measured on 2026-12-22, when answers stopped at the end of the line.
 - These repos may be in the models' training data, so all scores may be flattered; compare them with each other.
 - Before these, a first load set up Metal: 321 ms with the smallest model, paid once after the app starts. Cold starts below exclude it, and had the model file in macOS's file cache: the first load after a restart also reads it from disk (seconds for the larger models).
 

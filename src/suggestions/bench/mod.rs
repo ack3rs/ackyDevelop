@@ -41,7 +41,9 @@ fn intro(n: usize) -> String {
          - **Memory**: what the model added to the process at its peak.\n\
          - **Cancel**: from a newer request to the one in progress stopping.\n\
          - Apple Intelligence runs in a macOS service, so its memory and tokens \
-         aren't counted here, and its answers are streamed to the first line.\n\
+         aren't counted here.\n\
+         - Only the caret's line is scored: answers can go on for several \
+         lines (#24), which counts in Answer time.\n\
          - These repos may be in the models' training data, so all scores may be \
          flattered; compare them with each other.",
         sh("sysctl", &["-n", "hw.model"]),

@@ -462,7 +462,10 @@ DLV ?= dlv\n\ndebug: ## Run under the debugger\n\t$(DLV) debug . --headless --li
 fn site_pictures() {
     let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/screenshots");
     fs::create_dir_all(&to).unwrap();
-    let endpoint = suggestion_server(".Fprintf(w, \"%d items\\n\", len(s.Items))");
+    // Several lines (#24): the count, then what to say when there's none.
+    let endpoint = suggestion_server(
+        ".Fprintf(w, \"%d items\\n\", len(s.Items))\n\tif len(s.Items) == 0 {\n\t\tfmt.Fprintln(w, \"Nothing in stock yet\")\n\t}",
+    );
     let extra = format!(
         "[suggestions]\nenabled = true\nendpoint = \"{endpoint}\"\nmodel = \"local\"\ndelay_ms = 300\n"
     );

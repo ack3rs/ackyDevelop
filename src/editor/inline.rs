@@ -150,8 +150,8 @@ impl State {
                     self.requested = false;
                     match reply.result {
                         Ok(text) => {
-                            let (before, after) = line_around(core, key.caret);
-                            let text = fit(&text, &before, &after);
+                            let (before, after, below) = line_around(core, key.caret);
+                            let text = fit(&text, &before, &after, &below);
                             self.text = (!text.trim().is_empty()).then_some(text);
                             if self.text.is_some() {
                                 self.shown_from = self.config.model_label();
@@ -229,6 +229,40 @@ impl State {
         let at = core.primary().head;
         core.replace_ranges(&[(at..at, text)], Some(0));
         true
+    }
+}
+
+/// While a suggestion of several lines shows (#24), the rows after the
+/// caret's are drawn lower by its extra lines.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Shift {
+    /// The caret's row: rows after it move.
+    pub after: usize,
+    /// How many rows they move: the suggestion's lines less one.
+    pub rows: usize,
+}
+impl Shift {
+    pub fn new(caret_row: usize, ghost: Option<&str>) -> Self {
+        Self {
+            after: caret_row,
+            rows: ghost.map_or(0, |g| g.matches('\n').count()),
+        }
+    }
+    /// Rows `index` is drawn lower by.
+    pub fn of(self, index: usize) -> usize {
+        if index > self.after { self.rows } else { 0 }
+    }
+    /// The row drawn at `at` rows from the top: the suggestion's own rows
+    /// belong to the caret's.
+    pub fn row_at(self, at: f32) -> usize {
+        let at = at.floor().max(0.0) as usize;
+        if at <= self.after {
+            at
+        } else if at <= self.after + self.rows {
+            self.after
+        } else {
+            at - self.rows
+        }
     }
 }
 
@@ -376,8 +410,9 @@ pub(crate) fn header(text: &ropey::Rope, until: usize, language: &str) -> String
     out
 }
 
-/// The caret's line: the text before the caret and after it.
-fn line_around(core: &EditorCore, caret: usize) -> (String, String) {
+/// The caret's line, the text before the caret and after it, and the
+/// lines below it (as many as a suggestion can have).
+fn line_around(core: &EditorCore, caret: usize) -> (String, String, String) {
     let rope = core.buffer.rope();
     let line = rope.char_to_line(caret);
     let start = rope.line_to_char(line);
@@ -387,7 +422,9 @@ fn line_around(core: &EditorCore, caret: usize) -> (String, String) {
         .chars()
         .take_while(|c| *c != '\n' && *c != '\r')
         .collect();
-    (rope.slice(start..caret).to_string(), after)
+    let last = (line + MAX_LINES).min(rope.len_lines());
+    let below = rope.slice(end..rope.line_to_char(last)).to_string();
+    (rope.slice(start..caret).to_string(), after, below)
 }
 
 fn word_char(c: char) -> bool {
@@ -400,7 +437,85 @@ fn word_char(c: char) -> bool {
 /// repeats the end of the line before the caret, when that repeat starts
 /// on a word boundary (the current word, or more); and drop an end of the
 /// answer that repeats punctuation already after the caret.
-fn fit(answer: &str, before: &str, after: &str) -> String {
+fn fit(answer: &str, before: &str, after: &str, below: &str) -> String {
+    let (first, rest) = answer.split_once('\n').unwrap_or((answer, ""));
+    // Text after the caret that isn't just closing it: one line, as before.
+    let mid_line = !after
+        .chars()
+        .all(|c| c.is_whitespace() || CLOSERS.contains(&c));
+    if mid_line || rest.is_empty() {
+        return fit_line(first.trim_end_matches('\r'), before, after);
+    }
+    let first = fit_line(first.trim_end_matches('\r'), before, "");
+    let base = indent(before);
+    let opened = format!("{before}{first}")
+        .trim_end()
+        .ends_with(['{', '(', '[', ':']);
+    let mut lines = vec![first];
+    for line in rest.lines() {
+        if lines.len() == MAX_LINES {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let depth = indent(line);
+        if depth < base {
+            break;
+        }
+        lines.push(line.trim_end().to_owned());
+        if depth == base && opened && trimmed.starts_with([')', ']', '}']) {
+            break;
+        }
+    }
+    while lines.len() > 1 && lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    // Lines that write out again what's below the caret.
+    // Indentation counts: `\t}` closing its own block isn't the `}` below.
+    let following: Vec<&str> = below.lines().map(str::trim_end).collect();
+    for k in (1..lines.len()).rev() {
+        let tail = &lines[lines.len() - k..];
+        if k <= following.len()
+            && tail
+                .iter()
+                .map(String::as_str)
+                .eq(following[..k].iter().copied())
+        {
+            lines.truncate(lines.len() - k);
+            break;
+        }
+    }
+    // Its own close of what's after the caret on the line: that follows.
+    let closing = after.trim();
+    if lines.len() > 1
+        && !closing.is_empty()
+        && let Some(last) = lines.last_mut()
+        && last.trim() == closing
+    {
+        let depth = last.len() - last.trim_start().len();
+        last.truncate(depth);
+    }
+    lines.join("\n")
+}
+
+/// Characters that close what the caret is inside.
+const CLOSERS: [char; 8] = [')', ']', '}', '"', '\'', '`', ';', ','];
+/// The most lines a suggestion shows.
+const MAX_LINES: usize = 12;
+
+/// A line's indentation, a tab counting as four spaces.
+fn indent(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .map(|c| if c == '\t' { 4 } else { 1 })
+        .sum()
+}
+
+/// Fit one line of an answer to the caret's line.
+fn fit_line(answer: &str, before: &str, after: &str) -> String {
     let answer_chars: Vec<char> = answer.chars().collect();
     let line: Vec<char> = before.chars().collect();
     let mut skip = 0;
@@ -546,6 +661,65 @@ mod tests {
     /// Type `typed` into an empty tab, let the mock endpoint answer with
     /// `answer`, press Tab and return the text.
     fn accept_answer(typed: &str, after: &str, answer: &str) -> String {
+        let (ctx, mut core, mut state) = show_answer(typed, after, answer);
+        frame(&ctx, &mut core, &mut state, 5., vec![key(Key::Tab)]);
+        core.text()
+    }
+
+    #[test]
+    fn several_lines_go_in_with_one_tab_and_one_undo() {
+        let (ctx, mut core, mut state) = show_answer("if ok {", "\n}\n", "\n\tgo()\n\tstop()\n}");
+        assert_eq!(
+            state.inline.text.as_deref(),
+            Some("\n\tgo()\n\tstop()"),
+            "the brace below isn't written twice"
+        );
+        assert_eq!(core.text(), "if ok {\n}\n", "not in the file until Tab");
+        frame(&ctx, &mut core, &mut state, 5., vec![key(Key::Tab)]);
+        assert_eq!(core.text(), "if ok {\n\tgo()\n\tstop()\n}\n");
+        assert_eq!(
+            core.primary().head,
+            "if ok {\n\tgo()\n\tstop()".chars().count()
+        );
+        core.undo();
+        assert_eq!(core.text(), "if ok {\n}\n");
+    }
+
+    #[test]
+    fn esc_puts_several_lines_away() {
+        let (ctx, mut core, mut state) = show_answer("if ok {", "\n}\n", "\n\tgo()\n}");
+        assert!(state.inline.text.is_some());
+        frame(&ctx, &mut core, &mut state, 5., vec![key(Key::Escape)]);
+        assert!(state.inline.text.is_none());
+        assert_eq!(core.text(), "if ok {\n}\n");
+        assert_eq!(state.inline.counted().dismissed, 1);
+    }
+
+    #[test]
+    fn rows_below_a_suggestion_move_down() {
+        // Three lines suggested at row 4: two rows more after it.
+        let shift = Shift::new(4, Some("a\nb\nc"));
+        assert_eq!(shift.rows, 2);
+        assert_eq!(shift.of(3), 0);
+        assert_eq!(shift.of(4), 0);
+        assert_eq!(shift.of(5), 2, "the next row is drawn two lower");
+        // Back from where a click lands to the row there.
+        assert_eq!(shift.row_at(3.5), 3);
+        assert_eq!(shift.row_at(4.5), 4);
+        assert_eq!(shift.row_at(5.5), 4, "on the suggestion: its row");
+        assert_eq!(shift.row_at(6.9), 4);
+        assert_eq!(shift.row_at(7.2), 5);
+        assert_eq!(Shift::new(4, Some("one line")).rows, 0);
+        assert_eq!(Shift::new(4, None).row_at(9.0), 9);
+    }
+
+    /// Type `typed` into a tab holding `after` and wait for the mock
+    /// endpoint's `answer` to show.
+    fn show_answer(
+        typed: &str,
+        after: &str,
+        answer: &str,
+    ) -> (egui::Context, EditorCore, ViewState) {
         let (endpoint, _wire, server) = crate::suggestions::tests::mock_reply(answer);
         let ctx = egui::Context::default();
         let mut core = EditorCore::new(after, Default::default());
@@ -573,8 +747,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         server.join().unwrap();
-        frame(&ctx, &mut core, &mut state, 5., vec![key(Key::Tab)]);
-        core.text()
+        (ctx, core, state)
     }
 
     #[test]
@@ -693,6 +866,7 @@ mod tests {
 
     #[test]
     fn fitting_answers_to_the_line() {
+        let fit = |a, b, c| fit(a, b, c, "");
         // The whole line again, with or without its indentation.
         assert_eq!(fit("\tx := f(a)", "\tx := f(", ""), "a)");
         assert_eq!(fit("x := f(a)", "\tx := f(", ""), "a)");
@@ -704,6 +878,62 @@ mod tests {
         // Letters after the caret are never trimmed from the answer.
         assert_eq!(fit("name", "", "e"), "name");
         assert_eq!(fit("", "abc", ""), "");
+    }
+
+    #[test]
+    fn several_lines_finish_a_block() {
+        // After `{`: the body and its closing brace, and no further.
+        assert_eq!(
+            fit(
+                "\n\t\treturn err\n\t}\n\tx := 1\n",
+                "\tif err != nil {",
+                "",
+                "\treturn nil\n}\n"
+            ),
+            "\n\t\treturn err\n\t}"
+        );
+        // Statements at the caret's level go on until one dedents past it.
+        assert_eq!(
+            fit("a := 1\n\tb := 2\n}\n\nfunc next() {", "\t", "", ""),
+            "a := 1\n\tb := 2"
+        );
+        // Blank lines inside are kept; trailing ones aren't.
+        assert_eq!(fit("a()\n\n\tb()\n\n", "\t", "", ""), "a()\n\n\tb()");
+    }
+
+    #[test]
+    fn several_lines_lose_what_already_follows() {
+        // The model wrote out the lines below the caret again.
+        assert_eq!(
+            fit(
+                "\n\t\treturn err\n\t}",
+                "\tif err != nil {",
+                "",
+                "\t}\n\treturn nil\n"
+            ),
+            "\n\t\treturn err"
+        );
+        assert_eq!(fit("a()\nb()\nc()", "", "", "b()\nc()\n"), "a()");
+        // A brace closing its own block isn't the one below, further out.
+        assert_eq!(
+            fit("x()\n\tif ok {\n\t\ty()\n\t}", "\tfmt", "", "}\n"),
+            "x()\n\tif ok {\n\t\ty()\n\t}"
+        );
+    }
+
+    #[test]
+    fn text_after_the_caret_keeps_it_to_one_line() {
+        assert_eq!(fit("a, b)\nnext()", "f(", "x)", ""), "a, b)");
+        // Only closing punctuation after the caret: still several lines.
+        // Its own closing brace gives way to the one already there, which
+        // ends up on a line of its own.
+        assert_eq!(fit("\n\tok()\n}", "func f() {", "}", ""), "\n\tok()\n");
+    }
+
+    #[test]
+    fn several_lines_stop_at_twelve() {
+        let many: String = (0..30).map(|i| format!("a{i}()\n")).collect();
+        assert_eq!(fit(&many, "", "", "").lines().count(), 12);
     }
 
     #[test]

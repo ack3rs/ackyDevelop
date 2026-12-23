@@ -158,7 +158,7 @@ async fn generate(
         "prompt": fim::prefix(r),
         "suffix": r.after,
         "stream": false,
-        "options": {"num_predict": 64, "temperature": 0.1, "stop": ["\n"]},
+        "options": {"num_predict": fim::MAX_TOKENS, "temperature": 0.1},
     });
     let value = send_json(
         client.post(format!("{base}/api/generate")).json(&body),
@@ -358,7 +358,7 @@ mod tests {
             &config(server(ServerKind::Ollama, &base, "qwen2.5-coder:1.5b")),
             request("a.go", "x := ", "\n}"),
         );
-        assert_eq!(text.unwrap(), "1");
+        assert_eq!(text.unwrap(), "1\nmore");
         let seen = seen.recv().unwrap();
         assert!(
             seen.line.starts_with("POST /api/generate "),
@@ -369,7 +369,11 @@ mod tests {
         assert_eq!(seen.body["prompt"], "x := ");
         assert_eq!(seen.body["suffix"], "\n}");
         assert_eq!(seen.body["stream"], false);
-        assert_eq!(seen.body["options"]["num_predict"], 64);
+        assert_eq!(seen.body["options"]["num_predict"], 128);
+        assert!(
+            seen.body["options"].get("stop").is_none(),
+            "several lines (#24)"
+        );
     }
 
     #[test]

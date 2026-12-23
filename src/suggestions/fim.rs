@@ -108,8 +108,9 @@ impl Template {
         (p, None)
     }
 
-    /// Stop sequences sent with the request: the model's own end, then the
-    /// end of the line. At most four, as OpenAI-style endpoints allow.
+    /// Stop sequences sent with the request: the model's own end. At most
+    /// four, as OpenAI-style endpoints allow. Not the end of the line:
+    /// suggestions can be several lines (#24).
     pub fn stops(self) -> Vec<&'static str> {
         let own: &[&str] = match self {
             Self::Qwen => &["<|endoftext|>", "<|fim_pad|>", "<|file_sep|>"],
@@ -118,9 +119,12 @@ impl Template {
             Self::DeepSeek => &["<｜end▁of▁sentence｜>"],
             Self::Codestral | Self::Native => &[],
         };
-        own.iter().copied().chain(["\n"]).collect()
+        own.to_vec()
     }
 }
+
+/// Tokens a fill-in-the-middle answer can have: a few lines (#24).
+pub const MAX_TOKENS: u32 = 128;
 
 /// The fill up to the first token that ends it.
 pub fn strip(text: &str) -> String {
@@ -184,7 +188,7 @@ pub async fn complete(
     let mut body = json!({
         "model": model.trim(),
         "prompt": prompt,
-        "max_tokens": 64,
+        "max_tokens": MAX_TOKENS,
         "temperature": 0.1,
         "stop": template.stops(),
         "stream": false,
@@ -299,12 +303,12 @@ mod tests {
             seen.body["prompt"],
             "<|file_sep|>a.go\n<|fim_prefix|>x := <|fim_suffix|>\n}<|fim_middle|>"
         );
-        assert_eq!(seen.body["max_tokens"], 64);
+        assert_eq!(seen.body["max_tokens"], 128);
         assert!(seen.body.get("suffix").is_none());
         let stops = seen.body["stop"].as_array().unwrap();
         assert!(
-            stops.len() <= 4 && stops.contains(&json!("\n")),
-            "{stops:?}"
+            stops.len() <= 4 && !stops.contains(&json!("\n")),
+            "several lines (#24): {stops:?}"
         );
     }
 
