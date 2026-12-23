@@ -49,6 +49,8 @@ pub struct Colours {
     pub red: Color32,
     pub orange: Color32,
     pub purple: Color32,
+    /// Numbers in YAML.
+    pub yellow: Color32,
     /// File and folder names in the Project panel.
     pub project_text: Color32,
     /// Strings; used by the syntax highlighter (F3) and project badges.
@@ -88,6 +90,7 @@ impl Colours {
             red: p.deleted,
             orange: p.parameters,
             purple: p.variables,
+            yellow: p.numbers,
             pink: p.strings,
             project_text: p.project_text,
         }

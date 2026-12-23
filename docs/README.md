@@ -202,11 +202,12 @@ the active palette. All source delimiters stay visible. Fenced code uses
 one colour and preserves literal Markdown characters.
 
 Configuration files use the active palette. With the default colours,
-keys are cyan, strings pink, comments green and separators dimmed.
+TOML keys are cyan, YAML keys red, strings pink, comments grey and
+separators dimmed.
 
 | Status bar | Files | Additional highlighting |
 |---|---|---|
-| YAML | `.yaml`, `.yml` | Nested mappings, lists, numbers and booleans |
+| YAML | `.yaml`, `.yml` | Keys red, plain values in the text colour, quoted text pink, numbers yellow (the **Numbers** colour), booleans and `apiVersion`/`kind` values purple; Helm's `{{ … }}` as in Go templates, and the rest of the file keeps its colours around them |
 | TOML | `.toml`, `Cargo.lock` | Purple `[table]` and `[[array]]` headers, numbers, booleans and dates |
 | Env | `.env`, `.env.*`, `*.env` | Optional `export`, quoted values, comments and `${VAR}` references |
 | Makefile | `Makefile`, `makefile`, `GNUmakefile`, `*.mk` | See below |

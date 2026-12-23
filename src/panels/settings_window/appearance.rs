@@ -84,6 +84,12 @@ pub(super) fn groups(t: &mut Theme) -> Vec<Group<'_>> {
                     &mut p.parameters,
                     default.parameters,
                 ),
+                colour(
+                    "Numbers",
+                    "Numbers in YAML",
+                    &mut p.numbers,
+                    default.numbers,
+                ),
                 colour("Deleted", "Also errors", &mut p.deleted, default.deleted),
                 colour(
                     "Success",
