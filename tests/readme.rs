@@ -312,6 +312,20 @@ fn readme_pictures() {
     }
     shot(&mut editor, "workspace");
 
+    // Breadcrumbs: the templates folder listed from the strip (the Project
+    // panel hidden, so the only "templates" is the crumb).
+    editor.run("view.project");
+    client
+        .tool("open_file", json!({"path": "templates/home.html"}))
+        .unwrap();
+    editor.click("Path › templates");
+    shot(&mut editor, "breadcrumbs");
+    editor.press("Escape");
+    editor.run("view.project");
+    client
+        .tool("open_file", json!({"path": "main.go", "line": 21}))
+        .unwrap();
+
     // The command palette, typed into.
     let mut palette = Animation::new();
     palette.frame(&mut editor, 8);

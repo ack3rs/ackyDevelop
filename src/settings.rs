@@ -714,6 +714,8 @@ pub struct Editor {
     pub insert_spaces: bool,
     pub wrap_lines: bool,
     pub nesting_guides: bool,
+    /// The open file's path under the title bar (breadcrumbs).
+    pub breadcrumbs: bool,
     /// Row height as a multiple of the font's line height.
     pub line_height: f32,
 }
@@ -725,6 +727,7 @@ impl Default for Editor {
             insert_spaces: false, // gofmt uses tabs
             wrap_lines: false,
             nesting_guides: false,
+            breadcrumbs: true,
             line_height: 1.1, // 10% more than the font's own spacing
         }
     }

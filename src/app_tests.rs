@@ -3336,9 +3336,8 @@ fn the_tree_colours_files_by_git_status_without_the_commit_panel() {
     fs::write(dir.join("b.go"), "package b // changed\n").unwrap();
     fs::write(dir.join("new.go"), "package n\n").unwrap();
     h.wait(2.5); // the disk check
-    let tint = |h: &mut Harness, name: &str, is_dir: bool| {
-        h.ws().file_tree.tint_for_test(&dir.join(name), is_dir)
-    };
+    let tint =
+        |h: &mut Harness, name: &str, is_dir: bool| h.ws().file_tree.tint(&dir.join(name), is_dir);
     h.until("the colours", |h| {
         tint(h, "b.go", false) == Some(Tint::Status(Status::Modified))
     });
@@ -5831,14 +5830,14 @@ fn worktrees_are_added_from_the_branch_popup_and_removed_safely() {
     // Uncommitted work: removing asks first, and says so.
     fs::write(expected.join("wip.txt"), "w\n").unwrap();
     h.settle();
-    h.click_nth("Remove…", 1);
+    h.click_enabled("Remove…");
     assert!(h.has_button("Remove Anyway"));
     h.click("Cancel");
     assert!(
         expected.join("wip.txt").exists(),
         "cancelling keeps everything"
     );
-    h.click_nth("Remove…", 1);
+    h.click_enabled("Remove…");
     h.ws().toasts.said.clear();
     h.click("Remove Anyway");
     let toast = h.wait_toast();
@@ -5877,18 +5876,13 @@ impl Harness {
         self.frame(vec![]);
     }
 
-    /// Click the `n`th (0-based) button called `label`.
-    fn click_nth(&mut self, label: &str, n: usize) {
-        let node = self
-            .nodes
-            .iter()
-            .filter(|(_, x)| {
-                x.role() == accesskit::Role::Button
-                    && (x.label() == Some(label) || x.value() == Some(label))
-            })
-            .nth(n)
-            .map(|(id, _)| *id)
-            .unwrap_or_else(|| panic!("no button {n} called “{label}”"));
+    /// Click the one button called `label` that isn't greyed out.
+    fn click_enabled(&mut self, label: &str) {
+        let mut found = self.nodes.iter().filter(|(_, x)| {
+            x.role() == accesskit::Role::Button && x.label() == Some(label) && !x.is_disabled()
+        });
+        let node = found.next().map(|(id, _)| *id).expect(label);
+        assert!(found.next().is_none(), "more than one “{label}”");
         self.press_node(node);
     }
 }
@@ -7467,7 +7461,9 @@ mod plugin_tests {
         assert!(!h.has_button("Notifications"), "no bell above them");
         let (shout, disabled) = in_strip(&h, "Shout").expect("pinned");
         let (odd, _) = in_strip(&h, "Odd").expect("an unknown icon still shows");
-        assert!(shout.y0 < 60.0, "at the top: {}", shout.y0);
+        // Under the title bar and the breadcrumbs.
+        let top = crate::theme::TITLE_BAR_HEIGHT + crate::theme::BREADCRUMB_HEIGHT;
+        assert!(shout.y0 < f64::from(top) + 20.0, "at the top: {}", shout.y0);
         assert!(shout.y1 <= odd.y0);
         assert!(in_strip(&h, "Not pinned").is_none());
         // The same rules as the ⋮ menu: nothing is selected.
@@ -8383,4 +8379,128 @@ fn a_remote_openai_compatible_endpoint_asks_before_sending() {
     assert_eq!(s.missing(), None);
     h.frame(vec![]);
     assert!(h.has_text("Code you edit is sent to 192.168.1.5:11434"));
+}
+
+mod breadcrumbs {
+    use super::*;
+
+    /// A project with folders, `src/panels/editor.rs` open and the Project
+    /// panel hidden, so the only `src` or `panels` on screen is a crumb.
+    fn project(name: &str) -> Harness {
+        let mut h = Harness::with_files(
+            name,
+            &[
+                ("src/app.rs", "fn main() {}\n"),
+                ("src/panels/editor.rs", "// editor\n"),
+                ("src/panels/menu.rs", "// menu\n"),
+                ("src/panels/sub/deep.rs", "// deep\n"),
+            ],
+        );
+        let file = h.dir.join("src/panels/editor.rs");
+        h.ws().editor.open(&file);
+        h.menu(Cmd::ToggleProject);
+        h.frame(vec![]);
+        h
+    }
+
+    fn active(h: &mut Harness) -> PathBuf {
+        h.ws().editor.active_path().unwrap().to_path_buf()
+    }
+
+    impl Harness {
+        fn right_click_button(&mut self, label: &str) {
+            let id = self.button(label).unwrap_or_else(|| panic!("no {label}"));
+            let b = self
+                .nodes
+                .iter()
+                .find(|(n, _)| *n == id)
+                .unwrap()
+                .1
+                .bounds()
+                .unwrap();
+            let pos = pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32);
+            for pressed in [true, false] {
+                self.frame(vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Secondary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]);
+            }
+            self.frame(vec![]);
+        }
+    }
+
+    #[test]
+    fn the_strip_shows_the_path_and_a_part_lists_its_folder() {
+        let mut h = project("crumbs-list");
+        for part in ["src", "panels", "editor.rs"] {
+            assert!(h.has_button(&format!("Path › {part}")), "{part}");
+        }
+        assert!(!h.has_button("menu.rs"), "no list until a click");
+        h.click("Path › panels");
+        assert_eq!(h.ws().breadcrumbs.open_lists(), 1);
+        assert!(h.has_button("menu.rs") && h.has_button("sub"));
+        h.click("menu.rs");
+        assert_eq!(active(&mut h), h.dir.join("src/panels/menu.rs"));
+        assert_eq!(
+            h.ws().breadcrumbs.open_lists(),
+            0,
+            "a file closes the lists"
+        );
+        assert!(h.has_button("Path › menu.rs"), "now the last crumb");
+    }
+
+    #[test]
+    fn keys_open_a_folder_beside_and_esc_closes() {
+        let mut h = project("crumbs-keys");
+        h.click("Path › src");
+        assert!(h.has_button("app.rs"));
+        // The list starts on the path's next part, panels: → opens it.
+        h.key(Key::ArrowRight);
+        h.frame(vec![]);
+        assert_eq!(h.ws().breadcrumbs.open_lists(), 2);
+        assert!(h.has_button("sub"));
+        // Its first row is sub; ↓ ↓ is menu.rs (after editor.rs), Enter opens it.
+        h.key(Key::ArrowDown);
+        h.key(Key::ArrowDown);
+        h.key(Key::Enter);
+        h.frame(vec![]);
+        assert_eq!(active(&mut h), h.dir.join("src/panels/menu.rs"));
+        h.click("Path › src");
+        h.key(Key::Escape);
+        h.frame(vec![]);
+        assert_eq!(h.ws().breadcrumbs.open_lists(), 0);
+        assert_eq!(h.doc_text(), "// menu\n", "the editor didn't see the keys");
+    }
+
+    #[test]
+    fn reveal_in_project_opens_the_folders_down_to_it() {
+        let mut h = project("crumbs-reveal");
+        h.right_click_button("Path › panels");
+        h.click("Reveal in Project");
+        assert_eq!(h.ws().layout.side, Some(SideTool::Project));
+        let dir = h.dir.clone();
+        assert!(h.ws().file_tree.is_expanded(&dir.join("src")));
+        assert!(h.ws().file_tree.is_expanded(&dir.join("src/panels")));
+        assert!(!h.ws().file_tree.is_expanded(&dir.join("src/panels/sub")));
+    }
+
+    #[test]
+    fn the_setting_and_the_view_menu_switch_it_off() {
+        let mut h = project("crumbs-off");
+        assert!(h.app.settings.editor.breadcrumbs, "on by default");
+        assert!(h.app.menu_checks().breadcrumbs);
+        h.menu(Cmd::Breadcrumbs);
+        h.frame(vec![]);
+        assert!(!h.app.settings.editor.breadcrumbs);
+        assert!(!h.app.menu_checks().breadcrumbs);
+        assert!(!h.has_button("Path › panels"), "no strip");
+        h.menu(Cmd::Breadcrumbs);
+        h.frame(vec![]);
+        assert!(h.has_button("Path › panels"));
+    }
 }

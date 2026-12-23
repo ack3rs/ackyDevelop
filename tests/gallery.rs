@@ -106,6 +106,19 @@ fn every_page() {
         .unwrap();
     editor.wait_for("the branch", |s| s.says("main"));
     shot(&mut editor, "workspace");
+    // Breadcrumbs: a part's list open (the Project panel hidden, so the
+    // only "templates" on screen is the crumb).
+    editor.run("view.project");
+    client
+        .tool("open_file", json!({"path": "templates/items.html"}))
+        .unwrap();
+    editor.click("Path › templates");
+    shot(&mut editor, "breadcrumbs");
+    editor.press("Escape");
+    editor.run("view.project");
+    client
+        .tool("open_file", json!({"path": "main.go", "line": 14}))
+        .unwrap();
     for (name, command) in [
         ("structure", "view.structure"),
         ("bookmarks", "view.bookmarks"),

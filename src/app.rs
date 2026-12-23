@@ -280,6 +280,8 @@ pub struct Workspace {
     pub layout: Layout,
     pub editor: editor::EditorState,
     pub file_tree: file_tree::FileTree,
+    /// The open file's path under the title bar.
+    pub breadcrumbs: crate::panels::breadcrumbs::Breadcrumbs,
     /// The Structure panel (#68).
     structure: crate::panels::structure::Structure,
     /// Rollback Changes is asking (#66).
@@ -2556,9 +2558,11 @@ impl AckyDevelop {
     /// Ticks on the View menu.
     fn menu_checks(&self) -> menu::Checks {
         let wrap = self.settings.editor.wrap_lines;
+        let breadcrumbs = self.settings.editor.breadcrumbs;
         match &self.win.screen {
             Screen::Welcome(_) => menu::Checks {
                 wrap,
+                breadcrumbs,
                 ..Default::default()
             },
             Screen::Workspace(ws) => menu::Checks {
@@ -2569,6 +2573,7 @@ impl AckyDevelop {
                 problems: ws.layout.shows(BottomTool::Problems),
                 git: ws.layout.shows(BottomTool::Git),
                 wrap,
+                breadcrumbs,
             },
         }
     }
@@ -2649,6 +2654,9 @@ impl AckyDevelop {
             (Cmd::ReportIssue, _) => open_url("https://github.com/ack3rs/ackyDevelop/issues/new"),
             (Cmd::WrapLines, _) => {
                 self.settings.editor.wrap_lines = !self.settings.editor.wrap_lines
+            }
+            (Cmd::Breadcrumbs, _) => {
+                self.settings.editor.breadcrumbs = !self.settings.editor.breadcrumbs
             }
             (Cmd::ZoomIn, _) => {
                 let size = &mut self.settings.theme_mut().editor_font_size;
@@ -2884,6 +2892,7 @@ impl AckyDevelop {
             gopls_dirty: Default::default(),
             problems: Default::default(),
             file_tree: file_tree::FileTree::new(path),
+            breadcrumbs: Default::default(),
             structure: Default::default(),
             rollback: None,
             rolling_back: false,
@@ -3567,6 +3576,37 @@ fn plugin_page(ui: &mut Ui, ws: &mut Workspace, settings: &Settings, actions: &m
     }
 }
 
+/// The open file's path under the title bar: a part lists its folder.
+fn breadcrumbs_bar(ui: &mut Ui, ws: &mut Workspace) {
+    use crate::panels::breadcrumbs::Out;
+    let file = ws.editor.active_path().map(Path::to_path_buf);
+    let picked = egui::Panel::top("breadcrumbs")
+        .exact_size(theme::BREADCRUMB_HEIGHT)
+        .frame(theme::chrome().inner_margin(egui::Margin {
+            left: theme::TOOL_STRIP_WIDTH as i8 + 4,
+            right: 12,
+            top: 0,
+            bottom: 0,
+        }))
+        .show_separator_line(false)
+        .show(ui, |ui| {
+            let tree = &ws.file_tree;
+            ws.breadcrumbs
+                .show(ui, &ws.project.path, file.as_deref(), &|path, is_dir| {
+                    tree.tint(path, is_dir)
+                })
+        })
+        .inner;
+    match picked {
+        Some(Out::Open(path)) => ws.editor.open(&path),
+        Some(Out::Reveal(path)) => {
+            ws.layout.side = Some(SideTool::Project);
+            ws.file_tree.reveal(&path);
+        }
+        None => {}
+    }
+}
+
 fn show_workspace(
     ui: &mut Ui,
     ws: &mut Workspace,
@@ -3604,6 +3644,11 @@ fn show_workspace(
                 }
             }
         });
+    if settings.editor.breadcrumbs {
+        breadcrumbs_bar(ui, ws);
+    } else {
+        ws.breadcrumbs.close();
+    }
     egui::Panel::bottom("status_bar")
         .exact_size(theme::STATUS_BAR_HEIGHT)
         .frame(theme::chrome())

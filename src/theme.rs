@@ -107,7 +107,9 @@ pub fn c() -> Colours {
     current.unwrap_or_else(|| Colours::from_palette(&Palette::default()))
 }
 
-pub use design::{ICON_SIZE, STATUS_BAR_HEIGHT, TITLE_BAR_HEIGHT, TOOL_STRIP_WIDTH};
+pub use design::{
+    BREADCRUMB_HEIGHT, ICON_SIZE, STATUS_BAR_HEIGHT, TITLE_BAR_HEIGHT, TOOL_STRIP_WIDTH,
+};
 pub const ISLAND_RADIUS: u8 = design::PANEL_RADIUS as u8;
 
 /// Main content areas (Project, editor, bottom panel, welcome list): the background

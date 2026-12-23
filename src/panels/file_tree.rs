@@ -42,6 +42,8 @@ pub struct FileTree {
     pub status_request: bool,
     pub pending: Option<Operation>,
     expanded: HashSet<PathBuf>,
+    /// Reveal in Project: scroll this row into view when it's drawn.
+    scroll_to: Option<PathBuf>,
     cache: HashMap<PathBuf, Vec<Entry>>,
     /// Names in their Git colours (#7); None outside Git.
     tints: Option<tints::Tints>,
@@ -64,6 +66,7 @@ impl FileTree {
             status_request: false,
             pending: None,
             expanded: HashSet::from([root.to_path_buf()]),
+            scroll_to: None,
             cache: HashMap::new(),
             tints: None,
             tints_key: None,
@@ -81,9 +84,35 @@ impl FileTree {
         self.tints = tints;
     }
 
-    #[cfg(test)]
-    pub fn tint_for_test(&self, path: &Path, is_dir: bool) -> Option<tints::Tint> {
+    /// A path's Git colour, if it has one (dimmed when ignored).
+    pub fn tint(&self, path: &Path, is_dir: bool) -> Option<tints::Tint> {
         self.tints.as_ref()?.tint(path, is_dir)
+    }
+
+    /// Open the folders down to `path` and scroll to it (Reveal in Project).
+    pub fn reveal(&mut self, path: &Path) {
+        if let Ok(rest) = path.strip_prefix(&self.root) {
+            let mut at = self.root.clone();
+            self.expanded.insert(at.clone());
+            let parts: Vec<_> = rest.components().collect();
+            // A folder opens too; a file's own name is the end.
+            let upto = if path.is_dir() {
+                parts.len()
+            } else {
+                parts.len().saturating_sub(1)
+            };
+            for part in &parts[..upto] {
+                at.push(part);
+                self.expanded.insert(at.clone());
+            }
+            self.scroll_to = Some(path.to_path_buf());
+        }
+    }
+
+    /// Whether `path`'s folder is open (tests).
+    #[cfg(test)]
+    pub fn is_expanded(&self, path: &Path) -> bool {
+        self.expanded.contains(path)
     }
 
     pub fn refresh(&mut self) {
@@ -184,6 +213,10 @@ impl FileTree {
             let response = row(ui, entry, depth, open, selected, tint);
             response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &entry.name));
+            if self.scroll_to.as_ref() == Some(&entry.path) {
+                self.scroll_to = None;
+                response.scroll_to_me(Some(egui::Align::Center));
+            }
             if response.clicked() {
                 response.request_focus();
                 if entry.is_dir {
