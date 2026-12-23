@@ -137,6 +137,7 @@ dependencies = [
  "egui-phosphor",
  "fontdb",
  "ghostty-vt",
+ "libc",
  "llama-cpp-2",
  "muda",
  "objc2 0.6.5",

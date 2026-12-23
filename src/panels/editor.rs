@@ -554,6 +554,10 @@ impl Doc {
         self.lang = Lang::from_path(&path);
         self.path = Some(path);
         self.just_saved = true;
+        crate::activity::note(
+            crate::activity::Kind::Save,
+            format!("Saved {}", self.title()),
+        );
         Ok(())
     }
 
@@ -594,6 +598,10 @@ impl Doc {
         self.revision += 1;
         self.stamp = DiskStamp::of(&path);
         self.external = None;
+        crate::activity::note(
+            crate::activity::Kind::Reload,
+            format!("Reloaded {} from disk", self.title()),
+        );
         Ok(())
     }
 
@@ -1300,6 +1308,10 @@ impl EditorState {
                 DiskState::Missing => {
                     if doc.external != Some(External::Deleted) {
                         doc.external = Some(External::Deleted);
+                        crate::activity::warn(
+                            crate::activity::Kind::Reload,
+                            format!("{} was deleted outside ackyDevelop", doc.title()),
+                        );
                         changed = true;
                     }
                 }
@@ -1311,6 +1323,13 @@ impl EditorState {
                         changed = true;
                     } else if doc.external != Some(External::Changed) {
                         doc.external = Some(External::Changed);
+                        crate::activity::warn(
+                            crate::activity::Kind::Reload,
+                            format!(
+                                "{} changed outside ackyDevelop while you had unsaved edits",
+                                doc.title()
+                            ),
+                        );
                         changed = true;
                     }
                 }
@@ -1509,6 +1528,10 @@ fn yaml_fix(ui: &Ui, state: &mut EditorState) {
         if apply {
             let edits = preview.fix.edits.clone();
             doc.replace_ranges(&edits, None);
+            crate::activity::note(
+                crate::activity::Kind::Fix,
+                format!("Applied a fix to {}: {}", doc.title(), preview.what),
+            );
         }
         state.fix_preview = None;
         doc.focus();

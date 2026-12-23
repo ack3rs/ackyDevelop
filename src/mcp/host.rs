@@ -92,8 +92,25 @@ impl Default for Host {
 
 /// Every answer goes through here, whatever it's made of.
 pub(crate) fn answer(call: &Call, answer: Answer) {
+    log(call, &answer);
     let hide = |text: String| secrets::hide(&text);
     let _ = call.reply.send(answer.map(hide).map_err(hide));
+}
+
+/// One line in the Activity log for each call: who, which tool, and the
+/// file or command it named. Never the call's content or its answer.
+fn log(call: &Call, answer: &Answer) {
+    use crate::activity::{self, Kind};
+    let named = ["command", "path", "name"]
+        .iter()
+        .find_map(|key| call.args.get(*key).and_then(|v| v.as_str()))
+        .map(|what| format!(" {what}"))
+        .unwrap_or_default();
+    let line = format!("MCP: {} called {}{named}", call.client, call.tool);
+    match answer {
+        Ok(_) => activity::note(Kind::Mcp, secrets::hide(&line)),
+        Err(why) => activity::error(Kind::Mcp, secrets::hide(&format!("{line}: {why}"))),
+    }
 }
 
 impl Host {

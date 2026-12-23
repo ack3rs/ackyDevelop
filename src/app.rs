@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, TryRecvError};
 use egui::{Key, Modifiers, Ui, ViewportCommand};
 use egui_phosphor::regular as icon;
 
+use crate::activity::{self, Kind};
 use crate::commands::{self, Cmd};
 use crate::editor::changes;
 use crate::find::Query;
@@ -307,6 +308,8 @@ pub struct Workspace {
     pub commit: crate::panels::commit::CommitPanel,
     /// Notifications in the corner (#15: what git did).
     pub toasts: crate::panels::toasts::Toasts,
+    /// The floating Activity window: open, collapsed.
+    pub activity: crate::panels::activity::State,
     /// Breakpoints (#30), saved per project.
     pub breakpoints: crate::dap::Breakpoints,
     /// Expressions to show at each stop (#60), and as last saved.
@@ -536,8 +539,14 @@ impl Workspace {
                         move || ctx.request_repaint()
                     };
                     match crate::lsp::Gopls::start(&exe, &self.project.path, wake) {
-                        Ok(g) => self.gopls = Some(g),
-                        Err(e) => self.gopls_error = Some(e),
+                        Ok(g) => {
+                            activity::note(Kind::Language, "Started gopls");
+                            self.gopls = Some(g);
+                        }
+                        Err(e) => {
+                            activity::error(Kind::Language, format!("gopls didn't start: {e}"));
+                            self.gopls_error = Some(e);
+                        }
                     }
                 }
                 None => {
@@ -550,6 +559,7 @@ impl Workspace {
             }
         }
         if let Some(Err(e)) = self.gopls.as_ref().map(crate::lsp::Gopls::status) {
+            activity::error(Kind::Language, format!("gopls stopped: {e}"));
             self.gopls_error = Some(e);
             self.gopls = None;
         }
@@ -679,7 +689,11 @@ impl Workspace {
                     Git::AddWorktree { branch, .. } => format!("Added a worktree for {branch}"),
                     Git::RemoveWorktree { .. } => "Worktree removed".to_owned(),
                     Git::Fetch => "Fetched".to_owned(),
-                    _ => return None, // branch actions speak for themselves
+                    _ => {
+                        // Branch actions speak for themselves; just log them.
+                        activity::note(Kind::Git, format!("{}: done", title.trim_end_matches('…')));
+                        return None;
+                    }
                 };
                 // A push's porcelain output is noise; a commit's and an
                 // update's summary is worth showing.
@@ -687,12 +701,16 @@ impl Workspace {
                     Git::PushWith { .. } | Git::Push(_) => String::new(),
                     _ => out.lines().take(6).collect::<Vec<_>>().join("\n"),
                 };
-                self.toasts.success(done, body);
+                self.toasts.success_as(Kind::Git, done, body);
             }
             Err(e) => {
                 if let Git::Delete { name, force: false } = &outcome.action
                     && e.contains("not fully merged")
                 {
+                    activity::warn(
+                        Kind::Git,
+                        format!("{name} isn't fully merged: asked before deleting it"),
+                    );
                     self.branch_popup.prompt = Some(Prompt::ForceDelete(name.clone()));
                     return None;
                 }
@@ -708,7 +726,7 @@ impl Workspace {
                     .filter(|l| !l.starts_with("hint:") && !l.trim().is_empty())
                     .collect();
                 self.toasts
-                    .error(format!("{title} failed"), reason.join("\n"));
+                    .error_as(Kind::Git, format!("{title} failed"), reason.join("\n"));
             }
         }
         None
@@ -1335,6 +1353,7 @@ impl Workspace {
             }
         }
         self.toasts.show(ctx);
+        crate::panels::activity::show(ctx, &mut self.activity);
     }
 
     /// Every problem known, by file: gopls' and the YAML checker's.
@@ -2830,6 +2849,7 @@ impl AckyDevelop {
             branch_popup: Default::default(),
             commit: Default::default(),
             toasts: Default::default(),
+            activity: Default::default(),
             breakpoints: crate::dap::load_breakpoints(path),
             watches: crate::panels::debug::Watches::new(crate::dap::load_watches(path)),
             ai: Default::default(),
@@ -3593,6 +3613,7 @@ fn show_workspace(
             if ws.bookmarks.index.ready {
                 items.extend(status_bar::marker_items(ws.bookmarks.index.counts()));
             }
+            items.push(status_bar::activity_item(ws.activity.open));
             if std::mem::take(&mut ws.editor.edit_prompts) {
                 actions.push(Action::AiPromptsSettings);
             }
@@ -3601,6 +3622,7 @@ fn show_workspace(
                     actions.push(Action::Command(Cmd::GoToLine));
                 }
                 Some((status_bar::Click::Mcp, _)) => actions.push(Action::McpSettings),
+                Some((status_bar::Click::Activity, _)) => ws.activity.open = !ws.activity.open,
                 Some((status_bar::Click::Bookmarks, _)) => {
                     ws.layout.side = Some(SideTool::Bookmarks)
                 }
@@ -3861,15 +3883,15 @@ fn show_workspace(
                 match note {
                     AiNote::Started { title, body } => {
                         ws.toasts.dismiss_title(&title);
-                        ws.toasts.success(&title, body);
+                        ws.toasts.success_as(Kind::Ai, &title, body);
                     }
                     AiNote::Done { title, body } => {
                         ws.toasts.dismiss_title(&title);
-                        ws.toasts.success(&title, body);
+                        ws.toasts.success_as(Kind::Ai, &title, body);
                     }
                     AiNote::Failed { title, body } => {
                         ws.toasts.dismiss_title(&title);
-                        ws.toasts.error(&title, body);
+                        ws.toasts.error_as(Kind::Ai, &title, body);
                     }
                     AiNote::Answer(answer) => {
                         ws.toasts.dismiss_title(&answer.title);
@@ -3879,7 +3901,7 @@ fn show_workspace(
                 }
             }
             if let Some(Err((title, error))) = ws.ai.poll() {
-                ws.toasts.error(&title, error);
+                ws.toasts.error_as(Kind::Ai, &title, error);
             }
             if !settings.suggestions.enabled {
                 ws.toasts.dismiss_title("Code suggestions");

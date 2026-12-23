@@ -334,7 +334,8 @@ impl Workspace {
             && let Some(plugin) = self.find_plugin(settings, &id)
             && let Err(e) = self.start(ctx, settings, &plugin, doc, true)
         {
-            self.toasts.error(format!("{} didn't run", id.name), e);
+            self.toasts
+                .error_as(Kind::Plugin, format!("{} didn't run", id.name), e);
         }
         self.sync_project_plugins(ctx, settings);
     }
@@ -389,9 +390,19 @@ impl Workspace {
         let output = match result {
             Ok(output) => output,
             Err(why) => {
-                self.toasts.error(title("failed"), why);
+                self.toasts.error_as(Kind::Plugin, title("failed"), why);
                 return;
             }
+        };
+        // On save, say which file: several may be saved at once.
+        let on = match &run.apply {
+            Apply::File { doc } | Apply::Selection { doc, .. } => self
+                .editor
+                .docs
+                .iter()
+                .find(|d| d.id == *doc)
+                .map(|d| d.title())
+                .unwrap_or_default(),
         };
         match run.apply {
             Apply::Selection {
@@ -409,7 +420,8 @@ impl Workspace {
                     .take(range.len())
                     .collect();
                 if current != original {
-                    self.toasts.error(
+                    self.toasts.error_as(
+                        Kind::Plugin,
                         title("didn't change anything"),
                         "The text changed while the plugin ran, so its result wasn't applied.",
                     );
@@ -417,18 +429,26 @@ impl Workspace {
                 }
                 let new = plugins::selection_result(&original, &output.stdout);
                 if new == original {
+                    activity::note(
+                        Kind::Plugin,
+                        format!("Plugin {} ran on {on}: no change", run.name),
+                    );
                     if !run.silent {
                         self.toasts
-                            .success(title("ran"), "It left the selection as it was.");
+                            .success_unlogged(title("ran"), "It left the selection as it was.");
                     }
                     return;
                 }
                 let end = range.start + new.chars().count();
                 doc.replace_ranges(&[(range.clone(), new)], None);
                 doc.select_and_show(range.start..end);
+                activity::note(
+                    Kind::Plugin,
+                    format!("Plugin {} changed the selection in {on}", run.name),
+                );
                 if !run.silent {
                     self.toasts
-                        .success(title("ran"), "⌘Z puts the selection back.");
+                        .success_unlogged(title("ran"), "⌘Z puts the selection back.");
                 }
             }
             Apply::File { doc } => {
@@ -436,17 +456,26 @@ impl Workspace {
                     return;
                 };
                 if doc.is_dirty() {
-                    self.toasts.error(
+                    self.toasts.error_as(
+                        Kind::Plugin,
                         title("changed the file"),
                         "You edited the file while it ran, so it wasn't reloaded. Use the \
                          bar above the editor to reload or keep yours.",
                     );
                     return;
                 }
+                let before = doc.text.clone();
                 match doc.adopt_disk_edit() {
                     Ok(changed) => {
+                        let what = rewrite_summary(&before, &doc.text);
+                        let line = format!("Plugin {} {what} {on}", run.name);
+                        if changed {
+                            activity::warn(Kind::Plugin, line);
+                        } else {
+                            activity::note(Kind::Plugin, line);
+                        }
                         if !run.silent {
-                            self.toasts.success(
+                            self.toasts.success_unlogged(
                                 title("ran"),
                                 if changed {
                                     "The file was updated. ⌘Z undoes it."
@@ -456,7 +485,9 @@ impl Workspace {
                             );
                         }
                     }
-                    Err(e) => self.toasts.error(title("changed the file"), e),
+                    Err(e) => self
+                        .toasts
+                        .error_as(Kind::Plugin, title("changed the file"), e),
                 }
             }
         }
@@ -524,5 +555,54 @@ impl Workspace {
                 "They're in .acky/plugins.toml and stay off until you approve them in the Plugin Editor (Run › Plugin Editor…).",
             );
         }
+    }
+}
+
+/// What a plugin did to a file, for the Activity log: "rewrote 48 lines
+/// (indentation only) in" or "ran on, no change to". Read with the file's
+/// name after it.
+fn rewrite_summary(before: &str, after: &str) -> String {
+    if before == after {
+        return "ran, no change to".to_owned();
+    }
+    let old: Vec<&str> = before.lines().collect();
+    let new: Vec<&str> = after.lines().collect();
+    let ops = similar::capture_diff_slices(similar::Algorithm::Myers, &old, &new);
+    let lines: usize = ops
+        .iter()
+        .map(|op| match *op {
+            similar::DiffOp::Equal { .. } => 0,
+            similar::DiffOp::Delete { old_len, .. } => old_len,
+            similar::DiffOp::Insert { new_len, .. } => new_len,
+            similar::DiffOp::Replace {
+                old_len, new_len, ..
+            } => old_len.max(new_len),
+        })
+        .sum::<usize>()
+        .max(1);
+    let squeeze = |s: &str| s.split_whitespace().collect::<String>();
+    let spacing = if squeeze(before) == squeeze(after) {
+        " (spacing only)"
+    } else {
+        ""
+    };
+    let plural = if lines == 1 { "" } else { "s" };
+    format!("rewrote {lines} line{plural}{spacing} in")
+}
+
+#[cfg(test)]
+mod rewrite_tests {
+    use super::rewrite_summary;
+
+    #[test]
+    fn says_how_much_a_plugin_changed() {
+        assert_eq!(rewrite_summary("a\n", "a\n"), "ran, no change to");
+        let yaml = "on:\n  push:\n    tags:\n      - 'v*'\n";
+        let flat = "on:\npush:\ntags:\n- 'v*'\n";
+        assert_eq!(
+            rewrite_summary(yaml, flat),
+            "rewrote 3 lines (spacing only) in"
+        );
+        assert_eq!(rewrite_summary("a\nb\n", "a\nc\n"), "rewrote 1 line in");
     }
 }

@@ -64,6 +64,8 @@ src/
                      `frame()` is one frame (testable without eframe)
   mcp_tests.rs       the MCP tools, prompt and settings, in the app
   app_tests.rs       whole-app headless tests (prompts pressed via AccessKit)
+  activity.rs        the Activity log: what the editor did, one line each;
+                     in memory only, shared by every window
   commands.rs        command registry: id, title, shortcut, availability
   menu.rs            native macOS menu bar (muda) built from the registry
   fuzzy.rs           fuzzy scorer for the command palette (#9)
@@ -164,6 +166,7 @@ src/
     structure.rs     the Structure panel (#68)
     stash.rs         the Commit tool's Stash tab (#65)
     toasts.rs        bottom-right notifications (#15), the bell's list (#68)
+    activity.rs      the floating Activity window: the log, newest first
     status_bar.rs    status bar items (position, indent, branch, tasks) (#14)
     settings_window.rs  Settings window (its own OS window)
 assets/              ackyDevelop.icon (Icon Composer source), PNGs, icon.svg

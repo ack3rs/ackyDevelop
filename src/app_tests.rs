@@ -3075,14 +3075,19 @@ fn the_status_bar_lines_up_with_the_editors_edges() {
             .and_then(|(_, n)| n.bounds())
     };
     let strip = f64::from(crate::theme::TOOL_STRIP_WIDTH);
-    // The lock, last, ends at the right edge: the window is 1200 wide and
-    // the right-hand icons take the strip's width. The branch is before it.
-    let lock = bounds(&h, &|l| l == "Make file read-only").expect("the lock in the status bar");
+    // The Activity icon, last, ends at the right edge: the window is 1200
+    // wide and the right-hand icons take the strip's width. The lock is
+    // before it, and the branch before that. (Its name says whether
+    // anything is unread, and the log is shared by tests running at once.)
+    let activity = bounds(&h, &|l| l.starts_with("Activity") || l == "Hide Activity")
+        .expect("the Activity icon in the status bar");
     assert!(
-        (lock.x1 - (1200.0 - strip)).abs() < 1.0,
+        (activity.x1 - (1200.0 - strip)).abs() < 1.0,
         "ends at {}",
-        lock.x1
+        activity.x1
     );
+    let lock = bounds(&h, &|l| l == "Make file read-only").expect("the lock in the status bar");
+    assert!(lock.x1 < activity.x0);
     let branch = bounds(&h, &|l| l.ends_with(" main")).expect("the branch in the status bar");
     assert!(branch.x1 < lock.x0);
     // The counts start at the left edge, bookmarks first.

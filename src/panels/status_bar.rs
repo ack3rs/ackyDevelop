@@ -25,6 +25,8 @@ pub enum Click {
     Bookmarks,
     /// The lock: make the file read-only or writable (#8).
     ReadOnly,
+    /// Open or close the Activity window.
+    Activity,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -165,6 +167,22 @@ pub fn marker_items(counts: [usize; 3]) -> Vec<Item> {
     .collect()
 }
 
+/// The Activity window's icon, at the far right: dim when all is quiet,
+/// orange or red when something worth a look was logged unseen.
+pub fn activity_item(open: bool) -> Item {
+    let c = theme::c();
+    let (colour, tip) = match crate::activity::unread() {
+        Some(crate::activity::Tone::Error) => (c.red, "Activity: something failed"),
+        Some(crate::activity::Tone::Warning) => (c.orange, "Activity: something to look at"),
+        _ if open => (c.text, "Hide Activity"),
+        _ => (c.text_dim, "Activity"),
+    };
+    Item {
+        colour: Some(colour),
+        ..Item::plain(icon::PULSE, tip).click(Click::Activity)
+    }
+}
+
 /// A green spinner while an AI prompt runs, named by its tip.
 pub fn ai_item(title: &str) -> Item {
     Item {
@@ -284,7 +302,7 @@ fn draw(ui: &mut Ui, item: &Item, clicked: &mut Option<(Click, Rect)>) {
         ui.add(egui::Spinner::new().size(10.0).color(colour));
     }
     let response = response.on_hover_text(&item.tip);
-    if item.icon.is_some() || item.click == Some(Click::ReadOnly) {
+    if item.icon.is_some() || matches!(item.click, Some(Click::ReadOnly | Click::Activity)) {
         // Read out by name, not as the icon's character.
         let tip = item.tip.clone();
         let role = if item.click.is_some() {

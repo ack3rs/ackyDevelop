@@ -1,12 +1,14 @@
 //! Notifications in the bottom-right corner (#15): what a git action did.
 //! Successes fade after a few seconds; failures stay, with git's output,
-//! until closed. Nothing here bounces the Dock icon (Ackers' rule).
+//! until closed. Nothing here bounces the Dock icon (Ackers' rule). Each
+//! toast is also a line in the Activity log.
 
 use std::time::Instant;
 
 use egui::{Align2, Id, Popup, PopupCloseBehavior, RectAlign, RichText, Ui};
 use egui_phosphor::regular as icon;
 
+use crate::activity::{self, Kind};
 use crate::{theme, widgets};
 
 /// How long a success stays, in seconds.
@@ -46,11 +48,30 @@ pub struct Toasts {
 
 impl Toasts {
     pub fn success(&mut self, title: impl Into<String>, body: impl Into<String>) {
-        self.push(title.into(), body.into(), false);
+        self.success_as(Kind::Info, title, body);
     }
 
     pub fn error(&mut self, title: impl Into<String>, body: impl Into<String>) {
-        self.push(title.into(), body.into(), true);
+        self.error_as(Kind::Info, title, body);
+    }
+
+    /// A success, logged in Activity with the icon for `kind`.
+    pub fn success_as(&mut self, kind: Kind, title: impl Into<String>, body: impl Into<String>) {
+        let (title, body) = (title.into(), body.into());
+        activity::note(kind, log_line(&title, &body));
+        self.push(title, body, false);
+    }
+
+    /// A failure, logged in Activity with the icon for `kind`.
+    pub fn error_as(&mut self, kind: Kind, title: impl Into<String>, body: impl Into<String>) {
+        let (title, body) = (title.into(), body.into());
+        activity::error(kind, log_line(&title, &body));
+        self.push(title, body, true);
+    }
+
+    /// A success already logged in Activity, in its own words.
+    pub fn success_unlogged(&mut self, title: impl Into<String>, body: impl Into<String>) {
+        self.push(title.into(), body.into(), false);
     }
 
     pub fn dismiss_title(&mut self, title: &str) {
@@ -244,6 +265,15 @@ impl Toasts {
     }
 }
 
+/// A toast as one line of the Activity log: its title, and its body's
+/// first line when there is one.
+fn log_line(title: &str, body: &str) -> String {
+    match body.lines().map(str::trim).find(|l| !l.is_empty()) {
+        Some(first) => format!("{title}: {first}"),
+        None => title.to_owned(),
+    }
+}
+
 fn ago(secs: u64) -> String {
     match secs / 60 {
         0 => "just now".to_owned(),
@@ -285,6 +315,15 @@ mod tests {
             "{width} {height}"
         );
         assert!(width >= 380.0);
+    }
+
+    #[test]
+    fn toasts_are_logged_in_one_line() {
+        assert_eq!(log_line("Pushed main", ""), "Pushed main");
+        assert_eq!(
+            log_line("Commit failed", "\n  nothing to commit\nmore"),
+            "Commit failed: nothing to commit"
+        );
     }
 
     #[test]
