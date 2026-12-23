@@ -204,7 +204,7 @@ pub(crate) fn user_json(r: &Request) -> Value {
     json!({"language":r.language,"path":r.path,"file_header":r.header,"before_caret":r.before,"after_caret":r.after})
 }
 
-async fn complete(
+pub(crate) async fn complete(
     client: &reqwest::Client,
     provider: &Provider,
     r: &Request,

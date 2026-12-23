@@ -297,7 +297,7 @@ fn code_suggestions() {
         ),
         (
             "server",
-            "[suggestions]\nenabled = true\nprovider = \"local-server\"\n",
+            "[suggestions]\nenabled = true\nprovider = \"chat\"\nendpoint = \"http://localhost:11434/v1\"\ndelay_ms = 200\n",
         ),
     ] {
         let mut editor = Editor::start_with("suggest", FILES, true, settings, |_| {});
