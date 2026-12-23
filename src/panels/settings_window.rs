@@ -226,7 +226,13 @@ pub fn index() -> &'static [Entry] {
                 ..Default::default()
             };
             let mut usage = Default::default();
-            for e in rows(suggestions::groups(&mut s, &mut usage, &mut suggest)) {
+            let mut acceptance = Default::default();
+            for e in rows(suggestions::groups(
+                &mut s,
+                &mut usage,
+                &mut acceptance,
+                &mut suggest,
+            )) {
                 if !entries
                     .iter()
                     .any(|x| x.pane == e.pane && x.label == e.label)
@@ -669,6 +675,7 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
         mcp,
         ai: _,
         suggestion_usage,
+        suggestion_acceptance,
         dismissed: _,
         plugins: _,
         plugin_timeout_secs,
@@ -852,7 +859,12 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
         .unwrap_or(groups.len());
     groups.splice(
         at..at,
-        suggestions::groups(suggestions, suggestion_usage, suggest),
+        suggestions::groups(
+            suggestions,
+            suggestion_usage,
+            suggestion_acceptance,
+            suggest,
+        ),
     );
     groups
 }
@@ -1057,6 +1069,19 @@ fn usage_text(u: &crate::settings::SuggestionUsage) -> String {
         text.push_str(&format!(" · since {}", date(u.since)));
     }
     text
+}
+
+/// "42 of 180 accepted (23%) · 120 dismissed" (#35).
+fn acceptance_text(a: &crate::settings::Acceptance) -> String {
+    match a.rate() {
+        None => "Nothing shown yet".to_owned(),
+        Some(rate) => format!(
+            "{} of {} accepted ({rate}%) · {} dismissed",
+            thousands(a.accepted),
+            thousands(a.shown),
+            thousands(a.dismissed)
+        ),
+    }
 }
 
 fn thousands(n: u64) -> String {

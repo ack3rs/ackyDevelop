@@ -1,8 +1,13 @@
 //! Settings › Code Suggestions: one provider at a time (#20). The picker
 //! splits Local from Cloud; each provider has its own group; the first
 //! switch to a cloud provider asks once.
-use super::{Control, Group, ModelPicker, Pane, Row, check, row, text_field, usage_text};
-use crate::settings::{ProviderKind, Remote, Server, ServerKind, SuggestionUsage, Suggestions};
+use super::{
+    Control, Group, ModelPicker, Pane, Row, acceptance_text, check, row, text_field, usage_text,
+};
+use crate::settings::{
+    Acceptance, ProviderKind, Remote, Server, ServerKind, SuggestionAcceptance, SuggestionUsage,
+    Suggestions,
+};
 use crate::suggestions::apple;
 use crate::suggestions::server::Found;
 use crate::{theme, widgets};
@@ -33,9 +38,11 @@ struct ServerState {
 pub(super) fn groups<'a>(
     s: &'a mut Suggestions,
     usage: &'a mut SuggestionUsage,
+    acceptance: &'a mut SuggestionAcceptance,
     st: &'a mut State,
 ) -> Vec<Group<'a>> {
     let kind = s.provider();
+    let label = s.model_label();
     let sends = s.sends_to();
     let chat_query = query(s, ProviderKind::Chat);
     let fim_query = query(s, ProviderKind::Fim);
@@ -214,6 +221,9 @@ pub(super) fn groups<'a>(
             Some("Apple Intelligence")
         }
     };
+    if let Some(label) = label {
+        rows.push(acceptance_row(acceptance, label));
+    }
     if let Some(title) = title {
         out.push(Group {
             pane: Pane::Suggestions,
@@ -272,6 +282,27 @@ fn model_row<'a>(
         "Model",
         "Best option favours code and fast text models",
         move |ui: &mut Ui| models.show(ui, query, model, empty),
+    )
+}
+
+/// The model in use's acceptance, for search (#35).
+fn acceptance_row(acceptance: &mut SuggestionAcceptance, model: String) -> Row<'_> {
+    row(
+        "Suggestions accepted",
+        "Taken with Tab, out of those shown, counted on this Mac. No code is kept",
+        move |ui: &mut Ui| {
+            let counts = acceptance.models.get(&model).copied().unwrap_or_default();
+            ui.label(widgets::dim(acceptance_text(&counts)))
+                .on_hover_text(&model);
+            widgets::plain(ui);
+            if ui
+                .small_button("Reset")
+                .on_hover_text("Start counting again from zero, for every model")
+                .clicked()
+            {
+                acceptance.reset();
+            }
+        },
     )
 }
 
@@ -1050,6 +1081,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
     let c = theme::c();
     let s = &mut settings.suggestions;
     let usage = &mut settings.suggestion_usage;
+    let acceptance = &mut settings.suggestion_acceptance;
     let st = &mut state.suggest;
     let highlight = &mut state.highlight;
     let kind = s.provider();
@@ -1118,6 +1150,10 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
         }
         Some(cloud) => cloud_section(ui, cloud, s, usage, st, highlight),
     }
+    let label = s.model_label();
+    if label.is_some() || !acceptance.models.is_empty() {
+        acceptance_section(ui, acceptance, label.as_deref(), highlight);
+    }
 
     caption(ui, "WHEN TO ASK");
     let delay_help = match kind {
@@ -1179,6 +1215,85 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
         );
     });
     ui.add_space(24.0);
+}
+
+/// How often each model's suggestions are taken (#35): the one in use
+/// first, then the rest, most shown first.
+fn acceptance_section(
+    ui: &mut Ui,
+    acceptance: &mut SuggestionAcceptance,
+    current: Option<&str>,
+    highlight: &mut Option<Highlight>,
+) {
+    let c = theme::c();
+    let mut models: Vec<(String, Acceptance)> = acceptance
+        .models
+        .iter()
+        .map(|(m, a)| (m.clone(), *a))
+        .collect();
+    models.sort_by_key(|(m, a)| (Some(m.as_str()) != current, std::cmp::Reverse(a.shown)));
+    if let Some(current) = current
+        && !models.iter().any(|(m, _)| m == current)
+    {
+        models.insert(0, (current.to_owned(), Acceptance::default()));
+    }
+    let since = if acceptance.since > 0 {
+        format!(" Since {}.", super::date(acceptance.since))
+    } else {
+        String::new()
+    };
+    caption(ui, "HOW OFTEN THEY'RE TAKEN");
+    card(ui, false, |ui| {
+        let mut rows = Rows::new(highlight);
+        rows.row(
+            ui,
+            "Suggestions accepted",
+            help_rich(&format!(
+                "Taken with Tab, out of those shown. Esc or typing on counts as \
+                 dismissed. Counted on this Mac; no code is kept.{since}"
+            )),
+            120.0,
+            |ui| {
+                if button(ui, "Reset")
+                    .on_hover_text("Start counting again from zero, for every model")
+                    .clicked()
+                {
+                    acceptance.reset();
+                }
+            },
+        );
+        ui.add_space(4.0);
+        for (model, counts) in &models {
+            let in_use = Some(model.as_str()) == current;
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                let name = RichText::new(model).font(mono(12.5));
+                ui.label(if in_use {
+                    name.color(c.text)
+                } else {
+                    name.color(c.text_dim)
+                });
+                if in_use {
+                    ui.label(widgets::dim("in use").small());
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(12.0);
+                    let rate = counts
+                        .rate()
+                        .map_or_else(|| "–".to_owned(), |r| format!("{r}%"));
+                    ui.label(RichText::new(rate).font(mono(13.0)).color(c.text));
+                    ui.label(
+                        widgets::dim(format!(
+                            "{} of {} · {} dismissed",
+                            counts.accepted, counts.shown, counts.dismissed
+                        ))
+                        .small(),
+                    );
+                });
+            });
+            ui.add_space(6.0);
+        }
+    });
 }
 
 fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highlight>) {

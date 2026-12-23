@@ -145,6 +145,16 @@ editor sends, besides the language name:
 
 At about 10 tokens per line of Go, the defaults cost roughly 1,100–1,300
 prompt tokens per request; **Tokens used** shows the real numbers.
+
+**How often they're taken** (#35), on the same page, counts each model's
+suggestions: shown, accepted with Tab, and dismissed with Esc or by typing
+or moving on. A suggestion that goes because you switched tab or window
+counts as shown only. It lists every provider and model you've used, the
+one in use first, with the share accepted, so you can compare them on your
+own code (the benchmark in #21 measures public code). Only the counts are
+kept, in the global `settings.toml` as `[suggestion_acceptance]`, never code
+or text, and they never leave this Mac. **Reset** starts every model from
+zero.
 Settings › Code Suggestions opens by saying what the choice means (always
 shown): local providers keep your code on this Mac; cloud ones send it as
 you type. ackyDevelop makes every effort to keep secrets out of requests

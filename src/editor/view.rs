@@ -1015,7 +1015,7 @@ pub fn show(
                     if view.inline.trigger(&event, now) { continue; }
                     if let Event::Key { key, pressed: true, modifiers, .. } = &event {
                         if *key == Key::Escape && !modifiers.any() {
-                            view.inline.clear();
+                            view.inline.dismiss();
                         }
                         if *key == Key::Tab && !modifiers.any() && view.popup.is_none()
                             && view.inline.accept(core)

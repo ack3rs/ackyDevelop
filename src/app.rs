@@ -3382,6 +3382,11 @@ impl AckyDevelop {
                 .suggestion_usage
                 .add(prompt, completion, requests);
         }
+        // Suggestions shown, accepted and dismissed, per model (#35).
+        let taken = crate::suggestions::take_acceptance();
+        if !taken.is_empty() {
+            self.settings.suggestion_acceptance.add(taken);
+        }
         // Apply and save straight away, so changes show live and survive a restart.
         if self.settings != self.saved_settings {
             theme::apply(&ctx, &self.settings);
