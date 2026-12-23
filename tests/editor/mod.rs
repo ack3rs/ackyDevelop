@@ -203,6 +203,12 @@ impl Editor {
 
     /// Save a picture of the app, at Retina size. Err: this computer has no
     /// graphics to draw it with.
+    /// The wheel over the button labelled `label`, `by` points down.
+    pub fn scroll(&mut self, label: &str, by: f32) {
+        self.ask(json!({"do": "scroll", "label": label, "by": by}))
+            .unwrap();
+    }
+
     pub fn picture(&mut self, to: &Path) -> Result<(), String> {
         self.ask(json!({"do": "shot", "to": to})).map(|_| ())
     }

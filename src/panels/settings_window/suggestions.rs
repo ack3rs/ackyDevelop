@@ -530,17 +530,17 @@ use egui::{
     Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, Sense, Stroke, TextFormat,
 };
 
-const LABEL_SIZE: f32 = 14.0;
-const HELP_SIZE: f32 = 12.0;
+pub(super) const LABEL_SIZE: f32 = 14.0;
+pub(super) const HELP_SIZE: f32 = 12.0;
 /// The space between a row's words and its control.
 const ROW_GAP: f32 = 24.0;
 
 /// Text in the page's monospace face.
-fn mono(size: f32) -> FontId {
+pub(super) fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
 
-fn job(parts: &[(&str, f32, Color32)]) -> LayoutJob {
+pub(super) fn job(parts: &[(&str, f32, Color32)]) -> LayoutJob {
     let mut job = LayoutJob::default();
     for (text, size, colour) in parts {
         job.append(text, 0.0, TextFormat::simple(mono(*size), *colour));
@@ -553,14 +553,14 @@ fn help_text(ui: &mut Ui, text: impl Into<egui::WidgetText>) {
     ui.add(egui::Label::new(text).wrap().selectable(false));
 }
 
-fn help_rich(text: &str) -> RichText {
+pub(super) fn help_rich(text: &str) -> RichText {
     RichText::new(text)
         .font(mono(HELP_SIZE))
         .color(theme::c().text_dim)
 }
 
 /// "MODEL ON THIS MAC": small, spaced capitals above a card.
-fn caption_job(text: &str, colour: Color32) -> LayoutJob {
+pub(super) fn caption_job(text: &str, colour: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
     let mut format = TextFormat::simple(mono(HELP_SIZE), colour);
     format.extra_letter_spacing = 1.0;
@@ -568,14 +568,14 @@ fn caption_job(text: &str, colour: Color32) -> LayoutJob {
     job
 }
 
-fn caption(ui: &mut Ui, text: &str) {
+pub(super) fn caption(ui: &mut Ui, text: &str) {
     ui.add_space(22.0);
     ui.add(egui::Label::new(caption_job(text, theme::c().text_dim)).selectable(false));
     ui.add_space(8.0);
 }
 
 /// A rounded card holding rows (or a list, with `list` padding).
-fn card<R>(ui: &mut Ui, list: bool, add: impl FnOnce(&mut Ui) -> R) -> R {
+pub(super) fn card<R>(ui: &mut Ui, list: bool, add: impl FnOnce(&mut Ui) -> R) -> R {
     let margin = if list {
         Margin::same(8)
     } else {
@@ -594,13 +594,13 @@ fn card<R>(ui: &mut Ui, list: bool, add: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 /// The rows of one card: a hairline between them, and the reveal flash.
-struct Rows<'h> {
+pub(super) struct Rows<'h> {
     first: bool,
     highlight: &'h mut Option<Highlight>,
 }
 
 impl<'h> Rows<'h> {
-    fn new(highlight: &'h mut Option<Highlight>) -> Self {
+    pub(super) fn new(highlight: &'h mut Option<Highlight>) -> Self {
         Self {
             first: true,
             highlight,
@@ -609,7 +609,7 @@ impl<'h> Rows<'h> {
 
     /// One setting: its name and help on the left, the control (in a
     /// `width`-wide column) on the right, centred on the words.
-    fn row(
+    pub(super) fn row(
         &mut self,
         ui: &mut Ui,
         label: &'static str,
@@ -667,7 +667,7 @@ impl<'h> Rows<'h> {
 }
 
 /// Fields as in the design: dark, outlined, rounded.
-fn field_style(ui: &mut Ui) {
+pub(super) fn field_style(ui: &mut Ui) {
     let c = theme::c();
     let edge = Stroke::new(1.0, c.control_edge);
     let v = ui.visuals_mut();
@@ -688,7 +688,7 @@ fn field_style(ui: &mut Ui) {
 }
 
 /// A grey rounded button, as the design's Remove, Refresh and Download.
-fn button(ui: &mut Ui, text: &str) -> egui::Response {
+pub(super) fn button(ui: &mut Ui, text: &str) -> egui::Response {
     let c = theme::c();
     ui.add(
         egui::Button::new(RichText::new(text).font(mono(13.0)).color(c.text))

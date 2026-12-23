@@ -319,10 +319,32 @@ answer = "replace"
     std::thread::sleep(std::time::Duration::from_millis(500));
     editor.picture(&to.join("code-menu-ai.png")).unwrap();
     editor.click("Edit AI Prompts…");
-    editor.wait_for("the page", |s| s.says("Sent for"));
+    editor.wait_for("the page", |s| s.says("WHAT WOULD BE SENT"));
     editor.click("Explain");
     std::thread::sleep(std::time::Duration::from_millis(500));
     editor.picture(&to.join("settings-ai-prompts.png")).unwrap();
+    editor.click("Works on");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    editor
+        .picture(&to.join("settings-ai-prompts-works-on.png"))
+        .unwrap();
+    editor.press("Escape");
+    editor.scroll("Duplicate", 900.0);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    editor
+        .picture(&to.join("settings-ai-prompts-sends.png"))
+        .unwrap();
+    editor.scroll("Works on", -900.0);
+    editor.click("AI Comments");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    editor
+        .picture(&to.join("settings-ai-prompts-builtin.png"))
+        .unwrap();
+    editor.scroll("Duplicate", 900.0);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    editor
+        .picture(&to.join("settings-ai-prompts-builtin-sends.png"))
+        .unwrap();
 }
 
 #[test]

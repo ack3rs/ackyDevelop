@@ -65,16 +65,6 @@ pub enum Reply {
 impl Reply {
     /// The choices Settings offers every prompt.
     pub const CHOICES: [Self; 4] = [Self::Panel, Self::Replace, Self::Insert, Self::Copy];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Panel => "Show it in the AI panel",
-            Self::Replace => "Replace the code it was sent",
-            Self::Insert => "Insert it below",
-            Self::Copy => "Copy it to the clipboard",
-            Self::Comments => "Add comments only",
-        }
-    }
 }
 
 /// A word from settings.toml; one we don't know is the default, so a

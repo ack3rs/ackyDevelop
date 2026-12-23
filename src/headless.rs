@@ -181,6 +181,27 @@ impl Headless {
                     }]);
                 }
             }
+            "scroll" => {
+                // The wheel over a button, `by` points down (for pictures
+                // of a page's lower half).
+                let label = given("label")?;
+                let named = |n: &Node| n.label() == Some(label) || n.value() == Some(label);
+                let found = self.nodes.iter().find(|(_, n)| is_button(n) && named(n));
+                let (_, node) = found.ok_or(format!("There's no “{label}” button"))?;
+                let b = node.bounds().ok_or("The button has no place on screen")?;
+                let at = pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32);
+                let by = ask["by"].as_f64().unwrap_or(400.0) as f32;
+                self.frame(vec![Event::PointerMoved(at)]);
+                for _ in 0..8 {
+                    self.frame(vec![Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -by / 8.0),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                        modifiers: Modifiers::NONE,
+                    }]);
+                }
+            }
             other => return Err(format!("Can't {other}")),
         }
         // What that did shows a frame later.

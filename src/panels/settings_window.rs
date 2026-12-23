@@ -409,6 +409,12 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
         font,
         theme::c().text,
     );
+    if !searching && state.pane == Pane::AiPrompts {
+        let builder = egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::right_to_left(Align::Center));
+        ui.scope_builder(builder, |ui| ai_prompts::new_prompt(ui, state, settings));
+    }
     ui.add_space(design::TITLE_GAP - ui.spacing().item_spacing.y);
 
     egui::ScrollArea::vertical()

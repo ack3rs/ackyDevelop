@@ -2,10 +2,14 @@
 //! and the chosen one's title, prompt, what it's sent and what happens to
 //! its answer.
 
+use super::suggestions::{
+    HELP_SIZE, LABEL_SIZE, Rows, button, caption, caption_job, card, field_style, help_rich, mono,
+};
 use super::*;
 use crate::ai_prompts::{Prompt, Reply, WorksOn, ai_comments};
 use crate::editor::buffer::Buffer;
-use egui::{Frame, Stroke};
+use egui::text::LayoutJob;
+use egui::{Color32, CornerRadius, FontId, Frame, Stroke, TextFormat};
 
 /// The file in front of you, for the "what would be sent" line.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,11 +82,6 @@ pub enum ListOp {
     Move(usize, usize),
     /// Put AI Comments back as it was: in its place, or at the top.
     Reset,
-}
-
-/// AI Comments is missing or changed.
-pub fn needs_reset(list: &[Prompt]) -> bool {
-    !list.contains(&ai_comments())
 }
 
 /// Make the change; the index of the prompt to show after it.
@@ -160,8 +159,12 @@ pub(super) const ENTRIES: [Entry; 4] = [
     },
 ];
 
-/// The list's width, inside its card.
-const LIST_WIDTH: f32 = 270.0;
+/// The list's card, as wide as in the design.
+const LIST_WIDTH: f32 = 300.0;
+/// A prompt's row in the list.
+const ROW_HEIGHT: f32 = 48.0;
+/// The Title and Description fields.
+const FIELD_WIDTH: f32 = 320.0;
 
 /// Whether `p` shows for the search `query`.
 fn matches(p: &Prompt, query: &str) -> bool {
@@ -189,68 +192,270 @@ fn meta(p: &Prompt) -> String {
     format!("{on} · {does}{built_in}")
 }
 
-/// A prompt's tile: its colour from its title, as plugins' are, and what it
-/// works on.
-fn prompt_tile(painter: &egui::Painter, rect: egui::Rect, p: &Prompt) {
+/// "1st", "2nd", "11th".
+fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
+/// Under the chosen prompt's name: whose it is and where it sits in the
+/// menu. `i` is its place in the list.
+fn about(p: &Prompt, i: usize) -> String {
+    let place = format!("{} in the AI menu", ordinal(i + 1));
+    if !p.builtin {
+        format!("Yours · {place}")
+    } else if *p != ai_comments() {
+        format!("{place} · changed from the original")
+    } else {
+        place
+    }
+}
+
+/// A prompt's colour: green for the built-in one, else one from its title,
+/// as plugins' are.
+fn colour(p: &Prompt) -> Color32 {
     let c = theme::c();
-    let colour = if p.builtin {
+    if p.builtin {
         c.green
     } else {
         let badges = c.badges();
         badges[p.title.bytes().map(usize::from).sum::<usize>() % badges.len()]
-    };
+    }
+}
+
+/// A prompt's tile: its colour, and an icon for what it works on.
+fn prompt_tile(painter: &egui::Painter, rect: egui::Rect, p: &Prompt) {
     let glyph = match p.works_on {
         WorksOn::Function => icon::FUNCTION,
         WorksOn::Selection => icon::SELECTION,
         WorksOn::File => icon::FILE_TEXT,
     };
-    crate::panels::plugin_editor::filled_tile(painter, rect, colour, glyph);
+    crate::panels::plugin_editor::filled_tile(painter, rect, colour(p), glyph);
 }
 
-/// The list, in the Plugins list's look: search, the prompts as rows (drag
-/// one to reorder), and New, Duplicate, Delete and More below.
-fn prompt_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Prompt], op: &mut Option<ListOp>) {
-    use crate::panels::plugin_editor::{Labelled, group_header, list_row};
-    let c = theme::c();
-    widgets::search_field(
-        ui,
-        &mut state.ai_query,
-        "Search prompts",
-        ui.available_width(),
+/// `text` on one line in the page's face, cut with "…" to fit `width`.
+fn one_line(
+    painter: &egui::Painter,
+    text: &str,
+    size: f32,
+    colour: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), mono(size), colour);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(10.0));
+    painter.layout_job(job)
+}
+
+/// An icon then words, for a button or hint.
+fn icon_job(glyph: &str, glyph_colour: Color32, text: &str, colour: Color32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.append(
+        glyph,
+        0.0,
+        TextFormat::simple(FontId::new(13.0, theme::icons()), glyph_colour),
     );
-    ui.add_space(6.0);
-    group_header(ui, "Yours", "settings.toml", list.len(), false);
+    job.append(text, 0.0, TextFormat::simple(mono(13.0), colour));
+    job
+}
+
+/// "+ New Prompt", at the right of the page's title.
+pub(super) fn new_prompt(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
+    use crate::panels::plugin_editor::Labelled;
+    let c = theme::c();
+    let clicked = ui
+        .add(
+            egui::Button::new(icon_job(icon::PLUS, c.accent, "  New Prompt", c.text))
+                .fill(c.control)
+                .corner_radius(crate::design::CONTROL_RADIUS as u8)
+                .min_size(vec2(0.0, 28.0)),
+        )
+        .labelled("New Prompt")
+        .clicked();
+    if clicked {
+        state.ai_selected = apply(&mut settings.ai.prompts, ListOp::New);
+        state.ai_query.clear();
+    }
+}
+
+/// A prompt in the list: its tile, title and what it does, and a handle
+/// on yours to show they can be dragged.
+fn prompt_row(ui: &mut Ui, sense: Sense, selected: bool, p: &Prompt) -> egui::Response {
+    let c = theme::c();
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), sense);
+    let painter = ui.painter();
+    let fill = if selected {
+        c.accent_fill
+    } else if response.hovered() {
+        c.hover_bg
+    } else {
+        Color32::TRANSPARENT
+    };
+    painter.rect_filled(rect, CornerRadius::same(7), fill);
+    let tile = egui::Rect::from_min_size(rect.left_center() + vec2(12.0, -15.0), vec2(30.0, 30.0));
+    prompt_tile(painter, tile, p);
+    let handle = !p.builtin;
+    if handle {
+        painter.text(
+            rect.right_center() - vec2(12.0, 0.0),
+            egui::Align2::RIGHT_CENTER,
+            icon::DOTS_SIX_VERTICAL,
+            FontId::new(14.0, theme::icons()),
+            c.text_dim,
+        );
+    }
+    let x = tile.right() + 12.0;
+    let width = rect.right() - x - if handle { 34.0 } else { 12.0 };
+    let title = if p.title.trim().is_empty() {
+        "Untitled"
+    } else {
+        p.title.as_str()
+    };
+    let name = one_line(painter, title, LABEL_SIZE, c.text, width);
+    let what = one_line(painter, &meta_short(p), HELP_SIZE, c.text_dim, width);
+    let top = rect.center().y - (name.size().y + what.size().y + 3.0) / 2.0;
+    let name_height = name.size().y;
+    painter.galley(egui::pos2(x, top), name, c.text);
+    painter.galley(egui::pos2(x, top + name_height + 3.0), what, c.text_dim);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, title));
+    response
+}
+
+/// The list's grey line: the group already says which is built in.
+fn meta_short(p: &Prompt) -> String {
+    meta(p).trim_end_matches(" · built in").to_owned()
+}
+
+/// "BUILT IN", "YOURS settings.toml": a group's caption in the list.
+fn group_caption(ui: &mut Ui, name: &str, file: &str) {
+    ui.add_space(14.0);
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.add(egui::Label::new(caption_job(name, theme::c().text_dim)).selectable(false));
+        if !file.is_empty() {
+            ui.add(egui::Label::new(help_rich(file).size(11.0)).selectable(false));
+        }
+    });
+    ui.add_space(4.0);
+}
+
+/// The search field, dark and outlined, a magnifier in its hint.
+fn search(ui: &mut Ui, query: &mut String) {
+    let c = theme::c();
+    ui.scope(|ui| {
+        field_style(ui);
+        ui.add(
+            egui::TextEdit::singleline(query)
+                .hint_text(icon_job(
+                    icon::MAGNIFYING_GLASS,
+                    c.text_dim,
+                    "  Search prompts",
+                    c.text_dim,
+                ))
+                .font(mono(13.0))
+                .margin(vec2(10.0, 7.0))
+                .desired_width(ui.available_width()),
+        );
+    });
+}
+
+/// The list: search, then the built-in prompt and yours as rows. Drag a
+/// row to change the menu's order.
+fn prompt_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Prompt], op: &mut Option<ListOp>) {
+    use crate::panels::plugin_editor::Labelled;
+    let c = theme::c();
+    search(ui, &mut state.ai_query);
     let searching = !state.ai_query.trim().is_empty();
+    // Drag to reorder, but not while searching: the rows in between are
+    // hidden. The row takes clicks and drags itself.
+    let sense = if searching {
+        Sense::click()
+    } else {
+        Sense::click_and_drag()
+    };
     let mut shown = 0;
+    let has_builtin = list.iter().any(|p| p.builtin);
+    if has_builtin || !searching {
+        group_caption(ui, "BUILT IN", "");
+    }
+    rows(ui, state, list, sense, true, &mut shown, op);
+    if !has_builtin && !searching {
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            if ui
+                .link(RichText::new("Bring back AI Comments").font(mono(HELP_SIZE)))
+                .labelled("Bring back AI Comments")
+                .clicked()
+            {
+                *op = Some(ListOp::Reset);
+            }
+        });
+        ui.add_space(4.0);
+    }
+    group_caption(ui, "YOURS", "settings.toml");
+    let before = shown;
+    rows(ui, state, list, sense, false, &mut shown, op);
+    let note = |ui: &mut Ui, text: &str| {
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            ui.add(egui::Label::new(help_rich(text)).wrap().selectable(false));
+        });
+        ui.add_space(6.0);
+    };
+    if searching && shown == 0 {
+        note(ui, "No prompts match your search");
+    } else if !searching && shown == before {
+        note(ui, "None yet: New Prompt adds one");
+    }
+    ui.add_space(10.0);
+    let y = ui.cursor().top();
+    ui.painter()
+        .hline(ui.max_rect().x_range(), y, Stroke::new(1.0, c.hairline));
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.add(egui::Label::new(help_rich("Drag to reorder")).selectable(false));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_space(12.0);
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let link = |ui: &mut Ui, text: &str| {
+                ui.link(RichText::new(text).font(mono(HELP_SIZE)).color(c.accent))
+                    .clicked()
+            };
+            if link(ui, "Reload") {
+                state.requests.push(Request::Reload);
+            }
+            if link(ui, "Open file") {
+                state.requests.push(Request::EditFile);
+            }
+        });
+    });
+    ui.add_space(4.0);
+}
+
+/// The rows of one group: the built-in prompt or yours.
+fn rows(
+    ui: &mut Ui,
+    state: &mut SettingsUi,
+    list: &[Prompt],
+    sense: Sense,
+    builtin: bool,
+    shown: &mut usize,
+    op: &mut Option<ListOp>,
+) {
+    let searching = !state.ai_query.trim().is_empty();
     for (i, p) in list.iter().enumerate() {
-        if !matches(p, &state.ai_query) {
+        if p.builtin != builtin || !matches(p, &state.ai_query) {
             continue;
         }
-        shown += 1;
-        let selected = state.ai_selected == i;
-        let title = if p.title.trim().is_empty() {
-            "Untitled"
-        } else {
-            p.title.as_str()
-        };
-        let ink = if selected { c.text } else { c.label };
-        // Drag to reorder, but not while searching: the rows in between
-        // are hidden. The row takes clicks and drags itself: a drag area
-        // laid over it would take its clicks.
-        let sense = if searching {
-            Sense::click()
-        } else {
-            Sense::click_and_drag()
-        };
-        let row = list_row(
-            ui,
-            sense,
-            selected,
-            title,
-            &meta(p),
-            ink,
-            |painter, rect| prompt_tile(painter, rect, p),
-        );
+        *shown += 1;
+        let row = prompt_row(ui, sense, state.ai_selected == i, p);
         if !searching {
             row.dnd_set_drag_payload(i);
             if let Some(from) = row.dnd_release_payload::<usize>()
@@ -259,234 +464,658 @@ fn prompt_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Prompt], op: &mut Op
                 *op = Some(ListOp::Move(*from, i));
             }
         }
-        let clicked = row.clicked();
-        if clicked {
+        if row.clicked() {
             state.ai_selected = i;
         }
     }
-    if list.is_empty() {
-        ui.label(widgets::dim("No prompts: the AI menu offers only Edit AI Prompts…").small());
-    } else if shown == 0 {
-        ui.label(widgets::dim("No prompts match your search").small());
-    }
-    ui.add_space(8.0);
-    let y = ui.cursor().top();
-    ui.painter().hline(
-        ui.max_rect().x_range().expand(10.0),
-        y,
-        Stroke::new(1.0, c.hairline),
-    );
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        let any = state.ai_selected < list.len();
-        if ui
-            .button(icon::PLUS)
-            .labelled("New prompt")
-            .on_hover_text("New prompt")
-            .clicked()
-        {
-            *op = Some(ListOp::New);
-            state.ai_query.clear();
-        }
-        if ui
-            .add_enabled(
-                any,
-                egui::Button::new(icon::COPY).frame_when_inactive(false),
-            )
-            .labelled("Duplicate")
-            .on_hover_text("Duplicate")
-            .clicked()
-        {
-            *op = Some(ListOp::Duplicate(state.ai_selected));
-            state.ai_query.clear();
-        }
-        if ui
-            .add_enabled(
-                any,
-                egui::Button::new(icon::TRASH).frame_when_inactive(false),
-            )
-            .labelled("Delete")
-            .on_hover_text("Delete")
-            .clicked()
-        {
-            *op = Some(ListOp::Delete(state.ai_selected));
-        }
-        let more = ui.menu_button(icon::DOTS_THREE, |ui| {
-            if ui
-                .add_enabled(needs_reset(list), egui::Button::new("Reset AI Comments"))
-                .on_disabled_hover_text("AI Comments is as it came")
-                .clicked()
-            {
-                *op = Some(ListOp::Reset);
-                ui.close();
-            }
-            if ui.button("Open settings.toml").clicked() {
-                state.requests.push(Request::EditFile);
-                ui.close();
-            }
-        });
-        more.response.labelled("More").on_hover_text("More");
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let noun = if list.len() == 1 { "prompt" } else { "prompts" };
-            ui.label(widgets::dim(format!("{} {noun}", list.len())).small());
-        });
-    });
 }
 
-fn card() -> Frame {
+/// A note in a tinted box, as the design's green ones.
+fn note(ui: &mut Ui, glyph: &str, colour: Color32, text: &str) {
     let c = theme::c();
     Frame::new()
-        .fill(c.group_bg)
-        .stroke(Stroke::new(1.0, c.hairline))
-        .corner_radius(12)
-        .inner_margin(Margin::same(14))
-}
-
-fn heading(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).small().strong().color(theme::c().label));
+        .fill(theme::mix(c.island_bg, colour, 0.12))
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.label(RichText::new(glyph).size(16.0).color(colour));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(text)
+                            .font(mono(13.0))
+                            .color(theme::mix(colour, c.text, 0.5)),
+                    )
+                    .wrap()
+                    .selectable(false),
+                );
+            });
+        });
 }
 
 pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
+    let c = theme::c();
     ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-    help(
-        ui,
-        "Each prompt is an item in the editor's right-click AI menu, in this order. They use the model set in Code Suggestions.",
-    );
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let words = |text: &str, colour| RichText::new(text).font(mono(13.0)).color(colour);
+        ui.label(words(
+            "Each prompt is an item in the editor's right-click ",
+            c.text_dim,
+        ));
+        ui.label(words("AI", c.text));
+        ui.label(words(
+            " menu, in this order. They use the model set in ",
+            c.text_dim,
+        ));
+        if ui.link(words("Code Suggestions", c.accent)).clicked() {
+            state.pane = Pane::Suggestions;
+        }
+        ui.label(words(".", c.text_dim));
+    });
     ui.add_space(8.0);
+    note(
+        ui,
+        icon::SHIELD_CHECK,
+        c.green,
+        "Never sent, whatever a prompt asks for: .env and other secret files, and code that sets a key or password.",
+    );
+    ui.add_space(16.0);
     let list = &mut settings.ai.prompts;
     let mut op = None;
     let total = ui.available_width();
     ui.horizontal_top(|ui| {
-        card().inner_margin(Margin::same(10)).show(ui, |ui| {
-            ui.vertical(|ui| {
-                ui.set_width(LIST_WIDTH);
-                prompt_list(ui, state, list, &mut op);
-            });
+        ui.spacing_mut().item_spacing.x = 20.0;
+        ui.vertical(|ui| {
+            ui.set_width(LIST_WIDTH);
+            card(ui, true, |ui| prompt_list(ui, state, list, &mut op));
         });
         if let Some(i) = Some(state.ai_selected).filter(|i| *i < list.len()) {
-            card().show(ui, |ui| {
-                ui.vertical(|ui| {
-                    // The list's card, the gap, both cards' margins and the scroll bar.
-                    ui.set_width((total - LIST_WIDTH - 20.0 - 28.0 - 12.0 - 16.0).max(320.0));
-                    form(
-                        ui,
-                        &mut list[i],
-                        state.ai_preview.as_ref(),
-                        &mut state.ai_sent,
-                    );
-                });
+            ui.vertical(|ui| {
+                // Less the list, the gap and the scroll bar.
+                ui.set_width((total - LIST_WIDTH - 20.0 - 16.0).max(360.0));
+                editor(ui, list, i, state, &mut op);
             });
         }
     });
     if let Some(op) = op {
         state.ai_selected = apply(list, op);
     }
-    ui.add_space(12.0);
-    card().show(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(icon::SHIELD_CHECK).color(theme::c().green));
-            ui.label(RichText::new("Never sent:").color(theme::c().green));
-            ui.label(widgets::dim(
-                ".env and other secret files, and code that sets a key or password, whatever a prompt asks for. Prompts are kept in settings.toml as [[ai.prompts]].",
-            ));
-            if ui.link("Open").clicked() {
-                state.requests.push(Request::EditFile);
-            }
-            if ui.button("Reload").clicked() {
-                state.requests.push(Request::Reload);
-            }
-        });
-    });
+    ui.add_space(24.0);
 }
 
-/// The chosen prompt.
-fn form(
-    ui: &mut Ui,
-    p: &mut Prompt,
-    preview: Option<&Preview>,
-    cache: &mut Option<(u64, Prompt, String)>,
-) {
-    let full = ui.available_width();
-    heading(ui, "TITLE");
-    ui.add(egui::TextEdit::singleline(&mut p.title).desired_width(full));
-    heading(ui, "DESCRIPTION · shown on hover");
-    ui.add(egui::TextEdit::singleline(&mut p.description).desired_width(full));
-    ui.add_space(6.0);
-    heading(ui, "PROMPT");
-    ui.add(
-        egui::TextEdit::multiline(&mut p.prompt)
-            .desired_rows(5)
-            .desired_width(full),
-    );
-    ui.add_space(6.0);
-    heading(ui, "WORKS ON");
+/// A caption with something on its right, as PROMPT's character count.
+fn caption_with(ui: &mut Ui, text: &str, right: &str) {
+    ui.add_space(22.0);
     ui.horizontal(|ui| {
-        for w in WorksOn::ALL {
-            if ui.selectable_label(p.works_on == w, w.label()).clicked() {
-                p.works_on = w;
-            }
-        }
+        ui.add(egui::Label::new(caption_job(text, theme::c().text_dim)).selectable(false));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add(egui::Label::new(help_rich(right)).selectable(false));
+        });
     });
-    if p.reply() != Reply::Comments {
-        ui.add_space(6.0);
-        heading(ui, "ALSO SEND");
-        let whole = p.whole_file || p.works_on == WorksOn::File;
-        let count = |ui: &mut Ui, label: &str, value: &mut Option<u32>, default: u32| {
+    ui.add_space(8.0);
+}
+
+/// The chosen prompt: its name and buttons, then what it is, says, sends
+/// and does.
+fn editor(
+    ui: &mut Ui,
+    list: &mut [Prompt],
+    i: usize,
+    state: &mut SettingsUi,
+    op: &mut Option<ListOp>,
+) {
+    let c = theme::c();
+    let p = &mut list[i];
+    // The heading: tile, name, whose it is and where it sits; its buttons
+    // beside it, or under it where the column is narrow.
+    let changed = p.builtin && *p != ai_comments();
+    let inline = ui.available_width() >= 600.0;
+    let mut buttons = |ui: &mut Ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let delete = ui.add(
+            egui::Button::new(RichText::new("Delete").font(mono(13.0)).color(c.red))
+                .fill(c.control)
+                .corner_radius(crate::design::CONTROL_RADIUS as u8)
+                .min_size(vec2(0.0, 28.0)),
+        );
+        if delete.clicked() {
+            *op = Some(ListOp::Delete(i));
+        }
+        if changed && button(ui, "Restore Original").clicked() {
+            *op = Some(ListOp::Reset);
+        }
+        if button(ui, "Duplicate").clicked() {
+            *op = Some(ListOp::Duplicate(i));
+            state.ai_query.clear();
+        }
+    };
+    let heading = |ui: &mut Ui, p: &Prompt| {
+        ui.spacing_mut().item_spacing.x = 14.0;
+        let (tile, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
+        prompt_tile(ui.painter(), tile, p);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
             ui.horizontal(|ui| {
-                let mut on = value.is_some();
-                if ui
-                    .add_enabled(!whole, egui::Checkbox::new(&mut on, label))
-                    .changed()
-                {
-                    *value = on.then_some(value.unwrap_or(default));
-                }
-                if let Some(n) = value {
-                    ui.add_enabled(
-                        !whole,
-                        egui::DragValue::new(n).range(1..=500).suffix(" lines"),
+                ui.spacing_mut().item_spacing.x = 9.0;
+                if p.builtin {
+                    // Drawn first from the right, so a long name gives way.
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 9.0;
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&p.title).font(mono(16.0)).color(c.text),
+                            )
+                            .truncate()
+                            .selectable(false),
+                        );
+                        Frame::new()
+                            .fill(theme::mix(c.group_bg, c.green, 0.18))
+                            .corner_radius(5)
+                            .inner_margin(Margin::symmetric(8, 2))
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(caption_job("BUILT IN", c.green))
+                                        .selectable(false),
+                                );
+                            });
+                    });
+                } else {
+                    let title = if p.title.trim().is_empty() {
+                        "Untitled"
+                    } else {
+                        p.title.as_str()
+                    };
+                    ui.add(
+                        egui::Label::new(RichText::new(title).font(mono(16.0)).color(c.text))
+                            .truncate()
+                            .selectable(false),
                     );
                 }
             });
-        };
-        count(ui, "Lines before it", &mut p.before, 20);
-        count(ui, "Lines after it", &mut p.after, 10);
-        ui.add_enabled(
-            !whole,
-            egui::Checkbox::new(&mut p.imports, "The file's imports"),
-        );
-        ui.add_enabled(
-            p.works_on != WorksOn::File,
-            egui::Checkbox::new(
-                &mut p.whole_file,
-                "The whole file · replaces lines before and after",
-            ),
-        );
-        ui.add_space(6.0);
-        heading(ui, "THE ANSWER");
-        for r in Reply::CHOICES {
-            ui.radio_value(&mut p.answer, r, r.label());
-        }
-        help(ui, "Replace and Insert can be undone with ⌘Z.");
-    } else {
-        ui.add_space(6.0);
-        heading(ui, "THE ANSWER");
-        help(
-            ui,
-            "AI Comments keeps its own check: it only adds comment lines, and changes no code.",
-        );
-    }
-    ui.add_space(8.0);
-    Frame::new()
-        .fill(theme::c().window_bg)
-        .corner_radius(8)
-        .inner_margin(Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                ui.label(widgets::dim("Sent for"));
-                ui.label(cached_sent_for(cache, p, preview));
+            ui.add(
+                egui::Label::new(help_rich(&about(p, i)))
+                    .truncate()
+                    .selectable(false),
+            );
+        });
+    };
+    if inline {
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                buttons(ui);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| heading(ui, p));
             });
         });
+    } else {
+        ui.horizontal(|ui| heading(ui, p));
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.add_space(54.0);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                // Left to right here: Duplicate first.
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if button(ui, "Duplicate").clicked() {
+                    *op = Some(ListOp::Duplicate(i));
+                    state.ai_query.clear();
+                }
+                if changed && button(ui, "Restore Original").clicked() {
+                    *op = Some(ListOp::Reset);
+                }
+                let delete = ui.add(
+                    egui::Button::new(RichText::new("Delete").font(mono(13.0)).color(c.red))
+                        .fill(c.control)
+                        .corner_radius(crate::design::CONTROL_RADIUS as u8)
+                        .min_size(vec2(0.0, 28.0)),
+                );
+                if delete.clicked() {
+                    *op = Some(ListOp::Delete(i));
+                }
+            });
+        });
+    }
+
+    caption(ui, "MENU ITEM");
+    card(ui, false, |ui| {
+        let mut rows = Rows::new(&mut state.highlight);
+        let field = |ui: &mut Ui, text: &mut String, hint: &str| {
+            ui.add(
+                egui::TextEdit::singleline(text)
+                    .hint_text(hint)
+                    .font(mono(13.0))
+                    .margin(vec2(10.0, 7.0))
+                    .desired_width(FIELD_WIDTH),
+            );
+        };
+        rows.row(
+            ui,
+            "Title",
+            help_rich("What the menu shows"),
+            FIELD_WIDTH,
+            |ui| field(ui, &mut p.title, ""),
+        );
+        rows.row(
+            ui,
+            "Description",
+            help_rich("Shown when you rest the pointer on it"),
+            FIELD_WIDTH,
+            |ui| field(ui, &mut p.description, "What it does, in a line"),
+        );
+    });
+
+    let count = p.prompt.chars().count();
+    let noun = if count == 1 {
+        "character"
+    } else {
+        "characters"
+    };
+    caption_with(ui, "PROMPT", &format!("{count} {noun}"));
+    card(ui, false, |ui| {
+        ui.add_space(12.0);
+        ui.scope(|ui| {
+            field_style(ui);
+            ui.add(
+                egui::TextEdit::multiline(&mut p.prompt)
+                    .font(mono(13.0))
+                    .margin(vec2(12.0, 10.0))
+                    .desired_rows(7)
+                    .desired_width(ui.available_width()),
+            );
+        });
+        ui.add_space(8.0);
+        ui.add(
+            egui::Label::new(help_rich(
+                "The code it works on goes with it as JSON: the language, the file's path and the code.",
+            ))
+            .wrap()
+            .selectable(false),
+        );
+        ui.add_space(12.0);
+    });
+
+    if p.reply() == Reply::Comments {
+        caption(ui, "WHAT IT SENDS AND DOES");
+        card(ui, false, |ui| {
+            let mut rows = Rows::new(&mut state.highlight);
+            let fixed = |text: &'static str| {
+                move |ui: &mut Ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(text).font(mono(13.0)).color(c.label))
+                            .selectable(false),
+                    );
+                }
+            };
+            rows.row(
+                ui,
+                "Works on",
+                help_rich(works_on_help(p.works_on)),
+                200.0,
+                fixed(p.works_on.label()),
+            );
+            rows.row(
+                ui,
+                "The answer",
+                help_rich("Replaces the function, then ⌘Z undoes it"),
+                200.0,
+                fixed("Replace"),
+            );
+        });
+        ui.add_space(12.0);
+        note(
+            ui,
+            icon::LOCK,
+            c.green,
+            "Checked before it lands: if the answer changes any line of code rather than only adding comments, nothing is replaced.",
+        );
+    } else {
+        caption(ui, "WHAT IT SENDS");
+        card(ui, false, |ui| sends(ui, p));
+        caption(ui, "WHAT HAPPENS TO THE ANSWER");
+        answers(ui, &mut p.answer);
+        ui.add_space(8.0);
+        ui.add(
+            egui::Label::new(help_rich("Replace and Insert can be undone with ⌘Z."))
+                .selectable(false),
+        );
+    }
+
+    caption(ui, "WHAT WOULD BE SENT");
+    let line = cached_sent_for(&mut state.ai_sent, p, state.ai_preview.as_ref());
+    let shown = Frame::new()
+        .inner_margin(Margin::symmetric(16, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.label(RichText::new(icon::INFO).size(16.0).color(c.accent));
+                ui.add(
+                    egui::Label::new(RichText::new(line).font(mono(13.0)).color(c.text_dim)).wrap(),
+                );
+            });
+        });
+    dashed_outline(ui, shown.response.rect, c.control_edge);
+}
+
+/// A dashed edge round `rect`.
+fn dashed_outline(ui: &Ui, rect: egui::Rect, colour: Color32) {
+    let r = rect.shrink(0.5);
+    let corners = [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+        r.left_top(),
+    ];
+    ui.painter().extend(egui::Shape::dashed_line(
+        &corners,
+        Stroke::new(1.0, colour),
+        4.0,
+        3.0,
+    ));
+}
+
+fn works_on_help(w: WorksOn) -> &'static str {
+    match w {
+        WorksOn::Function => "The function the caret is in",
+        WorksOn::Selection => "The text you have selected",
+        WorksOn::File => "Everything in the file",
+    }
+}
+
+/// What it works on, as the sentence says it.
+fn works_on_words(w: WorksOn) -> &'static str {
+    match w {
+        WorksOn::Function => "the function at the click",
+        WorksOn::Selection => "the selection",
+        WorksOn::File => "the whole file",
+    }
+}
+
+/// A rounded chip in the sentence: outlined and tinted when on. Read out
+/// as `name`, pressed or not.
+fn chip(
+    ui: &mut Ui,
+    text: &str,
+    on: bool,
+    enabled: bool,
+    sense: Sense,
+    name: &str,
+) -> egui::Response {
+    let c = theme::c();
+    let ink = if !enabled {
+        c.text_dim.gamma_multiply(0.6)
+    } else if on {
+        c.text
+    } else {
+        c.label
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), mono(13.0), ink);
+    let size = vec2(galley.size().x + 22.0, 26.0);
+    let sense = if enabled { sense } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let fill = if on && enabled {
+        c.accent_fill
+    } else if enabled && response.hovered() {
+        c.hover_bg
+    } else {
+        Color32::TRANSPARENT
+    };
+    let edge = if on && enabled {
+        c.accent
+    } else {
+        c.control_edge
+    };
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(13),
+        fill,
+        Stroke::new(1.0, edge),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, name));
+    response
+}
+
+/// A word of the sentence.
+fn word(ui: &mut Ui, text: &str, size: f32) {
+    ui.add(
+        egui::Label::new(RichText::new(text).font(mono(size)).color(theme::c().label))
+            .selectable(false),
+    );
+}
+
+/// "Send [the function at the click ▾] with [lines before] [lines after]
+/// [its imports]", and "Or [the whole file] instead".
+fn sends(ui: &mut Ui, p: &mut Prompt) {
+    ui.add_space(12.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(7.0, 8.0);
+        word(ui, "Send", LABEL_SIZE);
+        works_on_chip(ui, p);
+        if p.works_on == WorksOn::File {
+            return;
+        }
+        word(ui, "with", LABEL_SIZE);
+        let around = !p.whole_file;
+        lines_chip(ui, &mut p.before, 20, "lines before", around);
+        lines_chip(ui, &mut p.after, 10, "lines after", around);
+        let imports = chip(
+            ui,
+            "its imports",
+            p.imports,
+            around,
+            Sense::click(),
+            "its imports",
+        )
+        .on_hover_text("So the answer uses what the file already has");
+        if imports.clicked() {
+            p.imports = !p.imports;
+        }
+    });
+    ui.add_space(8.0);
+    if p.works_on == WorksOn::File {
+        ui.add(
+            egui::Label::new(help_rich("The whole file has all the context it needs."))
+                .selectable(false),
+        );
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(7.0, 8.0);
+            word(ui, "Or send", HELP_SIZE);
+            let whole = chip(
+                ui,
+                "the whole file",
+                p.whole_file,
+                true,
+                Sense::click(),
+                "the whole file",
+            )
+            .on_hover_text("In place of the lines before and after it, and its imports");
+            if whole.clicked() {
+                p.whole_file = !p.whole_file;
+            }
+            word(ui, "instead.", HELP_SIZE);
+        });
+    }
+    ui.add_space(12.0);
+}
+
+/// The first chip: what it works on, chosen from a menu.
+fn works_on_chip(ui: &mut Ui, p: &mut Prompt) {
+    let c = theme::c();
+    let text = format!("{}  {}", works_on_words(p.works_on), " ");
+    let response = chip(ui, &text, true, true, Sense::click(), "Works on");
+    // The caret, drawn in the icon face over the space left for it.
+    ui.painter().text(
+        response.rect.right_center() - vec2(12.0, 0.0),
+        egui::Align2::RIGHT_CENTER,
+        icon::CARET_DOWN,
+        FontId::new(11.0, theme::icons()),
+        c.text,
+    );
+    let response = response.on_hover_text(works_on_help(p.works_on));
+    egui::Popup::menu(&response)
+        .frame(widgets::popup_frame())
+        .width(260.0)
+        .show(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for w in WorksOn::ALL {
+                if option(ui, works_on_words(w), works_on_help(w), p.works_on == w).clicked() {
+                    p.works_on = w;
+                    ui.close();
+                }
+            }
+        });
+}
+
+/// A choice in the Works on menu: the words and a grey line.
+fn option(ui: &mut Ui, text: &str, help: &str, selected: bool) -> egui::Response {
+    let c = theme::c();
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+    let fill = if selected {
+        c.accent_fill
+    } else if response.hovered() {
+        c.hover_bg
+    } else {
+        Color32::TRANSPARENT
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(6), fill);
+    painter.text(
+        rect.left_top() + vec2(12.0, 7.0),
+        egui::Align2::LEFT_TOP,
+        text,
+        mono(13.0),
+        c.text,
+    );
+    painter.text(
+        rect.left_top() + vec2(12.0, 25.0),
+        egui::Align2::LEFT_TOP,
+        help,
+        mono(HELP_SIZE),
+        c.text_dim,
+    );
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, text));
+    response
+}
+
+/// "20 lines before": click to send them or not; drag sideways for more
+/// or fewer.
+fn lines_chip(ui: &mut Ui, value: &mut Option<u32>, default: u32, name: &str, enabled: bool) {
+    let text = match value {
+        Some(n) => format!("{n} {name}"),
+        None => name.to_owned(),
+    };
+    let response = chip(
+        ui,
+        &text,
+        value.is_some(),
+        enabled,
+        Sense::click_and_drag(),
+        name,
+    );
+    if let Some(n) = value
+        && response.dragged()
+    {
+        // Six points a line, kept across frames so slow drags count.
+        let steps = ui.data_mut(|d| {
+            let moved = d.get_temp_mut_or_default::<f32>(response.id);
+            *moved += response.drag_delta().x;
+            let steps = (*moved / 6.0).trunc();
+            *moved -= steps * 6.0;
+            steps
+        });
+        *n = (*n as f32 + steps).clamp(1.0, 500.0) as u32;
+    }
+    let hover = if value.is_some() {
+        "Drag sideways for more or fewer lines; click to leave them out"
+    } else if name == "lines before" {
+        "The code just above it, for context"
+    } else {
+        "The code just below it"
+    };
+    if response.on_hover_text(hover).clicked() {
+        *value = match value {
+            Some(_) => None,
+            None => Some(default),
+        };
+    }
+}
+
+/// What happens to the answer: four tiles, one chosen; two by two when
+/// there isn't room for four across.
+fn answers(ui: &mut Ui, answer: &mut Reply) {
+    let c = theme::c();
+    let gap = 10.0;
+    let across = if ui.available_width() >= 560.0 { 4 } else { 2 };
+    let width = ((ui.available_width() - gap * (across - 1) as f32) / across as f32).floor();
+    let about = |r: Reply| match r {
+        Reply::Panel => ("AI panel", "Shown beside the code; nothing changes"),
+        Reply::Replace => ("Replace", "Swaps the code it was sent"),
+        Reply::Insert => ("Insert below", "Added under the code it was sent"),
+        _ => ("Copy", "Put on the clipboard"),
+    };
+    let help_job =
+        |text: &str| LayoutJob::simple(text.to_owned(), mono(HELP_SIZE), c.text_dim, width - 28.0);
+    // Every tile as tall as the tallest.
+    let tallest = Reply::CHOICES
+        .iter()
+        .map(|r| ui.painter().layout_job(help_job(about(*r).1)).size().y)
+        .fold(0.0, f32::max);
+    let height = 56.0 + tallest + 14.0;
+    for row in Reply::CHOICES.chunks(across) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for &r in row {
+                let (title, help) = about(r);
+                let on = *answer == r;
+                let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+                let fill = if on {
+                    c.accent_fill
+                } else if response.hovered() {
+                    c.hover_bg
+                } else {
+                    c.group_bg
+                };
+                let edge = if on { c.accent } else { c.control_edge };
+                let painter = ui.painter();
+                painter.rect(
+                    rect,
+                    CornerRadius::same(10),
+                    fill,
+                    Stroke::new(1.0, edge),
+                    egui::StrokeKind::Inside,
+                );
+                let dot = rect.left_top() + vec2(19.0, 19.0);
+                painter.circle_stroke(dot, 5.0, Stroke::new(2.0, edge));
+                if on {
+                    painter.circle_filled(dot, 2.5, c.accent);
+                }
+                painter.text(
+                    rect.left_top() + vec2(14.0, 32.0),
+                    egui::Align2::LEFT_TOP,
+                    title,
+                    mono(LABEL_SIZE),
+                    c.text,
+                );
+                let galley = painter.layout_job(help_job(help));
+                painter.galley(rect.left_top() + vec2(14.0, 56.0), galley, c.text_dim);
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, on, title)
+                });
+                if response.clicked() {
+                    *answer = r;
+                }
+            }
+        });
+        ui.add_space(gap);
+    }
 }
 
 #[cfg(test)]
@@ -566,15 +1195,15 @@ mod tests {
         let mut list = vec![ai_comments(), Prompt::default()];
         apply(&mut list, ListOp::Delete(0));
         assert_eq!(list.len(), 1);
-        assert!(needs_reset(&list));
+        assert!(!list.contains(&ai_comments()));
         let selected = apply(&mut list, ListOp::Reset);
         assert_eq!(selected, 0);
         assert_eq!(list[0], ai_comments());
         assert_eq!(list.len(), 2);
-        assert!(!needs_reset(&list));
+        assert!(list.contains(&ai_comments()));
         // A changed AI Comments is put back as it was, in place.
         list[0].title = "Comments".into();
-        assert!(needs_reset(&list));
+        assert!(!list.contains(&ai_comments()));
         apply(&mut list, ListOp::Reset);
         assert_eq!(list[0], ai_comments());
         assert_eq!(list.len(), 2);

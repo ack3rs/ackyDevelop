@@ -7900,29 +7900,66 @@ fn the_ai_prompts_page_reads_the_file_only_when_it_changes() {
 }
 
 #[test]
-fn the_ai_prompts_list_works_like_the_plugins_list() {
-    let mut h = Harness::with_files("ai-list", &[("add.go", COMMENT_ME)]);
+fn the_ai_prompts_page_follows_the_design() {
+    use crate::ai_prompts::{Reply, WorksOn, ai_comments};
+    let mut h = Harness::with_files("ai-design", &[("add.go", COMMENT_ME)]);
     h.app.settings_ui.open = true;
     h.app
         .settings_ui
         .show_pane(settings_window::Pane::AiPrompts);
     h.frame(vec![]);
     h.frame(vec![]);
-    assert!(h.has_label_text("1 prompt"), "the count, bottom right");
+    // What's never sent leads the page; the list names the menu's order.
+    assert!(h.has_text(
+        "Never sent, whatever a prompt asks for: .env and other secret files, and code that sets a key or password."
+    ));
+    assert!(h.has_text("BUILT IN"));
+    assert!(h.has_text("YOURS"));
     assert!(h.has_button("AI Comments"), "a row per prompt");
-    // The toolbar: icon buttons, read out by name.
-    h.click("New prompt");
+    assert!(h.has_text("1st in the AI menu"));
+
+    // New Prompt in the header; Duplicate and Delete beside the name.
+    h.click("New Prompt");
     assert_eq!(h.app.settings.ai.prompts.len(), 2);
-    assert!(h.has_label_text("2 prompts"));
+    assert!(
+        h.has_text("Yours · 2nd in the AI menu"),
+        "the new one is chosen"
+    );
     h.click("Duplicate");
     assert_eq!(h.app.settings.ai.prompts.len(), 3);
     h.click("Delete");
     assert_eq!(h.app.settings.ai.prompts.len(), 2);
-    // Reset is under More once AI Comments has gone.
+
+    // What it sends, as one sentence of chips.
+    h.click("Works on");
+    h.click("the selection");
+    assert_eq!(h.app.settings.ai.prompts[1].works_on, WorksOn::Selection);
+    h.click("its imports");
+    assert!(h.app.settings.ai.prompts[1].imports);
+    h.click("lines before");
+    assert_eq!(h.app.settings.ai.prompts[1].before, Some(20));
+    h.click("lines before");
+    assert_eq!(
+        h.app.settings.ai.prompts[1].before, None,
+        "a second click turns it off"
+    );
+    h.click("the whole file");
+    assert!(h.app.settings.ai.prompts[1].whole_file);
+
+    // What happens to the answer: one of four tiles.
+    h.click("Replace");
+    assert_eq!(h.app.settings.ai.prompts[1].answer, Reply::Replace);
+
+    // A changed AI Comments can be restored; a deleted one brought back.
     h.click("AI Comments");
+    h.app.settings.ai.prompts[0].description = "Mine".into();
+    h.frame(vec![]);
+    assert!(h.has_text("1st in the AI menu · changed from the original"));
+    h.click("Restore Original");
+    assert_eq!(h.app.settings.ai.prompts[0], ai_comments());
     h.click("Delete");
-    h.click("More");
-    h.click("Reset AI Comments");
+    assert!(!h.app.settings.ai.prompts.iter().any(|p| p.builtin));
+    h.click("Bring back AI Comments");
     assert!(h.app.settings.ai.prompts.iter().any(|p| p.builtin));
 }
 
