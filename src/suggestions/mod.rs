@@ -169,6 +169,27 @@ pub fn take_usage() -> (u64, u64, u64) {
     )
 }
 
+/// Suggestions shown, accepted and dismissed since the app last collected
+/// them, per model (#35).
+static ACCEPTANCE: std::sync::Mutex<
+    std::collections::BTreeMap<String, crate::settings::Acceptance>,
+> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// The counts since the last call, per model.
+pub fn take_acceptance() -> std::collections::BTreeMap<String, crate::settings::Acceptance> {
+    ACCEPTANCE
+        .lock()
+        .map(|mut a| std::mem::take(&mut *a))
+        .unwrap_or_default()
+}
+
+/// Count one suggestion event for `model`.
+pub(crate) fn tally(model: &str, n: crate::settings::Acceptance) {
+    if let Ok(mut a) = ACCEPTANCE.lock() {
+        a.entry(model.to_owned()).or_default().add(n);
+    }
+}
+
 /// Count one reply's tokens, as its provider reported them.
 pub(crate) fn count(prompt: u64, completion: u64) {
     use std::sync::atomic::Ordering::Relaxed;

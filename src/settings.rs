@@ -42,6 +42,8 @@ pub struct Settings {
     /// Tokens code suggestions have used (kept apart from `suggestions`,
     /// whose changes restart the request service).
     pub suggestion_usage: SuggestionUsage,
+    /// How often suggestions were taken, per provider and model (#35).
+    pub suggestion_acceptance: SuggestionAcceptance,
     /// Notices closed with their ×, by id ("suggestions-warning").
     pub dismissed: Vec<String>,
     /// Your own plugins (#40); a project's are in its `.acky/plugins.toml`.
@@ -70,6 +72,7 @@ impl Default for Settings {
             palette: PaletteHistory::default(),
             git: Git::default(),
             suggestion_usage: SuggestionUsage::default(),
+            suggestion_acceptance: SuggestionAcceptance::default(),
             dismissed: Vec::new(),
             plugins: Vec::new(),
             plugin_timeout_secs: 30,
@@ -147,6 +150,57 @@ impl SuggestionUsage {
         self.prompt_tokens += prompt;
         self.completion_tokens += completion;
         self.requests += requests;
+    }
+
+    /// Back to zero, counting from now.
+    pub fn reset(&mut self) {
+        *self = Self {
+            since: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+            ..Self::default()
+        };
+    }
+}
+
+/// One model's suggestions (#35): shown, taken with Tab, and turned down
+/// with Esc or by typing on. Counts only, never code. A suggestion that
+/// goes because you switched tab or window is in `shown` alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Acceptance {
+    pub shown: u64,
+    pub accepted: u64,
+    pub dismissed: u64,
+}
+
+impl Acceptance {
+    pub fn add(&mut self, other: Acceptance) {
+        self.shown += other.shown;
+        self.accepted += other.accepted;
+        self.dismissed += other.dismissed;
+    }
+
+    /// Accepted out of shown, as a whole percentage; None before any.
+    pub fn rate(&self) -> Option<u64> {
+        (self.shown > 0).then(|| (self.accepted * 100 + self.shown / 2) / self.shown)
+    }
+}
+
+/// [`Acceptance`] per model, keyed by [`Suggestions::model_label`], since
+/// `since` (Unix seconds; 0 = never reset). Kept on this Mac only.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SuggestionAcceptance {
+    pub models: BTreeMap<String, Acceptance>,
+    pub since: u64,
+}
+
+impl SuggestionAcceptance {
+    pub fn add(&mut self, counts: BTreeMap<String, Acceptance>) {
+        for (model, n) in counts {
+            self.models.entry(model).or_default().add(n);
+        }
     }
 
     /// Back to zero, counting from now.
@@ -392,6 +446,37 @@ impl Suggestions {
             }
             _ => None,
         }
+    }
+    /// The provider and model in use, as suggestions are counted (#35):
+    /// "Anthropic · claude-haiku-5-5". None before a provider is chosen.
+    pub fn model_label(&self) -> Option<String> {
+        let kind = self.provider()?;
+        let model = match kind {
+            ProviderKind::Local if self.local.model == "custom" => {
+                std::path::Path::new(self.local.custom_path.trim())
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            }
+            ProviderKind::Local => crate::suggestions::catalog::find(&self.local.model)
+                .map_or_else(|| self.local.model.clone(), |p| p.title.to_owned()),
+            ProviderKind::Apple => String::new(),
+            ProviderKind::LocalServer => self.server.model.clone(),
+            ProviderKind::Chat => self.model.clone(),
+            ProviderKind::Fim => self.fim.model.clone(),
+            ProviderKind::Anthropic => crate::suggestions::anthropic::model(&self.anthropic).into(),
+            ProviderKind::Google => self.google.model.clone(),
+        };
+        let provider = match kind {
+            ProviderKind::LocalServer => self.server.kind.title(),
+            _ => kind.title(),
+        };
+        let model = model.trim();
+        Some(if model.is_empty() {
+            provider.to_owned()
+        } else {
+            format!("{provider} · {model}")
+        })
     }
     /// Where code goes, for a cloud provider: "api.anthropic.com".
     pub fn sends_to(&self) -> Option<String> {
@@ -1253,5 +1338,59 @@ mod tests {
             s.themes.contains_key(DEFAULT_THEME),
             "Default can't be deleted"
         );
+    }
+
+    #[test]
+    fn acceptance_adds_up_rounds_and_resets() {
+        let mut all = SuggestionAcceptance::default();
+        let one = |shown, accepted, dismissed| Acceptance {
+            shown,
+            accepted,
+            dismissed,
+        };
+        all.add([("A · m".to_owned(), one(3, 1, 2))].into());
+        all.add(
+            [
+                ("A · m".to_owned(), one(3, 1, 1)),
+                ("B".to_owned(), one(1, 0, 0)),
+            ]
+            .into(),
+        );
+        assert_eq!(all.models["A · m"], one(6, 2, 3));
+        assert_eq!(all.models["A · m"].rate(), Some(33));
+        assert_eq!(one(3, 2, 0).rate(), Some(67), "rounded");
+        assert_eq!(Acceptance::default().rate(), None);
+
+        let settings = Settings {
+            suggestion_acceptance: all.clone(),
+            ..Settings::default()
+        };
+        let back = Settings::from_toml(&toml::to_string_pretty(&settings).unwrap()).unwrap();
+        assert_eq!(back.suggestion_acceptance, all, "kept in settings.toml");
+
+        all.reset();
+        assert!(all.models.is_empty() && all.since > 0);
+    }
+
+    #[test]
+    fn model_labels_name_the_provider_and_model() {
+        let mut s = Suggestions::default();
+        assert_eq!(s.model_label(), None, "nothing chosen");
+        s.provider = Some(ProviderKind::Anthropic);
+        assert_eq!(
+            s.model_label().as_deref(),
+            Some("Anthropic · claude-haiku-5-5"),
+            "Anthropic's default model when none is set"
+        );
+        s.provider = Some(ProviderKind::LocalServer);
+        s.server.kind = ServerKind::LmStudio;
+        s.server.model = " qwen ".into();
+        assert_eq!(s.model_label().as_deref(), Some("LM Studio · qwen"));
+        s.provider = Some(ProviderKind::Apple);
+        assert_eq!(s.model_label().as_deref(), Some("Apple Intelligence"));
+        s.provider = Some(ProviderKind::Local);
+        s.local.model = "custom".into();
+        s.local.custom_path = "/models/mine.gguf".into();
+        assert_eq!(s.model_label().as_deref(), Some("On this Mac · mine.gguf"));
     }
 }

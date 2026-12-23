@@ -1,7 +1,7 @@
 //! Per-tab debounce, cancellation and stale-response checks for ghost text.
 use super::EditorCore;
 use crate::{
-    settings::Suggestions,
+    settings::{Acceptance, Suggestions},
     suggestions::{Key, Request, Service},
 };
 
@@ -16,6 +16,11 @@ pub struct State {
     pub text: Option<String>,
     pub error: Option<String>,
     reported_error: Option<String>,
+    /// The model whose suggestion is showing, to count what happens to it (#35).
+    shown_from: Option<String>,
+    /// Everything this tab has counted, for tests.
+    #[cfg(test)]
+    counted: Acceptance,
 }
 impl State {
     pub fn configure(&mut self, config: &Suggestions) {
@@ -31,6 +36,32 @@ impl State {
     /// The settings in use (off for files never sent).
     pub fn config(&self) -> &Suggestions {
         &self.config
+    }
+
+    /// Count `n` for the model that made the suggestion on show.
+    fn tally(&mut self, n: Acceptance) {
+        if let Some(model) = &self.shown_from {
+            crate::suggestions::tally(model, n);
+            #[cfg(test)]
+            self.counted.add(n);
+        }
+    }
+
+    /// Esc, or typing on: a suggestion showing was turned down.
+    pub fn dismiss(&mut self) {
+        if self.text.is_some() {
+            self.tally(Acceptance {
+                dismissed: 1,
+                ..Acceptance::default()
+            });
+        }
+        self.clear();
+    }
+
+    /// What this tab has counted (tests).
+    #[cfg(test)]
+    pub fn counted(&self) -> Acceptance {
+        self.counted
     }
 
     pub fn clear(&mut self) {
@@ -60,7 +91,8 @@ impl State {
         let changed = self.key != Some(key);
         let edited = self.key.is_some_and(|old| old.version != key.version);
         if changed {
-            self.clear();
+            // Typing or moving on past a suggestion turns it down.
+            self.dismiss();
             self.key = Some(key);
             if edited && self.config.automatic {
                 self.due = Some(now + f64::from(self.config.delay_ms.min(10_000)) / 1000.0);
@@ -111,7 +143,8 @@ impl State {
                 }));
             }
         }
-        if let Some(service) = &self.service {
+        // Out while its replies are read, so counting can borrow `self`.
+        if let Some(service) = self.service.take() {
             while let Ok(reply) = service.replies.try_recv() {
                 if self.requested && reply.key == key {
                     self.requested = false;
@@ -120,6 +153,13 @@ impl State {
                             let (before, after) = line_around(core, key.caret);
                             let text = fit(&text, &before, &after);
                             self.text = (!text.trim().is_empty()).then_some(text);
+                            if self.text.is_some() {
+                                self.shown_from = self.config.model_label();
+                                self.tally(Acceptance {
+                                    shown: 1,
+                                    ..Acceptance::default()
+                                });
+                            }
                             self.error = None;
                             self.reported_error = None;
                         }
@@ -127,6 +167,7 @@ impl State {
                     }
                 }
             }
+            self.service = Some(service);
         }
     }
     pub fn trigger(&mut self, event: &egui::Event, now: f64) -> bool {
@@ -180,6 +221,10 @@ impl State {
         let Some(text) = self.text.take() else {
             return false;
         };
+        self.tally(Acceptance {
+            accepted: 1,
+            ..Acceptance::default()
+        });
         self.clear();
         let at = core.primary().head;
         core.replace_ranges(&[(at..at, text)], Some(0));
@@ -397,7 +442,7 @@ mod tests {
         view::{self, ViewState},
     };
     use egui::{Event, Key, Modifiers};
-    fn frame(
+    pub(super) fn frame(
         ctx: &egui::Context,
         core: &mut EditorCore,
         state: &mut ViewState,
@@ -478,8 +523,22 @@ mod tests {
         server.join().unwrap();
         assert_eq!(state.inline.text.as_deref(), Some("suggested()"));
         assert_eq!(core.text(), "α tail");
+        assert_eq!(
+            state.inline.shown_from.as_deref(),
+            Some("OpenAI-compatible (chat) · fixture-model")
+        );
+        assert_eq!(state.inline.counted().shown, 1);
         frame(&ctx, &mut core, &mut state, 3., vec![key(Key::Tab)]);
         assert_eq!(core.text(), "α suggested()tail");
+        assert_eq!(
+            state.inline.counted(),
+            Acceptance {
+                shown: 1,
+                accepted: 1,
+                dismissed: 0
+            },
+            "accepting isn't also a dismissal when the text changes"
+        );
         core.undo();
         assert_eq!(core.text(), "α tail");
         assert_eq!(core.primary().head, 2);
@@ -713,6 +772,67 @@ mod tests {
             ..Default::default()
         });
         assert!(state.text.is_none());
+    }
+}
+
+#[cfg(test)]
+mod acceptance_tests {
+    use super::*;
+    use crate::editor::view::ViewState;
+
+    /// A tab showing `text`, made by model "m", at the caret.
+    fn showing(core: &EditorCore, text: &str) -> State {
+        State {
+            key: Some(Key {
+                version: core.buffer.version(),
+                caret: core.primary().head,
+            }),
+            text: Some(text.into()),
+            shown_from: Some("m".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn esc_dismisses_and_switching_away_counts_neither() {
+        let core = EditorCore::new("x", Default::default());
+        let mut state = showing(&core, "y");
+        state.dismiss();
+        assert_eq!(state.counted().dismissed, 1);
+        state.dismiss();
+        assert_eq!(state.counted().dismissed, 1, "nothing was showing");
+
+        let mut state = showing(&core, "y");
+        state.clear();
+        assert_eq!(state.counted(), Acceptance::default());
+    }
+
+    #[test]
+    fn tab_accepts() {
+        let mut core = EditorCore::new("x", Default::default());
+        let mut state = showing(&core, "y");
+        assert!(state.accept(&mut core));
+        assert_eq!(state.counted().accepted, 1);
+        assert_eq!(state.counted().dismissed, 0);
+    }
+
+    #[test]
+    fn typing_on_dismisses() {
+        let ctx = egui::Context::default();
+        let mut core = EditorCore::new("x", Default::default());
+        let mut view = ViewState::default();
+        // A first frame focuses the editor and settles its key.
+        super::tests::frame(&ctx, &mut core, &mut view, 0., vec![]);
+        view.inline = showing(&core, "y");
+        super::tests::frame(
+            &ctx,
+            &mut core,
+            &mut view,
+            0.1,
+            vec![egui::Event::Text("z".into())],
+        );
+        assert!(view.inline.text.is_none());
+        assert_eq!(view.inline.counted().dismissed, 1);
     }
 }
 

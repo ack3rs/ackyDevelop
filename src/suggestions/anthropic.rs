@@ -16,7 +16,7 @@ fn base(remote: &Remote) -> String {
     }
 }
 
-fn model(remote: &Remote) -> &str {
+pub(crate) fn model(remote: &Remote) -> &str {
     let m = remote.model.trim();
     if m.is_empty() { DEFAULT_MODEL } else { m }
 }
