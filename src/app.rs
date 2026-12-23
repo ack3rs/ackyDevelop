@@ -1506,7 +1506,17 @@ impl Workspace {
                     index.forget(from);
                 }
             }
-            Operation::Remove { path, .. } => {
+            Operation::Remove { path, permanent } => {
+                self.editor.deleted_here(path);
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                activity::note(
+                    Kind::Info,
+                    if *permanent {
+                        format!("Deleted {name}")
+                    } else {
+                        format!("Moved {name} to the Trash")
+                    },
+                );
                 self.bookmarks.index.change_paths(path, None);
                 if let Ok(mut index) = self.index.shared.write() {
                     index.forget(path);

@@ -899,6 +899,34 @@ fn project_delete_requires_confirmation_and_save_recreates() {
 }
 
 #[test]
+fn deleting_an_open_file_here_is_not_called_outside() {
+    let mut h = Harness::with_files(
+        "project-delete-log",
+        &[("standard-delete-log.yml", "name: shop\n")],
+    );
+    let path = h.dir.join("standard-delete-log.yml");
+    h.ws().editor.open(&path);
+    h.frame(vec![]);
+    h.tree_menu("standard-delete-log.yml");
+    h.click("Delete Permanently…");
+    h.click("Delete Permanently");
+    assert!(!path.exists());
+    // A later disk check (on focus, or every two seconds) is quiet too.
+    h.ws().editor.check_disk();
+    let lines: Vec<String> = crate::activity::newest_first()
+        .into_iter()
+        .map(|e| e.text)
+        .filter(|t| t.contains("standard-delete-log.yml"))
+        .collect();
+    assert_eq!(lines, ["Deleted standard-delete-log.yml"], "{lines:?}");
+    // The tab stays, saying so: ⌘S puts it back.
+    assert_eq!(
+        h.ws().editor.active_doc().unwrap().external,
+        Some(External::Deleted)
+    );
+}
+
+#[test]
 fn project_copy_and_cut_handle_name_collisions() {
     let mut h = Harness::with_files("project-copy", &[("dest/main.go", "existing")]);
     h.tree_menu("main.go");
