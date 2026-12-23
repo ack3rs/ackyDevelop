@@ -3633,6 +3633,10 @@ fn show_workspace(
             if std::mem::take(&mut ws.editor.edit_prompts) {
                 actions.push(Action::AiPromptsSettings);
             }
+            if std::mem::take(&mut ws.editor.edit_plugins) {
+                actions.push(Action::PluginEditor);
+            }
+            actions.extend(ws.editor.run_plugin.take().map(Action::RunPlugin));
             match status_bar::show(ui, &items) {
                 Some((status_bar::Click::GoToLine, _)) => {
                     actions.push(Action::Command(Cmd::GoToLine));
@@ -3681,6 +3685,10 @@ fn show_workspace(
             let plugins = ws.plugin_rows(settings);
             let picked = tool_strip::show_right(ui, &plugins);
             actions.extend(picked.map(Action::RunPlugin));
+            // The same list for the editor's Right-click › Plugins.
+            if ws.editor.plugin_menu != plugins {
+                ws.editor.plugin_menu = plugins;
+            }
         });
 
     // Rounded outer corners of the pane block (#31).

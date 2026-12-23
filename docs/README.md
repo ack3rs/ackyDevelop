@@ -838,7 +838,10 @@ does. Plugins find what Homebrew installs (`/opt/homebrew/bin`,
 `/usr/local/bin`) even when ackyDevelop was opened from the Dock.
 
 **Run one** from the **⋮** menu at the top right, the command palette
-(⇧⌘P, by name; "Plugin" rows), or its shortcut. Switch on **Tool strip button** to have a button for it,
+(⇧⌘P, by name; "Plugin" rows), its shortcut, or by right-clicking the
+text: **Plugins** lists them all, runs a selection plugin on what you've
+selected (or, with **Insert output**, at the caret), and greys out file
+plugins, which work on the whole file; **Plugin Editor…** is at its foot. Switch on **Tool strip button** to have a button for it,
 in its colour, in the right-hand strip as well; if there are more than fit,
 scroll them. One that can't run now is greyed out and says why
 ("Select some text first", "Only for *.go").
