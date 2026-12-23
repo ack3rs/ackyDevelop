@@ -1114,11 +1114,11 @@ html.js .swish:focus-within .ticks li {
               <p class="label-row"><svg class="icon" aria-hidden="true"><use href="#i-warning"></use></svg><span class="mono caption-3">YAML and Helm</span></p>
             </div>
             <h3 class="heading-3">Read the error. Preview the fix.</h3>
-            <p class="body-3">A YAML file is checked a moment after you stop typing, and every YAML file in the project is checked in the background too. Problems are underlined and explained in plain English, and where there is a sure fix, Fix… shows the lines before and after so you can apply it as one undo step. Helm charts and other YAML with Go template actions are understood.</p>
+            <p class="body-3">A YAML file is checked a moment after you stop typing, and every YAML file in the project is checked in the background too. Problems are underlined and explained in plain English, and where there is a sure fix, Fix… shows the lines before and after so you can apply it as one undo step. Helm charts and other YAML with Go template actions are understood, and coloured too: keys, values, numbers and each {{ … }} action in their own colours.</p>
             <p class="code-strip mono caption-4">Fix… (⌥↩): add the missing ':'</p>
             <ul class="ticks">
               <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Checks every YAML file in the project, not only the open ones</span></li>
-              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Understands Helm charts and other YAML with Go template actions</span></li>
+              <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Understands and colours Helm charts and other YAML with Go template actions</span></li>
               <li><svg class="icon-sm" aria-hidden="true"><use href="#i-check"></use></svg><span class="body-3">Shows each fix before it is applied, and one undo reverses it</span></li>
             </ul>
           </div>
@@ -1210,11 +1210,19 @@ html.js .swish:focus-within .ticks li {
         </li>
         <li>
           <h3 class="title-2">Editing</h3>
-          <p class="body-6">Multiple cursors, comment, duplicate, indent and outdent lines, optional wrapping and nesting guides, and breadcrumbs that list each folder on the path.</p>
+          <p class="body-6">Multiple cursors, comment, duplicate, indent and outdent lines, optional wrapping and nesting guides.</p>
+        </li>
+        <li>
+          <h3 class="title-2">Breadcrumbs</h3>
+          <p class="body-6">The open file's path under the title bar; click a folder to list it and open what's beside.</p>
         </li>
         <li>
           <h3 class="title-2">Git</h3>
           <p class="body-6">Gutter markers with one click rollback, side by side diffs, blame, a commit graph you can filter, branches, worktrees, and a conflict resolver showing theirs, result and yours.</p>
+        </li>
+        <li>
+          <h3 class="title-2">Activity</h3>
+          <p class="body-6">One log of what the editor did: saves, reloads, plugins, git, AI and MCP calls. Nothing pops up in a corner; a failure opens the log and it closes again by itself.</p>
         </li>
         <li>
           <h3 class="title-2">AI tools</h3>
