@@ -174,7 +174,10 @@ fn work(
                 if loaded.take().is_some() {
                     g.unload();
                     cache.clear();
-                    eprintln!("suggestions: unloaded the local model after idling");
+                    crate::activity::note(
+                        crate::activity::Kind::Ai,
+                        "Code suggestions: unloaded the local model after idling",
+                    );
                 }
                 continue;
             }
@@ -200,9 +203,12 @@ fn work(
                 let _ = answer.send(Err(e));
                 continue;
             }
-            eprintln!(
-                "suggestions: loaded the local model in {} ms",
-                started.elapsed().as_millis()
+            crate::activity::note(
+                crate::activity::Kind::Ai,
+                format!(
+                    "Code suggestions: loaded the local model in {} ms",
+                    started.elapsed().as_millis()
+                ),
             );
             loaded = Some(job.model.clone());
         }
@@ -283,10 +289,13 @@ mod llama {
         static BACKEND: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
         BACKEND
             .get_or_init(|| {
-                let mut b =
-                    LlamaBackend::init().map_err(|e| format!("Couldn't start llama.cpp: {e}"))?;
-                b.void_logs();
-                Ok(b)
+                // Nothing on the console: llama.cpp and ggml (its Metal set-up
+                // lists every kernel it compiles) both log, through separate
+                // hooks. Switched off before it starts, as starting logs too.
+                llama_cpp_2::send_logs_to_tracing(
+                    llama_cpp_2::LogOptions::default().with_logs_enabled(false),
+                );
+                LlamaBackend::init().map_err(|e| format!("Couldn't start llama.cpp: {e}"))
             })
             .as_ref()
             .map_err(Clone::clone)
@@ -596,6 +605,11 @@ mod tests {
         )
         .unwrap();
         eprintln!("{text:?} in {} ms", started.elapsed().as_millis());
+        // Said in Activity, not on the console.
+        assert!(crate::activity::newest_first().iter().any(|e| {
+            e.text
+                .starts_with("Code suggestions: loaded the local model in")
+        }));
         h.shutdown();
         assert!(
             text.starts_with("ln(") || text.starts_with("f("),
