@@ -1036,6 +1036,8 @@ fn switches(ui: &mut Ui, plugin: &mut Plugin) {
              the caret (or replaces what's selected)",
         )
         .on_disabled_hover_text("Only plugins that work on the selection insert");
+    });
+    field(ui, "", |ui| {
         widgets::switch(ui, &mut plugin.pinned, "Tool strip button", c.cyan)
             .on_hover_text("A button for it at the right of the window");
     });
