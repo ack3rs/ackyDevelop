@@ -142,7 +142,8 @@ pub fn remote() -> Result<crate::settings::Remote, String> {
 const SYSTEM_PROMPT: &str = "You complete code at the caret, marked <CURSOR>. Reply with only \
 the characters to type at <CURSOR> so the line is finished: continue exactly where the text \
 before <CURSOR> stops, even in the middle of a word or a call, and don't repeat anything \
-that's already there. One line at most. No explanation, no code fences.
+that's already there. When the code needs it, finish the statement or block over a few lines, \
+indented as the file is. No explanation, no code fences.
 
 Example. Input:
 x = max(<CURSOR>)
@@ -157,9 +158,9 @@ print(i)";
 
 /// One suggestion from Apple's model.
 ///
-/// Streamed, and read only to the end of the first line: `fm serve`
+/// Streamed, and read only to its first few lines (#24): `fm serve`
 /// ignores `max_tokens`, and the model often writes many lines (seconds
-/// each) when only one is shown. Hanging up stops the rest being written.
+/// each) when only a few are shown. Hanging up stops the rest being written.
 pub async fn complete(client: &reqwest::Client, r: &super::Request) -> Result<String, String> {
     let remote = remote()?;
     let url = super::chat::endpoint(&remote.endpoint)?;
@@ -181,7 +182,7 @@ pub async fn complete(client: &reqwest::Client, r: &super::Request) -> Result<St
             response.status().as_u16()
         ));
     }
-    let mut lines = FirstLine::default();
+    let mut lines = Lines::default();
     while let Some(chunk) = response
         .chunk()
         .await
@@ -199,17 +200,20 @@ pub async fn complete(client: &reqwest::Client, r: &super::Request) -> Result<St
     ))
 }
 
-/// A streamed chat answer, read until its first line is whole.
+/// Lines of Apple's answer waited for (#24): the model writes slowly.
+const APPLE_LINES: usize = 6;
+
+/// A streamed chat answer, read until its first few lines are whole.
 #[derive(Default)]
-struct FirstLine {
+struct Lines {
     /// Bytes of an event not yet ended by a newline.
     pending: String,
     /// The answer so far.
     text: String,
 }
 
-impl FirstLine {
-    /// Take more of the stream; true once the first line is whole, the
+impl Lines {
+    /// Take more of the stream; true once its first lines are whole, the
     /// answer is done, or it's longer than any suggestion shown.
     fn feed(&mut self, data: &str) -> bool {
         self.pending.push_str(data);
@@ -238,7 +242,7 @@ impl FirstLine {
                 return true;
             }
         }
-        self.text.trim_start().contains('\n') || self.text.len() > 300
+        self.text.trim_start().matches('\n').count() >= APPLE_LINES || self.text.len() > 2000
     }
 }
 
@@ -508,8 +512,8 @@ mod tests {
     }
 
     #[test]
-    fn a_streamed_answer_is_read_to_the_end_of_its_first_line() {
-        let mut lines = FirstLine::default();
+    fn a_streamed_answer_is_read_to_the_end_of_its_first_lines() {
+        let mut lines = Lines::default();
         let role = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n";
         assert!(!lines.feed(role));
         // Events can arrive split anywhere.
@@ -517,13 +521,17 @@ mod tests {
         let (a, b) = first.split_at(9);
         assert!(!lines.feed(a));
         assert!(!lines.feed(b));
-        assert!(lines.feed(&event("+= n\n\treturn total\n}")));
-        assert_eq!(lines.text, "total += n\n\treturn total\n}");
+        assert!(
+            !lines.feed(&event("+= n\n\treturn total\n}")),
+            "a few lines go on"
+        );
+        assert!(lines.feed(&event("\n\nfunc b() {\n\tx()\n")));
+        assert!(lines.text.starts_with("total += n\n\treturn total\n}"));
     }
 
     #[test]
     fn leading_blank_lines_do_not_end_it_but_done_does() {
-        let mut lines = FirstLine::default();
+        let mut lines = Lines::default();
         assert!(!lines.feed(&event("\n\n  ")));
         assert!(!lines.feed(&event("x")));
         assert!(lines.feed("data: [DONE]\n\n"));
@@ -532,15 +540,15 @@ mod tests {
 
     #[test]
     fn a_long_line_stops_at_the_limit() {
-        let mut lines = FirstLine::default();
-        assert!(lines.feed(&event(&"a".repeat(400))));
+        let mut lines = Lines::default();
+        assert!(lines.feed(&event(&"a".repeat(2100))));
     }
 
     /// The model would write a whole function here; only its first line
     /// is waited for. Needs a Mac with Apple Intelligence.
     #[test]
     #[ignore]
-    fn a_long_answer_comes_back_after_its_first_line() {
+    fn a_long_answer_comes_back_after_its_first_lines() {
         use crate::settings::{ProviderKind, Suggestions};
         let _one_at_a_time = REAL_FM.lock().unwrap_or_else(|e| e.into_inner());
         let mut config = Suggestions::default();

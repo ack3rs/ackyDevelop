@@ -226,10 +226,6 @@ fn work(
                 break;
             };
             cache.push(token);
-            if let Some(end) = piece.iter().position(|b| *b == b'\n') {
-                bytes.extend_from_slice(&piece[..end]);
-                break;
-            }
             bytes.extend_from_slice(&piece);
         }
         let reply = if cancelled {
@@ -470,8 +466,8 @@ mod tests {
             ..Default::default()
         };
         let h = Handle::new(Box::new(fake.clone()), Duration::from_secs(60));
-        assert_eq!(answer(&h, job("func main() {\n\tfm")).unwrap(), "x()");
-        assert_eq!(answer(&h, job("func main() {\n\tfmt")).unwrap(), "x()");
+        assert_eq!(answer(&h, job("func main() {\n\tfm")).unwrap(), "x()\n");
+        assert_eq!(answer(&h, job("func main() {\n\tfmt")).unwrap(), "x()\n");
         let evals = fake.evals.lock().unwrap().clone();
         assert_eq!(evals.len(), 2);
         assert_eq!(evals[0].0, 0, "nothing cached at first");
@@ -507,13 +503,16 @@ mod tests {
     }
 
     #[test]
-    fn it_stops_at_the_end_of_the_line_or_64_tokens() {
+    fn it_goes_on_past_the_line_to_64_tokens() {
         let fake = Fake {
             output: "Println(\"hi\")\n\treturn".into(),
             ..Default::default()
         };
         let h = Handle::new(Box::new(fake.clone()), Duration::from_secs(60));
-        assert_eq!(answer(&h, job("fmt.")).unwrap(), "Println(\"hi\")");
+        assert_eq!(
+            answer(&h, job("fmt.")).unwrap(),
+            "Println(\"hi\")\n\treturn"
+        );
         let long = Fake {
             output: "b".repeat(100),
             ..Default::default()

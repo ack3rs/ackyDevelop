@@ -1070,6 +1070,14 @@ pub fn show(
 
             let gutter_w = gutter_width(core);
             let rows = core.layout.len(&core.buffer);
+            // A suggestion of several lines (#24) moves the rows below it.
+            let ghost = if view.popup.is_none() && view.preedit.is_none() && focused {
+                view.inline.text.clone()
+            } else {
+                None
+            };
+            let caret_row = core.layout.row_index(&core.buffer, core.primary());
+            let shift = super::inline::Shift::new(caret_row, ghost.as_deref());
             let width = if wrap {
                 viewport.width()
             } else {
@@ -1077,7 +1085,7 @@ pub fn show(
             };
             // Room below the last line: a quarter of the view (#47; was
             // half). A file that fits doesn't scroll at all.
-            let lines_h = rows as f32 * rh;
+            let lines_h = (rows + shift.rows) as f32 * rh;
             let height = if lines_h <= viewport.height() {
                 viewport.height()
             } else {
@@ -1105,14 +1113,15 @@ pub fn show(
                 && ui.input(|i| i.pointer.primary_pressed())
                 && let Some(p) = response.interact_pointer_pos()
             {
-                let index = (((p.y - origin.y) / rh).floor().max(0.0) as usize).min(rows - 1);
+                let index = shift.row_at((p.y - origin.y) / rh).min(rows - 1);
                 let row = core.layout.row(&core.buffer, index);
                 let in_lane = (gutter_left + gutter.fold.0..gutter_left + gutter.fold.1)
                     .contains(&p.x)
                     && row.column == 0;
                 let on_placeholder = row.last
                     && core.folds.at(row.line).is_some()
-                    && placeholder(core, &row, origin.y + index as f32 * rh).contains(p);
+                    && placeholder(core, &row, origin.y + (index + shift.of(index)) as f32 * rh)
+                        .contains(p);
                 if in_lane || on_placeholder {
                     fold_click = Some(row.line);
                 }
@@ -1133,7 +1142,10 @@ pub fn show(
                 {
                     view.hunk_popup = Some((
                         h,
-                        pos2(text_left, origin.y + (index + 1) as f32 * rh + 2.0),
+                        pos2(
+                            text_left,
+                            origin.y + (index + 1 + shift.of(index)) as f32 * rh + 2.0,
+                        ),
                     ));
                     hunk_click = true;
                 }
@@ -1146,7 +1158,7 @@ pub fn show(
             {
                 // Anywhere: on the text, past a line's end, below the last
                 // line, or in the gutter (the line's start).
-                let index = (((p.y - origin.y) / rh).floor().max(0.0) as usize).min(rows - 1);
+                let index = shift.row_at((p.y - origin.y) / rh).min(rows - 1);
                 let row = core.layout.row(&core.buffer, index);
                 let cell = ((p.x - text_left) / cw).max(0.0) as usize;
                 let on_text = p.x >= text_left && cell < row.cell(&core.buffer, row.chars.end, tab);
@@ -1403,7 +1415,7 @@ pub fn show(
                 && let Some(p) = response.interact_pointer_pos()
             {
                 let rows = core.layout.len(&core.buffer);
-                let index = (((p.y - origin.y) / rh).floor().max(0.0) as usize).min(rows - 1);
+                let index = shift.row_at((p.y - origin.y) / rh).min(rows - 1);
                 let cell = ((p.x - text_left) / cw).round().max(0.0) as usize;
                 let hit = core
                     .layout
@@ -1452,7 +1464,7 @@ pub fn show(
             let buf = &core.buffer;
             let layout = &core.layout;
             let cur_line = buf.line_of(core.primary().head);
-            let y_of = |index: usize| origin.y + index as f32 * rh;
+            let y_of = |index: usize| origin.y + (index + shift.of(index)) as f32 * rh;
             let x_of = |row: &Row, at| text_left + row.cell(buf, at, tab) as f32 * cw;
             let caret = |sel: Selection| {
                 let index = layout.row_index(buf, sel);
@@ -1466,22 +1478,45 @@ pub fn show(
             let cursor_rect = caret(core.primary());
             // With a composition, text after the caret shifts right by its
             // width and the caret sits inside it.
-            let caret_row = layout.row_index(buf, core.primary());
             let preedit = view.preedit.clone();
-            let ghost = if view.popup.is_none() && preedit.is_none() && focused {
-                view.inline.text.clone()
-            } else {
-                None
-            };
-            let ghost_galley = ghost.map(|text| {
-                ui.fonts_mut(|f| f.layout_no_wrap(
-                    text.replace('\t', &" ".repeat(tab)), font.clone(), c.text_dim,
-                ))
-            });
+            // The suggestion, a galley a line: the first after the caret,
+            // the rest from the text's left edge on the rows below.
+            let ghost_galleys: Vec<_> = ghost
+                .as_deref()
+                .map(|text| {
+                    text.split('\n')
+                        .map(|line| {
+                            ui.fonts_mut(|f| {
+                                f.layout_no_wrap(
+                                    line.replace('\t', &" ".repeat(tab)),
+                                    font.clone(),
+                                    c.text_dim,
+                                )
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            // Where the rest of the caret's row goes: right of a
+            // composition or a one-line suggestion, or after the last line
+            // of a longer one.
             let split = preedit
                 .as_ref()
-                .map(|p| (cursor_rect.left() + 1.0, p.cells(tab) as f32 * cw))
-                .or_else(|| ghost_galley.as_ref().map(|g| (cursor_rect.left() + 1.0, g.size().x)));
+                .map(|p| (cursor_rect.left() + 1.0, vec2(p.cells(tab) as f32 * cw, 0.0)))
+                .or_else(|| {
+                    let x = cursor_rect.left() + 1.0;
+                    match ghost_galleys.as_slice() {
+                        [] => None,
+                        [one] => Some((x, vec2(one.size().x, 0.0))),
+                        [.., last] => Some((
+                            x,
+                            vec2(
+                                text_left + last.size().x - x,
+                                shift.rows as f32 * rh,
+                            ),
+                        )),
+                    }
+                });
             let ime_caret = preedit.as_ref().map_or(cursor_rect, |p| {
                 cursor_rect.translate(vec2(p.caret_cells(tab) as f32 * cw, 0.0))
             });
@@ -1492,7 +1527,7 @@ pub fn show(
                 ui.scroll_to_rect(target, None);
             }
 
-            let first = ((viewport.min.y / rh).floor().max(0.0) as usize).min(rows);
+            let first = shift.row_at(viewport.min.y / rh).min(rows);
             let last = ((viewport.max.y / rh).ceil() as usize).min(rows);
             if first < last {
                 let start = layout.row(buf, first).chars.start;
@@ -1506,7 +1541,7 @@ pub fn show(
                 .input(|i| i.pointer.latest_pos())
                 .filter(|p| response.hovered() && p.x >= text_left && p.y >= origin.y)
                 .and_then(|p| {
-                    let index = ((p.y - origin.y) / rh) as usize;
+                    let index = shift.row_at((p.y - origin.y) / rh);
                     let row = (index < rows).then(|| layout.row(buf, index))?;
                     let cell = ((p.x - text_left) / cw) as usize;
                     if cell >= row.cell(buf, row.chars.end, tab) {
@@ -1636,10 +1671,10 @@ pub fn show(
                     let at = pos2(text_left + cell as f32 * cw, y + pad);
                     match split {
                         None => painter.galley(at, galley, c.text),
-                        Some((x, w)) => {
+                        Some((x, moved)) => {
                             let left = Rect::from_x_y_ranges(bounds.left()..=x, bounds.y_range());
                             let right = Rect::from_x_y_ranges(
-                                (x + w).min(bounds.right())..=bounds.right(),
+                                (x + moved.x).min(bounds.right())..=bounds.right(),
                                 bounds.y_range(),
                             );
                             painter.with_clip_rect(left.intersect(bounds)).galley(
@@ -1648,7 +1683,7 @@ pub fn show(
                                 c.text,
                             );
                             painter.with_clip_rect(right.intersect(bounds)).galley(
-                                at + vec2(w, 0.0),
+                                at + moved,
                                 galley,
                                 c.text,
                             );
@@ -1674,8 +1709,12 @@ pub fn show(
                         egui::Stroke::new(2.0, c.accent),
                     );
                 }
-                if index == caret_row && let Some(galley) = &ghost_galley {
-                    painter.galley(pos2(cursor_rect.left() + 1.0, y + pad), galley.clone(), c.text_dim);
+                if index == caret_row {
+                    for (k, galley) in ghost_galleys.iter().enumerate() {
+                        let x = if k == 0 { cursor_rect.left() + 1.0 } else { text_left };
+                        let at = pos2(x, y + pad + k as f32 * rh);
+                        painter.galley(at, galley.clone(), c.text_dim);
+                    }
                 }
                 if row.last
                     && let Some(fold) = core.folds.at(row.line)
@@ -1740,7 +1779,7 @@ pub fn show(
                 && let Some(p) = ui.input(|i| i.pointer.hover_pos())
                 && p.x > text_left
             {
-                let index = ((p.y - origin.y) / rh).floor().max(0.0) as usize;
+                let index = shift.row_at((p.y - origin.y) / rh);
                 if index < rows {
                     let row = layout.row(buf, index);
                     let cell = ((p.x - text_left) / cw).floor().max(0.0) as usize;
