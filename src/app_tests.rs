@@ -6726,6 +6726,23 @@ mod plugin_tests {
     }
 
     #[test]
+    fn insert_output_is_a_switch_for_selection_plugins_only() {
+        let mut h = Harness::new("plugin-editor-insert");
+        h.app.settings.plugins = vec![plugin("make hash", Mode::Selection, "openssl rand -hex 32")];
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        let switch = h.node_with_text("Insert output").expect("the switch");
+        h.press_node(switch);
+        h.settle();
+        assert!(h.app.settings.plugins[0].insert);
+        // A file plugin can't: the switch is off and greyed out.
+        h.app.settings.plugins[0].mode = Mode::File;
+        h.settle();
+        let switch = h.node_with_text("Insert output").expect("still shown");
+        assert!(h.nodes.iter().any(|(i, n)| *i == switch && n.is_disabled()));
+    }
+
+    #[test]
     fn file_patterns_are_added_and_removed_and_the_page_stays_usable() {
         let mut h = Harness::new("plugin-editor-patterns");
         let mut p = plugin("prettier", Mode::File, "prettier --write \"$FILE\"");
@@ -6972,6 +6989,62 @@ mod plugin_tests {
         // ⌘Z puts it all back at once.
         h.key_with(Key::Z, Modifiers::COMMAND);
         assert_eq!(h.doc_text(), "package main\n");
+    }
+
+    #[test]
+    fn an_insert_plugin_needs_no_selection_and_puts_its_output_at_the_caret() {
+        let mut h = Harness::new("plugin-insert");
+        h.app.settings.plugins = vec![Plugin {
+            insert: true,
+            ..plugin(
+                "make hash",
+                Mode::Selection,
+                "printf 'ab12\\n'; printf %s \"$SELECTION\"",
+            )
+        }];
+        // Nothing selected: it can run.
+        h.caret_after("package ");
+        assert_eq!(h.reason("make hash", false), None);
+        h.run_plugin(id("make hash"));
+        h.plugin_idle();
+        // Its last newline dropped; nothing of the file was given to it.
+        assert_eq!(h.doc_text(), "package ab12main\n");
+        assert_eq!(h.selection(), 12..12, "the caret after it");
+        h.key_with(Key::Z, Modifiers::COMMAND);
+        assert_eq!(h.doc_text(), "package main\n");
+        // A selection is replaced, as typing would, and not sent to it.
+        h.select(8..12); // "main"
+        h.run_plugin(id("make hash"));
+        h.plugin_idle();
+        assert_eq!(h.doc_text(), "package ab12\n");
+    }
+
+    #[test]
+    fn a_plugin_that_worked_is_in_activity_not_a_popup() {
+        let mut h = Harness::new("plugin-activity");
+        h.app.settings.plugins = vec![plugin("Upper ran-log", Mode::Selection, "tr a-z A-Z")];
+        h.select(8..12);
+        h.run_plugin(id("Upper ran-log"));
+        h.plugin_idle();
+        assert_eq!(h.doc_text(), "package MAIN\n");
+        assert!(h.ws().toasts.list.is_empty(), "{:?}", h.ws().toasts.list);
+        assert!(
+            crate::activity::newest_first()
+                .iter()
+                .any(|e| e.text == "Plugin Upper ran-log changed the selection in main.go")
+        );
+        // A failure still pops up.
+        h.app.settings.plugins = vec![plugin("Broken ran-log", Mode::Selection, "exit 3")];
+        h.select(8..12);
+        h.run_plugin(id("Broken ran-log"));
+        h.plugin_idle();
+        assert!(
+            h.ws()
+                .toasts
+                .list
+                .iter()
+                .any(|t| t.error && t.title == "Broken ran-log failed")
+        );
     }
 
     #[test]

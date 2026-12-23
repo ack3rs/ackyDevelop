@@ -1024,6 +1024,20 @@ fn switches(ui: &mut Ui, plugin: &mut Plugin) {
         .inner
         .on_hover_text("Run after every save of a matching file")
         .on_disabled_hover_text("Only plugins that work on the file run on save");
+        if plugin.mode != Mode::Selection {
+            plugin.insert = false;
+        }
+        ui.add_enabled_ui(plugin.mode == Mode::Selection, |ui| {
+            widgets::switch(ui, &mut plugin.insert, "Insert output", c.cyan)
+        })
+        .inner
+        .on_hover_text(
+            "Runs without a selection and gives the command no text: its output goes in at \
+             the caret (or replaces what's selected)",
+        )
+        .on_disabled_hover_text("Only plugins that work on the selection insert");
+    });
+    field(ui, "", |ui| {
         widgets::switch(ui, &mut plugin.pinned, "Tool strip button", c.cyan)
             .on_hover_text("A button for it at the right of the window");
     });
@@ -1374,6 +1388,9 @@ fn script(ui: &mut Ui, state: &mut PluginEditor, pick: Pick, plugin: &mut Plugin
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(16.0);
                     let note = match plugin.mode {
+                        Mode::Selection if plugin.insert => {
+                            "Output goes in at the caret · one undo step"
+                        }
                         Mode::Selection => {
                             "Selection on stdin · output replaces it · one undo step"
                         }
