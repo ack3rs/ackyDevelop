@@ -23,8 +23,6 @@ pub struct WelcomeState {
     pub query: String,
     /// Clone Repository or New Project, when open.
     pub dialog: Option<new_project::Dialog>,
-    /// The Plugin Editor's window, with your plugins (#12), while open.
-    pub plugins: Option<Box<super::plugin_window::PluginWindow>>,
 }
 
 /// Left column: app name, version and navigation.
@@ -54,7 +52,7 @@ pub fn show_sidebar(ui: &mut Ui, icon: &egui::TextureHandle) -> Option<Action> {
         action = Some(Action::Settings);
     }
     if widgets::nav_row(ui, icon::PUZZLE_PIECE, c.orange, "Plugins", false)
-        .on_hover_text("Your plugins, in the Plugin Editor's window")
+        .on_hover_text("Your plugins, in Settings")
         .clicked()
     {
         action = Some(Action::PluginEditor);

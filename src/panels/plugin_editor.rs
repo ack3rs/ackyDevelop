@@ -50,7 +50,7 @@ pub enum Ask {
 }
 
 /// What `$FILE` and the others hold now, for the Variables menu.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Vars {
     pub file: Option<std::path::PathBuf>,
     pub project: Option<std::path::PathBuf>,
@@ -82,6 +82,13 @@ pub struct PluginEditor {
     pattern_opened: bool,
     /// The plugin shown last frame.
     shown: Option<Pick>,
+}
+
+impl PluginEditor {
+    /// A file pattern is half typed: Esc is for dropping it.
+    pub fn typing_pattern(&self) -> bool {
+        self.pattern.is_some()
+    }
 }
 
 impl PluginEditor {
@@ -248,6 +255,7 @@ pub fn show(
     mine: &mut Vec<Plugin>,
     mut project: Option<ProjectSide>,
     vars: &Vars,
+    timeout: &mut u32,
 ) -> Vec<Ask> {
     let mut asks = Vec::new();
     // Keep the selection on a plugin that's there.
@@ -284,7 +292,9 @@ pub fn show(
         .resizable(false)
         .show_separator_line(false)
         .frame(Frame::new().fill(c.island_bg.lerp_to_gamma(c.window_bg, 0.3)))
-        .show(ui, |ui| list(ui, state, mine, project.as_mut(), &mut asks));
+        .show(ui, |ui| {
+            list(ui, state, mine, project.as_mut(), &mut asks, timeout)
+        });
     egui::CentralPanel::default()
         .frame(Frame::new().inner_margin(Margin {
             left: 30,
@@ -322,6 +332,7 @@ fn list(
     mine: &mut Vec<Plugin>,
     mut project: Option<&mut ProjectSide>,
     asks: &mut Vec<Ask>,
+    timeout: &mut u32,
 ) {
     let c = theme::c();
     egui::Panel::bottom("plugin_editor_tools")
@@ -335,7 +346,7 @@ fn list(
                 top,
                 egui::Stroke::new(1.0, c.hairline),
             );
-            toolbar(ui, state, mine, project.as_deref_mut(), asks);
+            toolbar(ui, state, mine, project.as_deref_mut(), asks, timeout);
         });
     egui::CentralPanel::default()
         .frame(Frame::new().inner_margin(Margin {
@@ -547,6 +558,7 @@ fn toolbar(
     mine: &mut Vec<Plugin>,
     mut project: Option<&mut ProjectSide>,
     asks: &mut Vec<Ask>,
+    timeout: &mut u32,
 ) {
     ui.horizontal_centered(|ui| {
         let mut added: Option<Pick> = None;
@@ -700,6 +712,16 @@ fn toolbar(
                     ui.close();
                 }
             }
+            // For every plugin: a stuck one can't hang.
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Stop a plugin after");
+                let mut seconds = (*timeout).clamp(1, 600) as f32;
+                widgets::stepper(ui, &mut seconds, 1.0..=600.0, 5.0, |v| format!("{v:.0} s"));
+                *timeout = seconds as u32;
+            })
+            .response
+            .on_hover_text("A plugin's command is ended after this long (Plugin timeout)");
         })
         .response
         .on_hover_text("More");

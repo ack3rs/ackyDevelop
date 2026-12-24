@@ -186,7 +186,8 @@ fn every_page() {
     editor.click("$  Variables");
     shot(&mut editor, "plugin-editor-variables");
     editor.press("Escape");
-    editor.run("file.close_tab");
+    // Closes Settings.
+    editor.press("Escape");
     let edit =
         json!({"path": "main.go", "old_text": "\"milk\", \"eggs\"", "new_text": "\"bread\""});
     std::thread::scope(|s| {

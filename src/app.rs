@@ -72,10 +72,8 @@ pub enum Action {
     RunPlugin(crate::plugins::Id),
     /// End the plugin that's running.
     StopPlugin,
-    /// Open the Plugin Editor's window (#12), or bring it forward.
+    /// Show the Plugin Editor (#12): Settings › Plugins.
     PluginEditor,
-    /// Your plugins as the Plugin Editor left them.
-    SetMyPlugins(Vec<crate::plugins::Plugin>),
     /// Approve the project's plugin file as it is now.
     ApprovePlugins,
     /// Add plugins from a file you choose to yours.
@@ -373,8 +371,6 @@ pub struct Workspace {
     window: Option<crate::session::Window>,
     /// Plugin Runner state (#40): the project's plugins and any run.
     pub plugins: PluginState,
-    /// The Plugin Editor's window (#12), while it's open.
-    pub plugin_window: Option<Box<crate::panels::plugin_window::PluginWindow>>,
     /// A folder to open in a window of its own (a worktree, #28).
     pub open_elsewhere: Option<PathBuf>,
 }
@@ -422,7 +418,6 @@ impl Workspace {
             side: self.layout.side.map(|t| format!("{t:?}")),
             bottom: self.layout.bottom.map(|t| format!("{t:?}")),
             bottom_tabs: self.layout.tools.iter().map(|t| format!("{t:?}")).collect(),
-            plugin_editor: self.plugin_window.is_some(),
             window: self.window,
         }
     }
@@ -435,9 +430,6 @@ impl Workspace {
         }
         self.window = saved.window;
         self.editor.restore_tabs(&saved.tabs, saved.active);
-        if saved.plugin_editor {
-            self.plugin_window = Some(Box::default());
-        }
         let named = |name: &Option<String>| name.clone();
         self.layout.side = named(&saved.side)
             .and_then(|n| SideTool::ALL.into_iter().find(|t| format!("{t:?}") == n));
@@ -2088,14 +2080,10 @@ impl AckyDevelop {
                 }
             }
             Action::PluginEditor => {
-                let window = match &mut self.win.screen {
-                    Screen::Workspace(ws) => &mut ws.plugin_window,
-                    Screen::Welcome(w) => &mut w.plugins,
-                };
-                window.get_or_insert_default().raise();
+                self.settings_ui.show_pane(settings_window::Pane::Plugins);
+                self.handle(ctx, Action::Settings);
                 ctx.request_repaint();
             }
-            Action::SetMyPlugins(plugins) => self.settings.plugins = plugins,
             Action::ApprovePlugins => {
                 if let Screen::Workspace(ws) = &self.win.screen {
                     ws.approve_plugins(&mut self.settings);
@@ -2589,23 +2577,6 @@ impl AckyDevelop {
             return;
         }
         let settings_focused = self.settings_ui.open && self.settings_ui.focused;
-        // The Plugin Editor's window (#12) takes edits and ⌘W; the rest act
-        // on the window it belongs to.
-        if !settings_focused
-            && let Some(window) = self.win.plugin_window()
-            && window.focused
-        {
-            if commands::is_text_command(cmd) {
-                window.inject.extend(text_event(cmd));
-                ctx.request_repaint();
-                return;
-            }
-            if cmd == Cmd::CloseTab {
-                self.win.close_plugin_window();
-                ctx.send_viewport_cmd_to(self.win.viewport, ViewportCommand::Focus);
-                return;
-            }
-        }
         if !settings_focused
             && let Screen::Workspace(ws) = &mut self.win.screen
             && ws.floating_command(ctx, cmd)
@@ -2932,7 +2903,6 @@ impl AckyDevelop {
             session_checked: 0.0,
             window: None,
             plugins: PluginState::load(path),
-            plugin_window: None,
             open_elsewhere: None,
         }));
         // Back where you left it (#50).
@@ -3326,7 +3296,6 @@ impl AckyDevelop {
             }
         }
 
-        self.plugin_window(&ctx, &mut actions);
         for action in actions {
             self.handle(&ctx, action);
         }
@@ -3353,56 +3322,6 @@ impl AckyDevelop {
         }
         if self.focused == self.win.viewport {
             self.menu_state = Some((self.command_state(&ctx), self.menu_checks()));
-        }
-    }
-
-    /// The Plugin Editor's window (#12), if this window has one open.
-    fn plugin_window(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        use crate::panels::plugin_window;
-        let taken = match &mut self.win.screen {
-            Screen::Workspace(ws) => ws.plugin_window.take(),
-            Screen::Welcome(w) => w.plugins.take(),
-        };
-        let Some(mut window) = taken else {
-            return;
-        };
-        let state = self.command_state(ctx);
-        let owner = self.win.viewport;
-        let settings = &self.settings;
-        let keys = |ctx: &egui::Context| shortcuts(ctx, &state);
-        let shown = match &mut self.win.screen {
-            Screen::Workspace(ws) => {
-                let title = format!("Plugin Editor — {}", ws.project.name);
-                plugin_window::show(ctx, owner, &title, &mut window, keys, |ui, page| {
-                    plugin_page(ui, page, ws, settings, actions);
-                })
-            }
-            Screen::Welcome(_) => plugin_window::show(
-                ctx,
-                owner,
-                "Plugin Editor",
-                &mut window,
-                keys,
-                |ui, page| {
-                    actions.extend(welcome_plugins(ui, page, settings));
-                },
-            ),
-        };
-        if shown.closed {
-            // Back to the window it belongs to.
-            ctx.send_viewport_cmd_to(owner, ViewportCommand::Focus);
-        } else {
-            if window.focused {
-                self.focused = owner;
-            }
-            match &mut self.win.screen {
-                Screen::Workspace(ws) => ws.plugin_window = Some(window),
-                Screen::Welcome(w) => w.plugins = Some(window),
-            }
-        }
-        // Its other shortcuts are this window's commands.
-        for cmd in shown.typed {
-            self.run(ctx, cmd, actions);
         }
     }
 
@@ -3443,7 +3362,36 @@ impl AckyDevelop {
                 }
             }
         }
+        // Settings › Plugins (#12) edits the project window's plugins as a
+        // copy: in step before Settings draws, handed back if changed.
+        let plugins_shown =
+            self.settings_ui.open && self.settings_ui.pane() == settings_window::Pane::Plugins;
+        let before = if plugins_shown {
+            let id = self.focused;
+            let mut seen = None;
+            self.in_window(id, |app| {
+                if let Screen::Workspace(ws) = &app.win.screen {
+                    seen = Some(project_plugins(ws, &app.settings));
+                }
+            });
+            seen
+        } else {
+            None
+        };
+        self.settings_ui.plugin_project = before.clone();
         settings_window::show(&ctx, &mut self.settings_ui, &mut self.settings);
+        if let (Some(before), Some(after)) = (before, &self.settings_ui.plugin_project)
+            && before.plugins != after.plugins
+        {
+            let plugins = after.plugins.clone();
+            let id = self.focused;
+            self.in_window(id, |app| {
+                if let Screen::Workspace(ws) = &mut app.win.screen {
+                    ws.plugins.project = plugins;
+                }
+            });
+            ctx.request_repaint();
+        }
         // Its failures open Activity in the window you came from.
         if std::mem::take(&mut self.settings_ui.notices.failed) {
             let id = self.focused;
@@ -3466,19 +3414,13 @@ impl AckyDevelop {
                     #[cfg(not(test))]
                     open_url(url);
                 }
-                settings_window::Request::OpenPluginEditor => {
-                    self.settings_ui.open = false;
-                    if self.nothing_shown() {
-                        // No window to show it in: a Welcome window, on its
-                        // Plugins page (#28).
-                        self.open_window(&ctx, None);
-                        if let Some(win) = self.opening.last_mut() {
-                            win.actions.push(Action::PluginEditor);
-                        }
-                    } else {
-                        self.focused_window().actions.push(Action::PluginEditor);
-                    }
+                settings_window::Request::ApprovePlugins => {
+                    self.focused_window().actions.push(Action::ApprovePlugins);
                     ctx.request_repaint();
+                }
+                settings_window::Request::ImportPlugins => {
+                    let id = self.focused;
+                    self.in_window(id, |app| app.handle(&ctx, Action::ImportPlugins));
                 }
             }
         }
@@ -3600,41 +3542,19 @@ fn side_panel_frame(_tool: SideTool) -> egui::Frame {
     theme::content()
 }
 
-/// The Welcome window's Plugin Editor (#12): yours only, as there's no project.
-fn welcome_plugins(
-    ui: &mut Ui,
-    page: &mut crate::panels::plugin_editor::PluginEditor,
+/// What Settings › Plugins shows of a project window (#12): its plugins,
+/// whether you've approved them, and what `$FILE` and the others hold.
+fn project_plugins(
+    ws: &Workspace,
     settings: &Settings,
-) -> Vec<Action> {
-    use crate::panels::plugin_editor::{self, Ask, Vars};
-    let mut mine = settings.plugins.clone();
-    let asks = plugin_editor::show(ui, page, &mut mine, None, &Vars::default());
-    let mut actions: Vec<Action> = asks
-        .into_iter()
-        .filter(|a| *a == Ask::Import)
-        .map(|_| Action::ImportPlugins)
-        .collect();
-    if mine != settings.plugins {
-        actions.push(Action::SetMyPlugins(mine));
-    }
-    actions
-}
-
-/// The Plugin Editor (#12) of a project window: your plugins and the
-/// project's. Your list is edited as a copy and handed back, since
-/// `settings` is shared here; the project's is edited in place and saved by
-/// `plugin_tick`.
-fn plugin_page(
-    ui: &mut Ui,
-    page: &mut crate::panels::plugin_editor::PluginEditor,
-    ws: &mut Workspace,
-    settings: &Settings,
-    actions: &mut Vec<Action>,
-) {
-    use crate::panels::plugin_editor::{self, Ask, ProjectSide, Vars};
-    let vars = {
-        let doc = ws.editor.last_file_doc();
-        Vars {
+) -> crate::panels::plugin_settings::ProjectPlugins {
+    let doc = ws.editor.last_file_doc();
+    crate::panels::plugin_settings::ProjectPlugins {
+        name: ws.project.name.clone(),
+        plugins: ws.plugins.project.clone(),
+        approved: ws.plugins_approved(settings),
+        error: ws.plugins.error.clone(),
+        vars: crate::panels::plugin_editor::Vars {
             file: doc.and_then(|d| d.path.clone()),
             project: Some(ws.project.path.clone()),
             line: doc.map_or(1, |d| d.cursor.0),
@@ -3642,25 +3562,7 @@ fn plugin_page(
                 .and_then(|d| d.text.get(d.selection()))
                 .unwrap_or_default()
                 .to_owned(),
-        }
-    };
-    let approved = ws.plugins_approved(settings);
-    let mut mine = settings.plugins.clone();
-    let project = ProjectSide {
-        name: &ws.project.name,
-        plugins: &mut ws.plugins.project,
-        approved,
-        error: ws.plugins.error.as_deref(),
-    };
-    let asks = plugin_editor::show(ui, page, &mut mine, Some(project), &vars);
-    if mine != settings.plugins {
-        actions.push(Action::SetMyPlugins(mine));
-    }
-    for ask in asks {
-        actions.push(match ask {
-            Ask::ApproveProject => Action::ApprovePlugins,
-            Ask::Import => Action::ImportPlugins,
-        });
+        },
     }
 }
 

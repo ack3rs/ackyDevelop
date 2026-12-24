@@ -398,7 +398,7 @@ fn readme_pictures() {
     // The Plugin Editor, a Python script open.
     editor.run("plugins.editor");
     shot(&mut editor, "plugin-editor");
-    editor.run("file.close_tab");
+    editor.press("Escape");
 
     // Settings › Appearance.
     editor.run("app.settings");

@@ -1,38 +1,58 @@
-//! Settings › Plugins (#40): what plugins are, and the way to the Plugin
-//! Editor (#12), where they're made and changed. The timeout is one of the
-//! pane's rows.
+//! Settings › Plugins (#40, #12): the Plugin Editor, with your plugins and
+//! those of the project window last in front. The timeout is in its ⋯ menu.
 
-use egui::{RichText, Ui};
-use egui_phosphor::regular as icon;
+use egui::Ui;
 
-use crate::{theme, widgets};
+use super::plugin_editor::{self, Ask, PluginEditor, ProjectSide, Vars};
+use super::settings_window::Request;
+use crate::plugins::Plugin;
+use crate::settings::Settings;
 
-/// The top of the pane. True when "Open Plugin Editor" was clicked.
-pub fn section(ui: &mut Ui) -> bool {
-    ui.label(
-        "Plugins run a script on the current file or the selected text. Run one from the ⋮ \
-         menu in the title bar, the command palette, its shortcut, or a button in the right \
-         tool strip.",
+/// The project's side, copied from its window each frame Settings shows
+/// the page, and copied back when it changes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProjectPlugins {
+    pub name: String,
+    pub plugins: Vec<Plugin>,
+    pub approved: bool,
+    pub error: Option<String>,
+    /// What `$FILE` and the others hold in that window.
+    pub vars: Vars,
+}
+
+/// The page, filling what's left of the window.
+pub fn page(
+    ui: &mut Ui,
+    state: &mut PluginEditor,
+    settings: &mut Settings,
+    project: &mut Option<ProjectPlugins>,
+    requests: &mut Vec<Request>,
+) {
+    let no_vars = Vars::default();
+    let (side, vars) = match project {
+        Some(p) => (
+            Some(ProjectSide {
+                name: &p.name,
+                plugins: &mut p.plugins,
+                approved: p.approved,
+                error: p.error.as_deref(),
+            }),
+            &p.vars,
+        ),
+        None => (None, &no_vars),
+    };
+    let asks = plugin_editor::show(
+        ui,
+        state,
+        &mut settings.plugins,
+        side,
+        vars,
+        &mut settings.plugin_timeout_secs,
     );
-    ui.label(widgets::dim(
-        "A script runs in the project folder with $FILE, $PROJECT, $LINE and $SELECTION. \
-         Start it with #! to choose its interpreter. If it fails, you see why and nothing \
-         changes. The result is one undo step.",
-    ));
-    ui.add_space(10.0);
-    let c = theme::c();
-    let open = ui
-        .add(
-            egui::Button::new(
-                RichText::new(format!("{}  Open Plugin Editor", icon::PUZZLE_PIECE)).color(c.text),
-            )
-            .fill(c.island_bg.lerp_to_gamma(c.purple, 0.25)),
-        )
-        .on_hover_text("Your plugins and the project's, in an editor tab")
-        .clicked();
-    ui.label(
-        widgets::dim("Yours are kept in settings.toml, a project's in its .acky/plugins.toml.")
-            .small(),
-    );
-    open
+    for ask in asks {
+        requests.push(match ask {
+            Ask::ApproveProject => Request::ApprovePlugins,
+            Ask::Import => Request::ImportPlugins,
+        });
+    }
 }

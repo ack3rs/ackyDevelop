@@ -852,14 +852,12 @@ text (#40). Reformatting is one: **gofmt**, **goimports** and
 
 ![The Plugin Editor](screenshots/plugin-editor.png)
 
-**The Plugin Editor** (#12) is where they're made and changed. Open it with
-**Run › Plugin Editor…**, **Plugin Editor…** in the **⋮** menu, the command
-palette, or **Open Plugin Editor** in Settings › Plugins. It opens in a
-window of its own, named for the project ("Plugin Editor — shop"), so your
-files stay as they were; each project window has its own, which closes
-with it and opens again with the project if you left it open. ⌘W closes
-it. On the Welcome screen, **Plugins** in the sidebar opens it with your
-plugins alone.
+**The Plugin Editor** (#12) is where they're made and changed: it's
+**Settings › Plugins**. Open it there, or with **Run › Plugin Editor…**,
+**Plugin Editor…** in the **⋮** menu, the command palette, or **Plugins** on
+the Welcome screen. It shows your plugins and those of the project window
+you came from (none from the Welcome screen). How long a plugin may run
+before it's stopped is in the list's **⋯** menu.
 
 - **The list** on the left has **Yours** (kept in `settings.toml`, for
   every project) and the open project's (kept in its `.acky/plugins.toml`,

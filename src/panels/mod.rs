@@ -23,7 +23,6 @@ pub mod palette;
 pub mod plugin_editor;
 pub mod plugin_icons;
 pub mod plugin_settings;
-pub mod plugin_window;
 pub mod problems;
 pub mod rollback;
 pub mod search_panel;

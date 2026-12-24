@@ -22,9 +22,6 @@ pub struct Session {
     pub bottom: Option<String>,
     /// Tool tabs open in the bottom panel, by name, in order (#49).
     pub bottom_tabs: Vec<String>,
-    /// The Plugin Editor's window was open (#12).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub plugin_editor: bool,
     /// Where the window was, so the project reopens there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window: Option<Window>,
@@ -140,7 +137,6 @@ mod tests {
             side: Some("Project".into()),
             bottom: None,
             bottom_tabs: vec!["Git".into()],
-            plugin_editor: true,
             window: Some(Window {
                 x: 40.0,
                 y: 60.0,

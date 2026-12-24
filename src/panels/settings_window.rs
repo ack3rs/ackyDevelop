@@ -129,6 +129,10 @@ pub struct SettingsUi {
     pub mcp: Option<Result<std::net::SocketAddr, String>>,
     /// The focused window's project, by name, for the URL (#28).
     pub mcp_project: Option<String>,
+    /// Settings › Plugins: the Plugin Editor (#12).
+    pub plugin_page: super::plugin_editor::PluginEditor,
+    /// The project's plugins on that page, from the window last in front.
+    pub plugin_project: Option<super::plugin_settings::ProjectPlugins>,
     show_token: bool,
     /// The app icon, once About has been shown.
     logo: Option<egui::TextureHandle>,
@@ -253,8 +257,10 @@ pub enum Request {
     EditFile,
     /// Read settings.toml again.
     Reload,
-    /// Close Settings and show the Plugin Editor (#12).
-    OpenPluginEditor,
+    /// Approve the project's plugin file as it is (#40).
+    ApprovePlugins,
+    /// Choose a file of plugins to add to yours.
+    ImportPlugins,
     /// Open a web page.
     OpenUrl(&'static str),
 }
@@ -278,6 +284,8 @@ impl Default for SettingsUi {
             mcp: None,
             show_token: false,
             mcp_project: None,
+            plugin_page: Default::default(),
+            plugin_project: None,
             logo: None,
             highlight: None,
             ai_selected: 0,
@@ -334,7 +342,9 @@ pub fn show(ctx: &egui::Context, state: &mut SettingsUi, settings: &mut Settings
         });
         // While a shortcut is being recorded, Esc and ⌘W are its keys.
         let recording = widgets::recording_shortcut(ui.ctx());
-        let popup_open = egui::Popup::is_any_open(ui.ctx());
+        // Esc in the Plugin Editor's pattern field drops what's typed
+        // there, not Settings.
+        let popup_open = egui::Popup::is_any_open(ui.ctx()) || state.plugin_page.typing_pattern();
         let editing_name = state.rename.is_some()
             && state.pane == Pane::Appearance
             && state.search.trim().is_empty();
@@ -417,6 +427,19 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
     }
     ui.add_space(design::TITLE_GAP - ui.spacing().item_spacing.y);
 
+    // The Plugin Editor (#12) has its own list and scrolling: it fills
+    // what's left.
+    if !searching && state.pane == Pane::Plugins {
+        super::plugin_settings::page(
+            ui,
+            &mut state.plugin_page,
+            settings,
+            &mut state.plugin_project,
+            &mut state.requests,
+        );
+        return;
+    }
+
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| {
@@ -432,13 +455,6 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
             if !searching && state.pane == Pane::Suggestions {
                 suggestions::page(ui, state, settings);
                 return;
-            }
-            // What plugins are, and the way to the Plugin Editor (#12).
-            if !searching && state.pane == Pane::Plugins && super::plugin_settings::section(ui) {
-                state.requests.push(Request::OpenPluginEditor);
-            }
-            if !searching && state.pane == Pane::Plugins {
-                ui.add_space(14.0);
             }
             if !searching && state.pane == Pane::About {
                 about_header(ui, state);

@@ -491,14 +491,18 @@ fn the_debug_window_and_its_terminal_work_floating() {
 }
 
 #[test]
-fn settings_plugins_opens_the_plugin_editor() {
-    let mut h = Harness::windowed("plugin-editor-from-settings", &[]);
-    h.app
-        .settings_ui
-        .show_pane(crate::panels::settings_window::Pane::Plugins);
-    h.app.handle(&h.ctx.clone(), Action::Settings);
+fn settings_plugins_is_the_plugin_editor() {
+    let mut h = Harness::windowed("plugin-editor-in-settings", &[]);
+    h.app.settings.plugins = vec![crate::plugins::Plugin {
+        name: "Shout".into(),
+        command: "cat".into(),
+        ..Default::default()
+    }];
+    h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+    h.settle();
     h.settle();
     let title = titles().pop().expect("the Settings window");
+    assert_eq!(title, "Settings", "no window of its own");
     let shows = |label: &str| {
         with_window(&title, |w| {
             w.nodes
@@ -506,16 +510,7 @@ fn settings_plugins_opens_the_plugin_editor() {
                 .any(|(_, n)| n.label().is_some_and(|l| l.contains(label)))
         })
     };
-    assert!(!shows("Run on save"), "no plugin cards in Settings");
-    h.window_click(&title, "Open Plugin Editor");
-    h.settle();
-    assert!(!h.app.settings_ui.open, "Settings closes");
-    assert!(h.ws().plugin_window.is_some());
-    assert!(
-        titles().iter().any(|t| t.starts_with("Plugin Editor — ")),
-        "a window of its own, named for the project: {:?}",
-        titles()
-    );
+    assert!(shows("Shout"), "your plugins, in Settings");
 }
 
 #[test]
@@ -1200,23 +1195,6 @@ fn close_window_is_greyed_with_no_windows_open() {
         commands::available(Cmd::CloseWindow, &state),
         Err("No window open")
     );
-}
-
-#[test]
-fn with_no_windows_the_plugin_editor_opens_a_welcome_window_on_plugins() {
-    let mut h = no_windows("mw-none-plugins");
-    h.app
-        .settings_ui
-        .requests
-        .push(crate::panels::settings_window::Request::OpenPluginEditor);
-    for _ in 0..4 {
-        h.frame(vec![]);
-    }
-    assert!(h.app.root_open, "a window to show it in");
-    match &h.app.win.screen {
-        Screen::Welcome(w) => assert!(w.plugins.is_some(), "on its Plugins page"),
-        Screen::Workspace(_) => panic!("expected Welcome"),
-    }
 }
 
 #[test]

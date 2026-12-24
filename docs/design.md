@@ -45,7 +45,7 @@ go from 0 (the theme's text colour) to 1 (its background).
 
 | Name | Value | What it does |
 |---|---|---|
-| `settings_width` | 1020 | The window, when it opens; also the narrowest it goes |
+| `settings_width` | 1240 | The window, when it opens; also the narrowest it goes. Wide enough for the Plugin Editor on Settings › Plugins |
 | `settings_height` | 820 | |
 | `settings_sidebar` | 220 | The list of pages |
 | `page_margin` | 24 | Space each side of a page |
