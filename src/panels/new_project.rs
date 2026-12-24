@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use egui::{Id, RichText, TextEdit, Ui};
+use egui::{RichText, TextEdit, Ui};
 
 use crate::git::clone;
 use crate::new_project::{self, Job, Plan};
@@ -116,13 +116,13 @@ pub fn show(ctx: &egui::Context, d: &mut Dialog) -> Option<Answer> {
         }
     }
     let mut answer = None;
-    let modal = egui::Modal::new(Id::unique("new_project")).show(ctx, |ui| {
-        ui.set_width(460.0);
-        ui.label(crate::theme::title(match d.kind {
-            Kind::Clone => "Clone Repository",
-            Kind::New => "New Project",
-        }));
-        ui.add_space(6.0);
+    let modal = super::dialog::show(ctx, "new_project", 480.0, |ui| {
+        use super::dialog::{self, Tone};
+        let (glyph, title) = match d.kind {
+            Kind::Clone => (egui_phosphor::regular::DOWNLOAD_SIMPLE, "Clone Repository"),
+            Kind::New => (dialog::icon::NEW_PROJECT, "New Project"),
+        };
+        dialog::header(ui, glyph, Tone::Ask, title);
         let idle = d.job.is_none();
         let enter = ui
             .add_enabled_ui(idle, |ui| fields(ui, d, &mut answer))
@@ -151,14 +151,14 @@ pub fn show(ctx: &egui::Context, d: &mut Dialog) -> Option<Answer> {
         {
             ui.label(RichText::new(e).color(theme::c().red));
         }
-        ui.add_space(8.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        super::dialog::footer(ui, |ui| {
+            use super::dialog::{self, Button};
             let label = match d.kind {
                 Kind::Clone => "Clone",
                 Kind::New => "Create",
             };
             let ready = d.job.is_none() && plan.is_ok();
-            let clicked = ui.add_enabled(ready, egui::Button::new(label)).clicked();
+            let clicked = dialog::button(ui, label, Button::Main, ready).clicked();
             if let Ok(plan) = plan
                 && ready
                 && (clicked || enter)
@@ -167,7 +167,8 @@ pub fn show(ctx: &egui::Context, d: &mut Dialog) -> Option<Answer> {
                 let ctx = ui.ctx().clone();
                 d.job = Some(Job::start(plan, move || ctx.request_repaint()));
             }
-            if ui.button("Cancel").clicked() && d.job.take().is_none() {
+            if dialog::button(ui, "Cancel", Button::Plain, true).clicked() && d.job.take().is_none()
+            {
                 answer = Some(Answer::Close);
             }
         });

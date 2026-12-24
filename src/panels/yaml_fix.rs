@@ -3,7 +3,7 @@
 
 use egui::{CornerRadius, RichText, Ui};
 
-use crate::{theme, widgets};
+use crate::theme;
 
 /// Lines shown of each side.
 const MAX_LINES: usize = 10;
@@ -54,11 +54,10 @@ pub fn show(ui: &Ui, p: &Preview) -> Option<bool> {
     let c = theme::c();
     let mut answer = None;
     let font = egui::TextStyle::Monospace.resolve(ui.style());
-    let modal = egui::Modal::new(egui::Id::unique("yaml_fix")).show(ui.ctx(), |ui| {
-        ui.set_width(520.0);
-        ui.label(crate::theme::title(p.fix.label.clone()));
-        ui.label(widgets::dim(p.what.as_str()));
-        ui.add_space(6.0);
+    let modal = super::dialog::show(ui.ctx(), "yaml_fix", 540.0, |ui| {
+        use super::dialog::{self, Button, Tone};
+        dialog::header(ui, dialog::icon::FIX, Tone::Ask, p.fix.label.clone());
+        dialog::text(ui, p.what.as_str());
         let side = |ui: &mut Ui, sign: &str, colour: egui::Color32, after: bool| {
             let mut text: Vec<String> = p
                 .lines
@@ -75,8 +74,8 @@ pub fn show(ui: &Ui, p: &Preview) -> Option<bool> {
             }
             egui::Frame::new()
                 .fill(colour.gamma_multiply(0.12))
-                .corner_radius(CornerRadius::same(4))
-                .inner_margin(egui::Margin::same(6))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(10, 8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(
@@ -88,16 +87,15 @@ pub fn show(ui: &Ui, p: &Preview) -> Option<bool> {
         };
         side(ui, "−", c.red, false);
         side(ui, "+", c.green, true);
-        ui.add_space(6.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .button("Apply Fix")
+        dialog::undo_note(ui, true, "⌘Z undoes it.");
+        dialog::footer(ui, |ui| {
+            if dialog::button(ui, "Apply Fix", Button::Main, true)
                 .on_hover_text("Enter (⌘Z undoes it)")
                 .clicked()
             {
                 answer = Some(true);
             }
-            if ui.button("Cancel").clicked() {
+            if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                 answer = Some(false);
             }
         });

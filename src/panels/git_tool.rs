@@ -2,6 +2,7 @@
 //! the selected commit's details; a file opens its diff) and the
 //! **Worktrees** (list, add, open in a new window, remove).
 
+use super::dialog::{self, Button, Tone};
 use std::path::{Path, PathBuf};
 
 use egui::{Align2, Color32, RichText, TextEdit, Ui, pos2, vec2};
@@ -535,10 +536,8 @@ fn worktrees_tab(
     // Add.
     if let Some(prompt) = &mut t.add {
         let mut done = false;
-        let modal = egui::Modal::new(egui::Id::unique("add_worktree")).show(ui.ctx(), |ui| {
-            ui.set_width(460.0);
-            ui.label(crate::theme::title("New worktree"));
-            ui.add_space(4.0);
+        let modal = dialog::show(ui.ctx(), "add_worktree", 480.0, |ui| {
+            dialog::header(ui, dialog::icon::WORKTREE, Tone::Ask, "New worktree");
             ui.horizontal(|ui| {
                 ui.label("Branch");
                 let field = ui.add(
@@ -578,10 +577,9 @@ fn worktrees_tab(
                     prompt.edited = true;
                 }
             });
-            ui.add_space(8.0);
             let ok = !prompt.branch.trim().is_empty() && !prompt.path.trim().is_empty();
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add_enabled(ok, egui::Button::new("Create")).clicked() {
+            dialog::footer(ui, |ui| {
+                if dialog::button(ui, "Create", Button::Main, ok).clicked() {
                     *action = Some(GitToolAction::Run(Action::AddWorktree {
                         path: PathBuf::from(prompt.path.trim()),
                         branch: prompt.branch.trim().to_owned(),
@@ -589,7 +587,7 @@ fn worktrees_tab(
                     }));
                     done = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                     done = true;
                 }
             });
@@ -601,34 +599,35 @@ fn worktrees_tab(
     // Remove.
     if let Some((w, dirty)) = t.confirm_remove.clone() {
         let mut done = false;
-        let modal = egui::Modal::new(egui::Id::unique("remove_worktree")).show(ui.ctx(), |ui| {
-            ui.set_width(440.0);
-            ui.label(
-                RichText::new(format!(
-                    "Remove the worktree at {}?",
-                    crate::projects::tilde(&w.path)
-                ))
-                .strong(),
+        let modal = dialog::show(ui.ctx(), "remove_worktree", 460.0, |ui| {
+            dialog::header(
+                ui,
+                dialog::icon::DELETE,
+                Tone::Danger,
+                "Remove this worktree?",
             );
+            dialog::well(ui, |ui| {
+                ui.label(RichText::new(crate::projects::tilde(&w.path)).color(c.text));
+            });
             if dirty {
-                ui.label(
-                    RichText::new("It has uncommitted changes. Removing it deletes them.")
-                        .color(c.orange),
+                dialog::undo_note(
+                    ui,
+                    false,
+                    "It has uncommitted changes. Removing it deletes them.",
                 );
             } else {
-                ui.label(widgets::dim("Its folder is deleted; the branch stays."));
+                dialog::text(ui, "Its folder is deleted; the branch stays.");
             }
-            ui.add_space(8.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            dialog::footer(ui, |ui| {
                 let label = if dirty { "Remove Anyway" } else { "Remove" };
-                if ui.button(label).clicked() {
+                if dialog::button(ui, label, Button::Danger, true).clicked() {
                     *action = Some(GitToolAction::Run(Action::RemoveWorktree {
                         path: w.path.clone(),
                         force: dirty,
                     }));
                     done = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                     done = true;
                 }
             });

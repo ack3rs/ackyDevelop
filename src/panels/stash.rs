@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use egui::{Id, RichText, TextEdit, Ui, UiBuilder};
 
 use super::commit::CommitAction;
+use super::dialog::{self, Button, Tone};
 use super::diff::Load;
 use crate::git::review::NO_FILE;
 use crate::git::stash::{self, File, Stash};
@@ -233,20 +234,21 @@ fn confirm(ui: &Ui, p: &mut StashPanel, busy: bool, action: &mut Option<CommitAc
     let Some(s) = p.confirm.clone() else {
         return;
     };
-    let modal = egui::Modal::new(Id::unique("drop_stash")).show(ui.ctx(), |ui| {
-        ui.set_max_width(390.0);
-        ui.label(crate::theme::title("Drop this stash?"));
-        ui.label(title(&s));
-        ui.label(widgets::dim(format!("{} · {}", s.branch, s.when)));
-        ui.label("Its changes will be deleted. This cannot be undone.");
-        ui.horizontal(|ui| {
-            if ui.button("Cancel").clicked() {
-                p.confirm = None;
-            }
-            let label = RichText::new("Drop Stash").color(theme::c().red);
-            if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
+    let modal = dialog::show(ui.ctx(), "drop_stash", 420.0, |ui| {
+        dialog::header(ui, dialog::icon::DELETE, Tone::Danger, "Drop this stash?");
+        dialog::well(ui, |ui| {
+            ui.label(title(&s));
+            ui.label(widgets::dim(format!("{} · {}", s.branch, s.when)));
+        });
+        dialog::text(ui, "Its changes will be deleted.");
+        dialog::undo_note(ui, false, "This cannot be undone.");
+        dialog::footer(ui, |ui| {
+            if dialog::button(ui, "Drop Stash", Button::Danger, !busy).clicked() {
                 let hash = s.hash.clone();
                 *action = Some(CommitAction::Stash(Action::StashDrop { hash }));
+                p.confirm = None;
+            }
+            if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                 p.confirm = None;
             }
         });

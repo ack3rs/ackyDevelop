@@ -151,9 +151,18 @@ reason in orange where the shortcut would be.
 
 Commit's Push, New Project, Clone, Rollback, "Save changes?" and the rest.
 
-- A bold title that asks the question or names the job. Then what will happen, then the
-  fields, then the buttons.
-- An action that can't be undone is red.
+All drawn by `panels/dialog.rs`, so they stay alike.
+
+- A card with 20 pt of room inside, rounded 12, a soft shadow; the window behind is dimmed.
+- At the top, an icon in a tinted square beside a bold title that asks the question or
+  names the job. The tint says what kind it is: accent for an ordinary job, orange for
+  one to think about, red for one that loses something.
+- Then what will happen, in plain text. Files and other lists sit in a darker well: each
+  file with its icon, its name, and its folder dim after it.
+- A dim note with an icon says what undoes it (⌘Z) or that nothing can.
+- Then the fields, then a hairline across the card and the buttons at the right: Cancel,
+  then the action last. The action is filled: accent with dark text, or red when it can't
+  be undone. Don't Save sits apart at the far left.
 
 ### A client's question
 

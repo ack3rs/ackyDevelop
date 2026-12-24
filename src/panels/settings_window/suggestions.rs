@@ -1745,76 +1745,50 @@ pub(super) fn after(ctx: &egui::Context, st: &mut State, s: &mut Suggestions) {
     let mut trial = s.clone();
     trial.choose(k);
     let host = trial.sends_to().unwrap_or_else(|| k.title().to_owned());
-    let c = theme::c();
-    let frame = Frame::new()
-        .fill(c.group_bg)
-        .stroke(Stroke::new(1.0, c.control_edge))
-        .corner_radius(12)
-        .inner_margin(Margin::same(24));
-    egui::Modal::new(egui::Id::unique("send_code_to_cloud"))
-        .frame(frame)
-        .backdrop_color(Color32::from_black_alpha(140))
-        .show(ctx, |ui| {
-            ui.set_width(412.0);
-            ui.spacing_mut().item_spacing.y = 14.0;
-            ui.label(
-                RichText::new(format!("Send your code to {}?", k.title()))
-                    .font(mono(17.0))
-                    .strong()
-                    .color(c.text),
-            );
-            let now = match current {
-                Some(was) if was == k => String::new(),
-                Some(was) if was.is_cloud() => {
-                    format!("Until now suggestions came from {}. ", was.title())
-                }
-                Some(_) => "Until now suggestions ran on this Mac. ".to_owned(),
-                None => String::new(),
+    crate::panels::dialog::show(ctx, "send_code_to_cloud", 440.0, |ui| {
+        use crate::panels::dialog::{self, Button, Tone};
+        dialog::header(
+            ui,
+            egui_phosphor::regular::CLOUD_ARROW_UP,
+            Tone::Caution,
+            format!("Send your code to {}?", k.title()),
+        );
+        let now = match current {
+            Some(was) if was == k => String::new(),
+            Some(was) if was.is_cloud() => {
+                format!("Until now suggestions came from {}. ", was.title())
+            }
+            Some(_) => "Until now suggestions ran on this Mac. ".to_owned(),
+            None => String::new(),
+        };
+        dialog::text(
+            ui,
+            format!(
+                "{now}With {}, the code around your caret goes to {host} as you type.",
+                k.title()
+            ),
+        );
+        dialog::note(
+            ui,
+            egui_phosphor::regular::SHIELD_CHECK,
+            ".env files and keys are never sent, and lines that look like secrets are \
+             hidden. You won't be asked again.",
+        );
+        dialog::footer(ui, |ui| {
+            let label = format!("Use {}", k.title());
+            if dialog::button(ui, &label, Button::Main, true).clicked() {
+                answer = Some(true);
+            }
+            let keep = match current {
+                Some(was) if was == k => "Not now".to_owned(),
+                Some(was) => format!("Keep {}", was.title()),
+                None => "Cancel".to_owned(),
             };
-            ui.add(
-                egui::Label::new(
-                    RichText::new(format!(
-                        "{now}With {}, the code around your caret goes to {host} as you type.",
-                        k.title()
-                    ))
-                    .font(mono(13.0))
-                    .color(c.label),
-                )
-                .wrap(),
-            );
-            ui.add(
-                egui::Label::new(help_rich(
-                    ".env files, keys and lines that set a secret are still never sent. \
-                     You won't be asked again.",
-                ))
-                .wrap(),
-            );
-            ui.add_space(6.0 - 14.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                let primary = egui::Button::new(
-                    RichText::new(format!("Use {}", k.title()))
-                        .font(mono(13.0))
-                        .strong()
-                        .color(c.window_bg),
-                )
-                .fill(c.accent)
-                .stroke(Stroke::NONE)
-                .corner_radius(6)
-                .min_size(vec2(0.0, 30.0));
-                if ui.add(primary).clicked() {
-                    answer = Some(true);
-                }
-                let keep = match current {
-                    Some(was) if was == k => "Not now".to_owned(),
-                    Some(was) => format!("Keep {}", was.title()),
-                    None => "Cancel".to_owned(),
-                };
-                if button(ui, &keep).clicked() {
-                    answer = Some(false);
-                }
-            });
+            if dialog::button(ui, &keep, Button::Plain, true).clicked() {
+                answer = Some(false);
+            }
         });
+    });
     match answer {
         Some(true) => {
             s.cloud_ok = true;

@@ -13,7 +13,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use egui::{Id, Key, RichText, TextEdit, Ui};
+use egui::{Key, RichText, TextEdit, Ui};
 use egui_phosphor::regular as icon;
 
 use super::diff::Load;
@@ -491,16 +491,18 @@ pub fn push_dialog(ctx: &egui::Context, d: &mut PushDialog) -> (Option<Action>, 
     d.outgoing.poll();
     let mut action = None;
     let mut open = true;
-    let modal = egui::Modal::new(Id::unique("push_dialog")).show(ctx, |ui| {
-        ui.set_width(560.0);
+    let modal = super::dialog::show(ctx, "push_dialog", 560.0, |ui| {
+        use super::dialog::{self, Button, Tone};
         match &d.outgoing {
             Load::Waiting(_) => {
+                dialog::header(ui, dialog::icon::PUSH, Tone::Ask, "Push");
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new());
                     ui.label("Finding outgoing commits…");
                 });
             }
             Load::Error(e) => {
+                dialog::header(ui, dialog::icon::PUSH, Tone::Danger, "Can't push");
                 ui.label(RichText::new(e).color(c.red));
             }
             Load::Ready(out) => {
@@ -508,61 +510,97 @@ pub fn push_dialog(ctx: &egui::Context, d: &mut PushDialog) -> (Option<Action>, 
                     Some(up) => up.clone(),
                     None => format!("{}/{} (new)", out.remote, out.branch),
                 };
-                ui.label(
-                    crate::theme::title(format!("Push {} → {target}", out.branch)),
+                let tone = if d.force_with_lease {
+                    Tone::Danger
+                } else {
+                    Tone::Ask
+                };
+                dialog::header(
+                    ui,
+                    dialog::icon::PUSH,
+                    tone,
+                    format!("Push {} → {target}", out.branch),
                 );
-                ui.add_space(4.0);
                 if out.commits.is_empty() {
-                    ui.label(widgets::dim("Nothing to push: the remote has every commit."));
+                    dialog::note(
+                        ui,
+                        egui_phosphor::regular::CHECK,
+                        "Nothing to push: the remote has every commit.",
+                    );
+                } else {
+                    let n = out.commits.len();
+                    dialog::caption(ui, &format!("{n} commit{}", if n == 1 { "" } else { "s" }));
                 }
-                egui::ScrollArea::vertical()
-                    .id_salt("push_commits")
-                    .max_height(300.0)
-                    .show(ui, |ui| {
-                        for commit in &out.commits {
-                            egui::CollapsingHeader::new(
-                                RichText::new(format!("{}  {}", commit.short, commit.subject)),
-                            )
-                            .id_salt(("push_commit", &commit.short))
+                if !out.commits.is_empty() {
+                    dialog::well(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("push_commits")
+                            .max_height(300.0)
                             .show(ui, |ui| {
-                                ui.label(widgets::dim(format!("{} · {}", commit.author, commit.when)));
-                                for (s, path) in &commit.files {
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new(s).monospace().color(c.text_dim));
-                                        ui.label(path);
+                                for commit in &out.commits {
+                                    egui::CollapsingHeader::new(RichText::new(format!(
+                                        "{}  {}",
+                                        commit.short, commit.subject
+                                    )))
+                                    .id_salt(("push_commit", &commit.short))
+                                    .show(ui, |ui| {
+                                        ui.label(widgets::dim(format!(
+                                            "{} · {}",
+                                            commit.author, commit.when
+                                        )));
+                                        for (s, path) in &commit.files {
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(s).monospace().color(c.text_dim),
+                                                );
+                                                ui.label(path);
+                                            });
+                                        }
                                     });
                                 }
                             });
-                        }
                     });
+                }
                 let set = d.set_upstream.get_or_insert(out.upstream.is_none());
                 ui.add_space(6.0);
-                widgets::checkbox(ui, egui::Checkbox::new(set, format!("Set upstream ({}/{})", out.remote, out.branch)))
-                    .on_hover_text("Track the remote branch, so Update and ahead/behind counts work");
+                widgets::checkbox(
+                    ui,
+                    egui::Checkbox::new(
+                        set,
+                        format!("Set upstream ({}/{})", out.remote, out.branch),
+                    ),
+                )
+                .on_hover_text("Track the remote branch, so Update and ahead/behind counts work");
                 widgets::checkbox(ui, egui::Checkbox::new(&mut d.force_with_lease, "Force push (with lease)"))
                     .on_hover_text("Overwrite the remote branch, but only if nobody else has pushed to it since your last fetch");
-                ui.add_space(8.0);
                 let branch = out.branch.clone();
-                let nothing = out.commits.is_empty() && out.upstream.is_some() && !d.force_with_lease;
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = if d.force_with_lease { "Force Push" } else { "Push" };
-                    if ui.add_enabled(!nothing, egui::Button::new(label)).clicked() {
+                let nothing =
+                    out.commits.is_empty() && out.upstream.is_some() && !d.force_with_lease;
+                dialog::footer(ui, |ui| {
+                    let (label, kind) = if d.force_with_lease {
+                        ("Force Push", Button::Danger)
+                    } else {
+                        ("Push", Button::Main)
+                    };
+                    if dialog::button(ui, label, kind, !nothing).clicked() {
                         action = Some(Action::PushWith {
                             branch,
                             force_with_lease: d.force_with_lease,
                             set_upstream: *set,
                         });
                     }
-                    if ui.button("Cancel").clicked() {
+                    if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                         open = false;
                     }
                 });
                 return;
             }
         }
-        if ui.button("Close").clicked() {
-            open = false;
-        }
+        dialog::footer(ui, |ui| {
+            if dialog::button(ui, "Close", Button::Plain, true).clicked() {
+                open = false;
+            }
+        });
     });
     if modal.should_close() {
         open = false;

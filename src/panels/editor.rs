@@ -17,7 +17,6 @@ use crate::editor::{Config, EditorCore};
 use crate::highlight::Lang;
 use crate::settings::Settings;
 use crate::theme;
-use crate::widgets;
 
 /// Refuse to open files larger than this.
 pub(crate) const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
@@ -1575,9 +1574,9 @@ fn go_to_line(ui: &mut Ui, state: &mut EditorState) {
     };
     let lines = doc.text.lines().count().max(1);
     let mut done = None;
-    let modal = egui::Modal::new(egui::Id::unique("go_to_line")).show(ui.ctx(), |ui| {
-        ui.set_width(260.0);
-        ui.label(crate::theme::title("Go to Line"));
+    let modal = crate::panels::dialog::show(ui.ctx(), "go_to_line", 280.0, |ui| {
+        use crate::panels::dialog::{self, Tone};
+        dialog::header(ui, dialog::icon::GO_TO_LINE, Tone::Ask, "Go to Line");
         let field = ui.add(
             egui::TextEdit::singleline(text)
                 .hint_text(format!("1–{lines}"))
@@ -1673,26 +1672,30 @@ fn disk_conflict(ui: &mut Ui, state: &mut EditorState, id: u64, close: bool) {
     };
     let title = doc.title();
     let mut choice = 0;
-    egui::Modal::new(egui::Id::unique("disk_conflict")).show(ui.ctx(), |ui| {
-        ui.set_width(400.0);
-        ui.label(crate::theme::title(format!("“{title}” changed on disk")));
-        ui.label(widgets::dim(
+    crate::panels::dialog::show(ui.ctx(), "disk_conflict", 440.0, |ui| {
+        use crate::panels::dialog::{self, Button, Tone};
+        dialog::header(
+            ui,
+            dialog::icon::WARNING,
+            Tone::Caution,
+            format!("“{title}” changed on disk"),
+        );
+        dialog::text(
+            ui,
             "Something else (git, a formatter, another app) changed this file \
              since you opened it. Saving now would replace that change.",
-        ));
-        ui.add_space(10.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("Overwrite").clicked() {
+        );
+        dialog::footer(ui, |ui| {
+            if dialog::button(ui, "Overwrite", Button::Danger, true).clicked() {
                 choice = 1;
             }
-            if ui
-                .button("Reload")
+            if dialog::button(ui, "Reload", Button::Plain, true)
                 .on_hover_text("Drop your edits and load the disk version")
                 .clicked()
             {
                 choice = 2;
             }
-            if ui.button("Cancel").clicked() {
+            if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                 choice = 3;
             }
         });
@@ -2046,23 +2049,27 @@ fn confirm_close(ui: &mut Ui, state: &mut EditorState, id: u64) -> Option<Editor
     let title = doc.title();
     let has_path = doc.path.is_some();
     let mut choice = None;
-    egui::Modal::new(egui::Id::unique("confirm_close")).show(ui.ctx(), |ui| {
-        ui.set_width(340.0);
-        ui.label(crate::theme::title(format!("Save changes to “{title}”?")));
-        ui.label(widgets::dim(
-            "Your changes will be lost if you don’t save them.",
-        ));
-        ui.add_space(10.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("Save").clicked() {
+    crate::panels::dialog::show(ui.ctx(), "confirm_close", 420.0, |ui| {
+        use crate::panels::dialog::{self, Button, Tone};
+        dialog::header(
+            ui,
+            dialog::icon::SAVE,
+            Tone::Ask,
+            format!("Save changes to “{title}”?"),
+        );
+        dialog::text(ui, "Your changes will be lost if you don’t save them.");
+        dialog::footer(ui, |ui| {
+            if dialog::button(ui, "Save", Button::Main, true).clicked() {
                 choice = Some(1);
             }
-            if ui.button("Cancel").clicked() {
+            if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                 choice = Some(0);
             }
-            if ui.button("Don’t Save").clicked() {
-                choice = Some(2);
-            }
+            dialog::aside(ui, |ui| {
+                if dialog::button(ui, "Don’t Save", Button::Plain, true).clicked() {
+                    choice = Some(2);
+                }
+            });
         });
     });
     match choice {

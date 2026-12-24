@@ -308,26 +308,28 @@ pub fn show(ui: &mut Ui, panel: &mut SearchPanel, root: &Path) -> Option<SearchA
     if panel.confirming {
         let (files, matches) = panel.included();
         let mut choice = None;
-        let modal =
-            egui::Modal::new(egui::Id::unique("confirm_project_replace")).show(ui.ctx(), |ui| {
-                ui.set_width(420.0);
-                ui.label(crate::theme::title(format!(
-                    "Replace {matches} matches in {files} files?"
-                )));
-                ui.label(widgets::dim(
-                    "Open files change in the editor, where ⌘Z undoes it. Other files are written \
+        let modal = super::dialog::show(ui.ctx(), "confirm_project_replace", 460.0, |ui| {
+            use super::dialog::{self, Button, Tone};
+            dialog::header(
+                ui,
+                dialog::icon::REPLACE,
+                Tone::Caution,
+                format!("Replace {matches} matches in {files} files?"),
+            );
+            dialog::text(
+                ui,
+                "Open files change in the editor, where ⌘Z undoes it. Other files are written \
                  to disk now, except any that changed since the search.",
-                ));
-                ui.add_space(10.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Replace").clicked() {
-                        choice = Some(true);
-                    }
-                    if ui.button("Cancel").clicked() {
-                        choice = Some(false);
-                    }
-                });
+            );
+            dialog::footer(ui, |ui| {
+                if dialog::button(ui, "Replace", Button::Main, true).clicked() {
+                    choice = Some(true);
+                }
+                if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
+                    choice = Some(false);
+                }
             });
+        });
         if modal.should_close() {
             choice.get_or_insert(false);
         }

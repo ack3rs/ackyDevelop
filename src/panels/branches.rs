@@ -9,10 +9,11 @@
 //! → opens that submenu rather than checking out (#6); in it the arrows
 //! move and Enter runs. ← or Esc closes the submenu, and Esc again the popup.
 
+use super::dialog::{self, Button, Tone};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use egui::{Align2, Color32, Id, Key, RichText, TextEdit};
+use egui::{Align2, Id, Key, TextEdit};
 use egui_phosphor::regular as icon;
 
 use crate::git::{Action, Branch};
@@ -1159,22 +1160,29 @@ fn prompt(ctx: &egui::Context, p: &mut BranchPopup) -> Option<Pick> {
     let prompt = p.prompt.as_mut()?;
     let mut pick = None;
     let mut done = false;
-    let modal = egui::Modal::new(Id::unique("branch_prompt")).show(ctx, |ui| {
-        ui.set_width(380.0);
+    let modal = dialog::show(ctx, "branch_prompt", 420.0, |ui| {
         let enter = ui.input(|i| i.key_pressed(Key::Enter));
         match prompt {
-            Prompt::NewBranch { from, name, checkout } => {
-                ui.label(crate::theme::title(match from {
+            Prompt::NewBranch {
+                from,
+                name,
+                checkout,
+            } => {
+                let title = match from {
                     Some(f) => format!("New branch from {f}"),
                     None => "New branch".to_owned(),
-                }));
-                let field = ui.add(TextEdit::singleline(name).hint_text("Branch name").desired_width(f32::INFINITY));
+                };
+                dialog::header(ui, dialog::icon::BRANCH, Tone::Ask, title);
+                let field = ui.add(
+                    TextEdit::singleline(name)
+                        .hint_text("Branch name")
+                        .desired_width(f32::INFINITY),
+                );
                 field.request_focus();
                 widgets::checkbox(ui, egui::Checkbox::new(checkout, "Checkout branch"));
-                ui.add_space(8.0);
                 let ok = !name.trim().is_empty();
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(ok, egui::Button::new("Create")).clicked() || (enter && ok) {
+                dialog::footer(ui, |ui| {
+                    if dialog::button(ui, "Create", Button::Main, ok).clicked() || (enter && ok) {
                         pick = Some(Pick::Run(Action::NewBranch {
                             name: name.trim().to_owned(),
                             from: from.clone(),
@@ -1182,64 +1190,83 @@ fn prompt(ctx: &egui::Context, p: &mut BranchPopup) -> Option<Pick> {
                         }));
                         done = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                         done = true;
                     }
                 });
             }
             Prompt::Rename { from, to } => {
-                ui.label(crate::theme::title(format!("Rename {from}")));
-                ui.add(TextEdit::singleline(to).desired_width(f32::INFINITY)).request_focus();
-                ui.add_space(8.0);
+                dialog::header(
+                    ui,
+                    dialog::icon::BRANCH,
+                    Tone::Ask,
+                    format!("Rename {from}"),
+                );
+                ui.add(TextEdit::singleline(to).desired_width(f32::INFINITY))
+                    .request_focus();
                 let ok = !to.trim().is_empty() && to.trim() != from;
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(ok, egui::Button::new("Rename")).clicked() || (enter && ok) {
+                dialog::footer(ui, |ui| {
+                    if dialog::button(ui, "Rename", Button::Main, ok).clicked() || (enter && ok) {
                         pick = Some(Pick::Run(Action::Rename {
                             from: from.clone(),
                             to: to.trim().to_owned(),
                         }));
                         done = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                         done = true;
                     }
                 });
             }
             Prompt::Revision(rev) => {
-                ui.label(crate::theme::title("Checkout tag or revision"));
-                ui.add(TextEdit::singleline(rev).hint_text("v1.2.0, a1b2c3d, HEAD~2…").desired_width(f32::INFINITY))
-                    .request_focus();
-                ui.label(widgets::dim("Checks out without a branch (detached HEAD)."));
-                ui.add_space(8.0);
+                dialog::header(
+                    ui,
+                    dialog::icon::BRANCH,
+                    Tone::Ask,
+                    "Checkout tag or revision",
+                );
+                ui.add(
+                    TextEdit::singleline(rev)
+                        .hint_text("v1.2.0, a1b2c3d, HEAD~2…")
+                        .desired_width(f32::INFINITY),
+                )
+                .request_focus();
+                dialog::note(
+                    ui,
+                    egui_phosphor::regular::INFO,
+                    "Checks out without a branch (detached HEAD).",
+                );
                 let ok = !rev.trim().is_empty();
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(ok, egui::Button::new("Checkout")).clicked() || (enter && ok) {
+                dialog::footer(ui, |ui| {
+                    if dialog::button(ui, "Checkout", Button::Main, ok).clicked() || (enter && ok) {
                         pick = Some(Pick::Run(Action::Checkout(rev.trim().to_owned())));
                         done = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                         done = true;
                     }
                 });
             }
             Prompt::ForceDelete(name) => {
-                ui.label(crate::theme::title(format!("Delete {name} anyway?")));
-                ui.label(widgets::dim(
+                dialog::header(
+                    ui,
+                    dialog::icon::DELETE,
+                    Tone::Danger,
+                    format!("Delete {name} anyway?"),
+                );
+                dialog::text(
+                    ui,
                     "It has commits that aren't merged anywhere else. They'll only be reachable from the reflog.",
-                ));
-                ui.add_space(8.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(egui::Button::new(RichText::new("Delete").color(Color32::WHITE)).fill(theme::c().red))
-                        .clicked()
-                    {
+                );
+                dialog::footer(ui, |ui| {
+                    if dialog::button(ui, "Delete", Button::Danger, true).clicked() {
                         pick = Some(Pick::Run(Action::Delete {
                             name: name.clone(),
                             force: true,
                         }));
                         done = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                         done = true;
                     }
                 });

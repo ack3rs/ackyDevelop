@@ -9,6 +9,7 @@ pub mod branches;
 pub mod breadcrumbs;
 pub mod commit;
 pub mod debug;
+pub mod dialog;
 pub mod diff;
 pub mod editor;
 pub mod file_tree;

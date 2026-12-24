@@ -26,7 +26,6 @@ use crate::panels::{
 use crate::projects::{Project, RecentProjects};
 use crate::settings::Settings;
 use crate::theme;
-use crate::widgets;
 
 /// Things panels ask the app to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -1882,24 +1881,35 @@ impl AckyDevelop {
             _ => "closing the project",
         };
         let mut choice = 0;
-        egui::Modal::new(egui::Id::unique("confirm_leave")).show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.label(crate::theme::title(format!("Save changes before {verb}?")));
-            ui.label(widgets::dim(dirty.join(", ")));
+        crate::panels::dialog::show(ctx, "confirm_leave", 440.0, |ui| {
+            use crate::panels::dialog::{self, Button, Tone};
+            dialog::header(
+                ui,
+                dialog::icon::SAVE,
+                Tone::Ask,
+                format!("Save changes before {verb}?"),
+            );
+            dialog::caption(ui, "Unsaved");
+            dialog::well(ui, |ui| {
+                for name in &dirty {
+                    dialog::file(ui, name, "");
+                }
+            });
             if let Some(error) = &ws.editor.error {
                 ui.label(egui::RichText::new(error).color(theme::c().red));
             }
-            ui.add_space(10.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Save All").clicked() {
+            dialog::footer(ui, |ui| {
+                if dialog::button(ui, "Save All", Button::Main, true).clicked() {
                     choice = 1;
                 }
-                if ui.button("Cancel").clicked() {
+                if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                     choice = 2;
                 }
-                if ui.button("Don’t Save").clicked() {
-                    choice = 3;
-                }
+                dialog::aside(ui, |ui| {
+                    if dialog::button(ui, "Don’t Save", Button::Plain, true).clicked() {
+                        choice = 3;
+                    }
+                });
             });
         });
         match choice {
@@ -3510,18 +3520,20 @@ fn shortcuts(ctx: &egui::Context, state: &commands::State) -> Vec<Cmd> {
 /// Cancel (or Escape), None while it waits.
 fn ask_create_makefile(ctx: &egui::Context, project: &str) -> Option<bool> {
     let mut choice = None;
-    let modal = egui::Modal::new(egui::Id::unique("create_makefile")).show(ctx, |ui| {
-        ui.set_width(380.0);
-        ui.label(crate::theme::title("Create a Makefile?"));
-        ui.label(widgets::dim(format!(
-            "{project} has no Makefile in its root folder. Create one with some starter targets?"
-        )));
-        ui.add_space(10.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Create").clicked() {
+    let modal = crate::panels::dialog::show(ctx, "create_makefile", 420.0, |ui| {
+        use crate::panels::dialog::{self, Button, Tone};
+        dialog::header(ui, dialog::icon::NEW_FILE, Tone::Ask, "Create a Makefile?");
+        dialog::text(
+            ui,
+            format!(
+                "{project} has no Makefile in its root folder. Create one with some starter targets?"
+            ),
+        );
+        dialog::footer(ui, |ui| {
+            if dialog::button(ui, "Create", Button::Main, true).clicked() {
                 choice = Some(true);
             }
-            if ui.button("Cancel").clicked() {
+            if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                 choice = Some(false);
             }
         });

@@ -349,27 +349,35 @@ impl FileTree {
         let Some(path) = self.confirm.clone() else {
             return;
         };
-        let modal = egui::Modal::new(egui::Id::unique("permanent_delete")).show(ui.ctx(), |ui| {
-            ui.set_max_width(390.);
-            ui.label(crate::theme::title("Delete permanently?"));
-            ui.label(
-                path.strip_prefix(&self.root)
-                    .unwrap_or(&path)
-                    .display()
-                    .to_string(),
+        use crate::panels::dialog::{self, Button, Tone};
+        let modal = dialog::show(ui.ctx(), "permanent_delete", 420.0, |ui| {
+            dialog::header(
+                ui,
+                dialog::icon::DELETE,
+                Tone::Danger,
+                "Delete permanently?",
             );
-            ui.label("This removes the item and its contents without using the Trash.");
-            ui.label("This cannot be undone.");
-            ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
-                    self.confirm = None;
-                }
-                let label = egui::RichText::new("Delete Permanently").color(crate::theme::c().red);
-                if ui.button(label).clicked() {
+            let rel = path
+                .strip_prefix(&self.root)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
+            let (folder, file) = rel.rsplit_once('/').unwrap_or(("", &rel));
+            dialog::well(ui, |ui| dialog::file(ui, file, folder));
+            dialog::text(
+                ui,
+                "This removes the item and its contents without using the Trash.",
+            );
+            dialog::undo_note(ui, false, "This cannot be undone.");
+            dialog::footer(ui, |ui| {
+                if dialog::button(ui, "Delete Permanently", Button::Danger, true).clicked() {
                     self.pending = Some(Operation::Remove {
-                        path,
+                        path: path.clone(),
                         permanent: true,
                     });
+                    self.confirm = None;
+                }
+                if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                     self.confirm = None;
                 }
             });

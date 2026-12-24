@@ -1,12 +1,13 @@
 //! The offer to add a target to the Makefile (#60): the lines it would add,
 //! and which program they're for when that isn't clear.
 
+use super::dialog::{self, Button, Tone};
 use std::path::Path;
 
 use egui::{CornerRadius, RichText, Ui};
 
 use crate::makefile::{self, Addition};
-use crate::{theme, widgets};
+use crate::theme;
 
 /// The target that's wanted.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -79,8 +80,7 @@ impl Offer {
 pub fn show(ctx: &egui::Context, offer: &mut Offer, root: &Path) -> Option<bool> {
     let c = theme::c();
     let mut answer = None;
-    let modal = egui::Modal::new(egui::Id::unique("target_offer")).show(ctx, |ui| {
-        ui.set_width(620.0);
+    let modal = dialog::show(ctx, "target_offer", 620.0, |ui| {
         let (title, lines) = match &offer.makefile {
             Some(m) => {
                 let add = offer.addition(root, m);
@@ -89,18 +89,26 @@ pub fn show(ctx: &egui::Context, offer: &mut Offer, root: &Path) -> Option<bool>
             }
             None => ("Create a Makefile?".to_owned(), offer.whole(root)),
         };
-        ui.label(crate::theme::title(title));
-        ui.label(widgets::dim(match &offer.makefile {
-            Some(_) if offer.wanted == Wanted::Run => "It runs the program in a terminal.",
-            Some(_) => "It runs the program under Delve in a terminal, and the Debug window opens.",
-            None => {
-                "The project has no Makefile. This one has some starter targets, with one for \
+        let glyph = match offer.wanted {
+            Wanted::Run => egui_phosphor::regular::PLAY,
+            Wanted::Debug => dialog::icon::DEBUG,
+        };
+        dialog::header(ui, glyph, Tone::Ask, title);
+        dialog::text(
+            ui,
+            match &offer.makefile {
+                Some(_) if offer.wanted == Wanted::Run => "It runs the program in a terminal.",
+                Some(_) => {
+                    "It runs the program under Delve in a terminal, and the Debug window opens."
+                }
+                None => {
+                    "The project has no Makefile. This one has some starter targets, with one for \
                  debugging."
-            }
-        }));
+                }
+            },
+        );
         if offer.packages.len() > 1 {
-            ui.add_space(6.0);
-            ui.label("Which program?");
+            dialog::caption(ui, "Which program?");
             egui::ScrollArea::vertical()
                 .id_salt("programs")
                 .max_height(110.0)
@@ -126,11 +134,11 @@ pub fn show(ctx: &egui::Context, offer: &mut Offer, root: &Path) -> Option<bool>
         } else {
             verb.to_owned()
         };
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(verb).clicked() {
+        dialog::footer(ui, |ui| {
+            if dialog::button(ui, &verb, Button::Main, true).clicked() {
                 answer = Some(true);
             }
-            if ui.button("Cancel").clicked() {
+            if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                 answer = Some(false);
             }
         });
@@ -149,8 +157,8 @@ fn preview(ui: &mut Ui, lines: &str, colour: egui::Color32) {
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     egui::Frame::new()
         .fill(colour.gamma_multiply(0.12))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(egui::Margin::same(6))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             egui::ScrollArea::both()
@@ -168,21 +176,20 @@ fn preview(ui: &mut Ui, lines: &str, colour: egui::Color32) {
 /// The offer to install Delve. Some(true) runs the command in a terminal.
 pub fn show_delve(ctx: &egui::Context) -> Option<bool> {
     let mut answer = None;
-    let modal = egui::Modal::new(egui::Id::unique("install_delve")).show(ctx, |ui| {
-        ui.set_width(520.0);
-        ui.label(crate::theme::title("Install Delve?"));
-        ui.label(widgets::dim(
+    let modal = dialog::show(ctx, "install_delve", 520.0, |ui| {
+        dialog::header(ui, dialog::icon::DEBUG, Tone::Ask, "Install Delve?");
+        dialog::text(
+            ui,
             "Debugging needs Delve (dlv), Go's debugger, and it wasn't found. If you have it \
              somewhere else, set its path in Settings › Go, HTML & HTMX.",
-        ));
+        );
         ui.add_space(6.0);
         preview(ui, crate::dap::INSTALL, theme::c().green);
-        ui.add_space(6.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Install in Terminal").clicked() {
+        dialog::footer(ui, |ui| {
+            if dialog::button(ui, "Install in Terminal", Button::Main, true).clicked() {
                 answer = Some(true);
             }
-            if ui.button("Cancel").clicked() {
+            if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
                 answer = Some(false);
             }
         });
