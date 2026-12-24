@@ -224,7 +224,11 @@ pub struct Sent {
     /// The user message, sent as JSON.
     pub user: serde_json::Value,
     pub system: String,
-    /// Everything sent, for the secret check.
+    /// Everything sent, as one text, that the summary's size is counted from.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "tests check the summary against it")
+    )]
     pub all_text: String,
     /// "add.go › func Add(…) · 3 lines + 4 around · about 120 characters"
     pub summary: String,
@@ -353,8 +357,7 @@ pub fn gather(
     })
 }
 
-/// Add `part` to what the secret check reads, on lines of its own: run on
-/// from the end of the code, a key on its first line would hide.
+/// Add `part` to everything sent, on lines of its own.
 fn add_part(all: &mut String, part: &str) {
     if !all.is_empty() && !all.ends_with('\n') {
         all.push('\n');
@@ -614,7 +617,7 @@ mod tests {
     }
 
     #[test]
-    fn a_secret_on_any_line_sent_is_seen_by_the_secret_check() {
+    fn a_secret_on_any_line_sent_is_hidden_from_the_model() {
         let sh = "export API_TOKEN=ghp_secret\n\ndeploy() {\n  echo hi\n}\n";
         let buf = Buffer::from_str(sh);
         let p = Prompt {
@@ -622,12 +625,14 @@ mod tests {
             ..panel(WorksOn::Function)
         };
         let target = buf.line_start(2)..buf.line_end(4);
+        let hidden = |mut user: serde_json::Value| {
+            crate::mcp::secrets::Hidden::default().hide_json(&mut user);
+            user.to_string()
+        };
         let sent = gather(&p, &buf, Lang::Shell, "deploy.sh", target).unwrap();
-        assert!(
-            sent.all_text.lines().any(crate::project_dir::sets_a_secret),
-            "{:?}",
-            sent.all_text
-        );
+        assert!(sent.user["before"].to_string().contains("ghp_secret"));
+        let user = hidden(sent.user);
+        assert!(!user.contains("ghp_secret"), "{user}");
         // The whole file after a function: its first line too.
         let p = Prompt {
             whole_file: true,
@@ -635,7 +640,9 @@ mod tests {
         };
         let target = buf.line_start(2)..buf.line_end(4);
         let sent = gather(&p, &buf, Lang::Shell, "deploy.sh", target).unwrap();
-        assert!(sent.all_text.lines().any(crate::project_dir::sets_a_secret));
+        assert!(sent.user["file"].to_string().contains("ghp_secret"));
+        let user = hidden(sent.user);
+        assert!(!user.contains("ghp_secret"), "{user}");
     }
 
     #[test]

@@ -24,11 +24,10 @@ pub struct AiAnswer {
     pub range: std::ops::Range<usize>,
     /// The file's version when it was sent.
     pub version: u64,
-    /// What was sent: system prompt, user message, everything (for the
-    /// secret check) and the file's path from the project.
+    /// What was sent: system prompt, user message and the file's path from
+    /// the project.
     pub system: String,
     pub user: serde_json::Value,
-    pub all_text: String,
     pub sent_path: String,
 }
 
@@ -73,7 +72,6 @@ impl AiPanel {
             a.system.clone(),
             a.sent_path.clone(),
             a.user.clone(),
-            &a.all_text,
             ctx.clone(),
         );
         self.pending = Some((i, reply));

@@ -53,6 +53,10 @@ pub struct Settings {
     /// Project plugin files you've approved, by project folder: the text
     /// that was approved. A changed file needs approving again.
     pub approved_plugins: BTreeMap<String, String>,
+    /// Your own files never sent to a model or an MCP client (#41), on top
+    /// of the built-in ones: names or paths, `*` for any run of characters,
+    /// separated by commas, spaces or lines. Only here, never in a project.
+    pub never_send: String,
     /// Every theme by name (#11). Always has [`DEFAULT_THEME`]. Read by
     /// [`Settings::from_toml`], which forgives bad values in a theme.
     #[serde(skip_deserializing)]
@@ -77,6 +81,7 @@ impl Default for Settings {
             plugins: Vec::new(),
             plugin_timeout_secs: 30,
             approved_plugins: BTreeMap::new(),
+            never_send: String::new(),
             suggestions: Suggestions::default(),
             mcp: Mcp::default(),
             ai: crate::ai_prompts::Ai::default(),

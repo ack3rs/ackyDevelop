@@ -141,7 +141,7 @@ impl Plugin {
 }
 
 /// `*` matches any run of characters (including none), case-sensitively.
-fn glob(pattern: &str, text: &str) -> bool {
+pub(crate) fn glob(pattern: &str, text: &str) -> bool {
     let parts: Vec<&str> = pattern.split('*').collect();
     if parts.len() == 1 {
         return pattern == text;

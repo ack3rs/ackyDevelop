@@ -284,6 +284,14 @@ endpoints (OpenAI-compatible elsewhere, FIM endpoints, Anthropic, Google)
 send nearby code to them, and ackyDevelop asks before the first. Keys stay in
 your global settings file.
 
+**Secrets never go to a cloud provider.** Env files, keys, credentials,
+kubeconfig and Terraform state are never sent at all; Settings › About lists
+them, and you can add your own (`*.secret, private/*`). In anything else, a
+line that looks like it holds a secret (`apiKey = "sk-…"`, `password: …`) is
+replaced with a marker before the code goes, and put back in the answer, so a
+suggestion or a rewrite never loses it. Activity says when lines were hidden.
+Nothing is hidden from a model on this Mac, as nothing leaves it.
+
 ## MCP server
 
 ackyDevelop can be an MCP server, so a client such as Claude Code can work in the
@@ -374,7 +382,8 @@ it isn't on your PATH or in `~/go/bin`). It gives:
   manage them, and the page shows what would be sent for the file in front
   of you. Prompts live only in your own settings.toml, as `[[ai.prompts]]`.
   Everything sent has the same checks as suggestions: never `.env` or key
-  files, never code that sets a key or password.
+  files, and lines that hold a key or password are hidden from a cloud
+  provider and put back in the answer.
 
   **AI Comments** is the built-in prompt: it adds a comment above the
   function's signature and short comments in its body, and its answer is

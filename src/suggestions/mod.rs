@@ -1,5 +1,6 @@
 //! Inline suggestions. Context stays bounded and each replacement of the
 //! watch value cancels the previous HTTP future, including a response body.
+use crate::mcp::secrets::{Hidden, holds_one};
 use crate::settings::Suggestions;
 use serde_json::{Value, json};
 use std::sync::mpsc::{self, Receiver};
@@ -94,51 +95,148 @@ impl Service {
     }
 }
 
-/// Files whose contents must never be sent to a suggestion endpoint,
-/// whatever the settings say (Ackers, 2026-12-14: "NEVER send a .env file"):
-/// environment files, credentials, private keys, and ackyDevelop's own
-/// settings.toml (which holds the API key). Other TOML files are sent.
+/// Files never given to a model or an MCP client, by name, case ignored:
+/// `*` matches any run of characters. A pattern with a `/` matches the end
+/// of the path. Shown in Settings › About, next to your own.
+pub const NEVER_SEND: &[&str] = &[
+    // Environment files.
+    ".env",
+    ".env.*",
+    "*.env",
+    ".envrc",
+    ".dev.vars",
+    // Credentials and tokens.
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".git-credentials",
+    "credentials",
+    ".pgpass",
+    ".htpasswd",
+    "credentials.json",
+    "*-credentials.json",
+    "*service-account*.json",
+    "client_secret*.json",
+    "secrets.toml",
+    "secrets.yaml",
+    "secrets.yml",
+    "secrets.json",
+    "kubeconfig",
+    "*.kubeconfig",
+    ".kube/config",
+    ".docker/config.json",
+    // Terraform: variables and state hold secrets in plain text.
+    "*.tfvars",
+    "*.tfvars.json",
+    "*.tfstate",
+    "*.tfstate.backup",
+    // Private keys, certificates and vaults.
+    "id_rsa*",
+    "id_ed25519*",
+    "id_ecdsa*",
+    "id_dsa*",
+    "*.pem",
+    "*.key",
+    "*.p8",
+    "*.p12",
+    "*.pfx",
+    "*.keystore",
+    "*.jks",
+    "*.asc",
+    "*.gpg",
+    "*.age",
+    "*.kdbx",
+    "*.ovpn",
+    "*.mobileprovision",
+];
+
+/// Your own patterns (Settings › About › Never sent), as the app last read
+/// them from settings.toml.
+static YOURS: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
+/// Use `patterns` (comma, space or line separated) as your own never-sent
+/// files from now on.
+pub fn use_never_send(patterns: &str) {
+    let mut yours = YOURS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *yours != patterns {
+        patterns.clone_into(&mut yours);
+    }
+}
+
+/// Files whose contents must never be sent to a model or an MCP client,
+/// whatever the settings say (Ackers, 2026-12-14: "NEVER send a .env
+/// file"): [`NEVER_SEND`], your own patterns, and ackyDevelop's own
+/// settings.toml (which holds the API keys).
 pub fn never_send(path: &std::path::Path) -> bool {
+    let yours = YOURS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    never_send_with(path, &yours)
+}
+
+fn never_send_with(path: &std::path::Path, yours: &str) -> bool {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
-    name == ".env"
-        || name.starts_with(".env.")
-        || name.ends_with(".env")
-        || name == ".envrc"
-        || matches!(
-            name.as_str(),
-            ".netrc" | ".npmrc" | ".pypirc" | ".git-credentials" | "credentials" | ".pgpass"
-        )
-        || name.starts_with("id_rsa")
-        || name.starts_with("id_ed25519")
-        || name.starts_with("id_ecdsa")
-        || name.starts_with("id_dsa")
-        || matches!(
-            ext.as_str(),
-            "pem" | "key" | "p12" | "pfx" | "keystore" | "jks" | "asc"
-        )
+    let whole = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let matches = |pattern: &str| {
+        let pattern = pattern.trim().to_ascii_lowercase();
+        if pattern.is_empty() {
+            false
+        } else if pattern.contains('/') {
+            let pattern = pattern.trim_start_matches('/');
+            crate::plugins::glob(pattern, &whole)
+                || crate::plugins::glob(&format!("*/{pattern}"), &whole)
+        } else {
+            crate::plugins::glob(&pattern, &name)
+        }
+    };
+    NEVER_SEND.iter().any(|p| matches(p))
+        || yours.split([',', ' ', '\n']).any(matches)
         || crate::settings::settings_file().is_some_and(|f| f == path)
 }
 
 /// The last check before anything leaves the machine: never a protected
-/// file, never code that sets a secret.
-fn refuse(r: &Request) -> Result<(), String> {
-    if !r.path.is_empty() && never_send(std::path::Path::new(&r.path)) {
-        return Err("Suggestions are never requested for this file (secrets)".into());
-    }
-    if [&r.header, &r.before, &r.after]
-        .iter()
-        .any(|part| part.lines().any(crate::project_dir::sets_a_secret))
-    {
-        return Err("Suggestion not requested: the code nearby sets a key or password".into());
+/// file. Secrets in other code are hidden, not refused (#37).
+fn refuse(path: &str) -> Result<(), String> {
+    if !path.is_empty() && never_send(std::path::Path::new(path)) {
+        return Err("Never sent: this file holds secrets".into());
     }
     Ok(())
+}
+
+/// Say in Activity that lines were hidden from `provider`, for `path`.
+/// Suggestions ask after every pause, so the same news isn't repeated.
+fn tell_hidden(provider: &Provider, path: &str, hidden: &Hidden, every_time: bool) {
+    static LAST: std::sync::Mutex<Option<(String, usize)>> = std::sync::Mutex::new(None);
+    let news = (path.to_owned(), hidden.len());
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if hidden.is_empty() || (!every_time && last.as_ref() == Some(&news)) {
+        return;
+    }
+    *last = Some(news);
+    let lines = if hidden.len() == 1 {
+        "line that looks like a secret"
+    } else {
+        "lines that look like secrets"
+    };
+    let to = provider.kind().map_or("the AI provider", |k| k.title());
+    let file = std::path::Path::new(path).file_name().map_or_else(
+        || "the code".to_owned(),
+        |f| f.to_string_lossy().into_owned(),
+    );
+    crate::activity::note(
+        crate::activity::Kind::Ai,
+        format!("Hid {} {lines} in {file} from {to}", hidden.len()),
+    );
 }
 
 /// What the model is told. No concrete example: models copy examples into
@@ -210,33 +308,41 @@ pub(crate) async fn complete(
     provider: &Provider,
     r: &Request,
 ) -> Result<String, String> {
-    refuse(r)?;
-    provider.complete(client, r).await
+    refuse(&r.path)?;
+    if provider.on_this_mac() {
+        return provider.complete(client, r).await;
+    }
+    // A secret being typed at the caret: hidden, there's nothing to go on.
+    if r.before.rsplit('\n').next().is_some_and(holds_one) {
+        return Err("No suggestion: the line at the caret looks like it holds a secret".into());
+    }
+    let mut hidden = Hidden::default();
+    let sent = Request {
+        key: r.key,
+        language: r.language.clone(),
+        path: r.path.clone(),
+        header: hidden.hide(&r.header),
+        before: hidden.hide(&r.before),
+        after: hidden.hide(&r.after),
+    };
+    let answer = provider.complete(client, &sent).await?;
+    tell_hidden(provider, &r.path, &hidden, false);
+    Ok(hidden.restore(&answer))
 }
 
 /// Ask once, off the UI thread, with `system` and `user` (sent as JSON), for
 /// a longer answer than a suggestion (AI Comments). `path` is the file, which
-/// is checked like a suggestion's; `code` must not set a secret.
+/// is checked like a suggestion's. Off this Mac, lines in `user` that look
+/// like secrets are hidden, and put back in the answer (#37).
 pub fn ask(
     config: Suggestions,
     system: String,
     path: String,
-    user: Value,
-    code: &str,
+    mut user: Value,
     ctx: egui::Context,
 ) -> Receiver<Result<String, String>> {
     let (out, answer) = mpsc::channel();
-    let checked = refuse(&Request {
-        key: Key {
-            version: 0,
-            caret: 0,
-        },
-        language: String::new(),
-        path,
-        header: String::new(),
-        before: code.to_owned(),
-        after: String::new(),
-    });
+    let checked = refuse(&path);
     std::thread::spawn(move || {
         let result = checked.and_then(|()| {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -250,9 +356,14 @@ pub fn ask(
                     .timeout(std::time::Duration::from_secs(90))
                     .build()
                     .map_err(|_| "Could not start the request".to_owned())?;
-                Provider::from_settings(&config)
-                    .chat(&client, &system, &user, 512 * 1024)
-                    .await
+                let provider = Provider::from_settings(&config);
+                let mut hidden = Hidden::default();
+                if !provider.on_this_mac() {
+                    hidden.hide_json(&mut user);
+                }
+                let answer = provider.chat(&client, &system, &user, 512 * 1024).await?;
+                tell_hidden(&provider, &path, &hidden, true);
+                Ok(hidden.restore(&answer))
             })
         });
         let _ = out.send(result);
@@ -350,11 +461,18 @@ pub mod tests {
     }
 
     #[test]
-    fn a_one_off_ask_never_sends_code_that_sets_a_secret_or_a_secret_file() {
+    fn a_one_off_ask_hides_secrets_and_never_sends_a_secret_file() {
+        let (base, seen) = fixture(json!({"content":[{"type":"text","text":
+            "deploy() {\n  [secret 1 hidden by ackyDevelop]\n  run\n}"}]}));
         let config = Suggestions {
             enabled: true,
-            endpoint: "http://127.0.0.1:9/v1".into(),
-            model: "m".into(),
+            provider: Some(crate::settings::ProviderKind::Anthropic),
+            anthropic: crate::settings::Remote {
+                endpoint: base,
+                api_key: "fixture-key".into(),
+                model: "m".into(),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let ctx = egui::Context::default();
@@ -363,15 +481,44 @@ pub mod tests {
             config.clone(),
             "s".into(),
             "main.go".into(),
-            json!({}),
-            code,
+            json!({"code": code}),
             ctx.clone(),
         );
-        let error = answer.recv().unwrap().unwrap_err();
-        assert!(error.contains("sets a key or password"), "{error}");
-        let answer = ask(config, "s".into(), ".env".into(), json!({}), "A=1", ctx);
+        let answer = answer.recv().unwrap().unwrap();
+        let body = seen.recv().unwrap().body.to_string();
+        assert!(!body.contains("hunter2"), "{body}");
+        assert!(body.contains("[secret 1 hidden by ackyDevelop]"), "{body}");
+        assert_eq!(answer, "deploy() {\n  export API_TOKEN=hunter2\n  run\n}");
+        let answer = ask(config, "s".into(), ".env".into(), json!({}), ctx);
         let error = answer.recv().unwrap().unwrap_err();
         assert!(error.contains("secrets"), "{error}");
+    }
+
+    #[test]
+    fn a_suggestion_never_sends_a_secret_but_keeps_it_in_the_code() {
+        let (base, seen) = fixture(json!({"content":[{"type":"text","text":"Close()"}]}));
+        let config = Suggestions {
+            enabled: true,
+            provider: Some(crate::settings::ProviderKind::Anthropic),
+            anthropic: crate::settings::Remote {
+                endpoint: base,
+                api_key: "fixture-key".into(),
+                model: "m".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let before = "const apiKey = \"sk-abcdefghijklmnopqrstu\"\ndb.";
+        assert_eq!(
+            suggest(&config, request("main.go", before, "")).unwrap(),
+            "Close()"
+        );
+        let body = seen.recv().unwrap().body.to_string();
+        assert!(!body.contains("sk-abc"), "{body}");
+        // Typing a secret: nothing to suggest, and nothing sent.
+        let typing = "x := 1\nconst apiKey = \"sk-abcdefghijklmnopqrstu";
+        assert!(suggest(&config, request("main.go", typing, "")).is_err());
+        assert!(seen.try_recv().is_err());
     }
 
     #[test]
@@ -410,7 +557,6 @@ pub mod tests {
                 "s".into(),
                 "main.go".into(),
                 json!({}),
-                "x := 1",
                 egui::Context::default(),
             );
             let error = answer.recv().unwrap().unwrap_err();
@@ -663,6 +809,19 @@ pub mod tests {
     }
 
     #[test]
+    fn your_own_never_sent_patterns_count_too() {
+        use std::path::Path;
+        let yours = "*.secret, private/*\nnotes.txt";
+        assert!(never_send_with(Path::new("/p/db.SECRET"), yours));
+        assert!(never_send_with(Path::new("/p/private/plan.md"), yours));
+        assert!(never_send_with(Path::new("/p/notes.txt"), yours));
+        assert!(!never_send_with(Path::new("/p/notes.md"), yours));
+        assert!(!never_send_with(Path::new("/p/public/plan.md"), yours));
+        assert!(!never_send_with(Path::new("/p/db.secret"), ""));
+        assert!(!never_send_with(Path::new("/p/main.go"), " , \n"));
+    }
+
+    #[test]
     fn secrets_are_never_sent() {
         use std::path::Path;
         for name in [
@@ -680,6 +839,24 @@ pub mod tests {
             "server.pem",
             "tls.key",
             "cert.p12",
+            // #41
+            "AuthKey_ABC123DEF4.p8",
+            "prod.tfvars",
+            "terraform.tfstate",
+            "terraform.tfstate.backup",
+            ".dev.vars",
+            "secrets.toml",
+            "secrets.yaml",
+            "kubeconfig",
+            "my-service-account-1234.json",
+            "app-credentials.json",
+            "client_secret_123.apps.googleusercontent.com.json",
+            ".htpasswd",
+            "Passwords.kdbx",
+            "backup.tar.gpg",
+            "notes.age",
+            "office.ovpn",
+            "Dev.mobileprovision",
         ] {
             assert!(never_send(Path::new(name)), "{name}");
             assert!(never_send(&Path::new("/p/config").join(name)), "{name}");
@@ -691,31 +868,27 @@ pub mod tests {
             "keys.go",
             "README.md",
             "Cargo.toml",
+            "config.json",
+            "main.tf",
+            "terraform.go",
+            "variables.tf",
+            "secrets.go",
+            "credentials.go",
+            "service.json",
+            "config",
+            "keyboard.p8x",
         ] {
             assert!(!never_send(Path::new(name)), "{name}");
         }
-        let request = |path: &str, before: &str| Request {
-            key: Key {
-                version: 1,
-                caret: 0,
-            },
-            language: "Go".into(),
-            path: path.into(),
-            header: String::new(),
-            before: before.into(),
-            after: String::new(),
-        };
-        assert!(refuse(&request(".env", "")).is_err());
-        assert!(refuse(&request("deploy/.env.prod", "")).is_err());
-        assert!(refuse(&request("Makefile", "export GROK_API_KEY=xai-123\n")).is_err());
-        assert!(refuse(&request("run.sh", "DB_PASSWORD=hunter2\n")).is_err());
-        // Ordinary code that only names a secret is fine.
-        assert!(refuse(&request("main.go", "key := os.Getenv(\"GROK_API_KEY\")\n")).is_ok());
-        assert!(refuse(&request("main.go", "if a == b {\n")).is_ok());
-        assert!(
-            refuse(&request("Makefile", "API_KEY=\n")).is_ok(),
-            "empty value"
-        );
+        // By path: a config is only kubeconfig or Docker's in their folders.
+        assert!(never_send(Path::new("/Users/me/.kube/config")));
+        assert!(never_send(Path::new(".docker/config.json")));
+        assert!(!never_send(Path::new("/p/web/config.json")));
+        assert!(!never_send(Path::new("/p/kube/config")));
+        assert!(refuse(".env").is_err());
+        assert!(refuse("deploy/.env.prod").is_err());
+        assert!(refuse("main.go").is_ok());
+        assert!(refuse("").is_ok());
     }
 
     #[test]

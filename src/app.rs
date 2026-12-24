@@ -1650,6 +1650,7 @@ impl AckyDevelop {
             .map(Settings::load_from)
             .unwrap_or_default();
         theme::apply(ctx, &settings);
+        crate::suggestions::use_never_send(&settings.never_send);
         let mut app = Self {
             saved_settings: settings.clone(),
             settings,
@@ -2138,6 +2139,7 @@ impl AckyDevelop {
         self.saved_settings = self.settings.clone();
         self.settings_stamp = Settings::modified(file);
         theme::apply(ctx, &self.settings);
+        crate::suggestions::use_never_send(&self.settings.never_send);
         if !self.settings.problems.is_empty()
             && let Screen::Workspace(ws) = &mut self.win.screen
         {
@@ -3451,6 +3453,7 @@ impl AckyDevelop {
         // Apply and save straight away, so changes show live and survive a restart.
         if self.settings != self.saved_settings {
             theme::apply(&ctx, &self.settings);
+            crate::suggestions::use_never_send(&self.settings.never_send);
             if let Some(file) = &self.settings_file {
                 self.settings.save_to(file);
                 self.settings_stamp = Settings::modified(file);

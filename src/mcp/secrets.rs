@@ -32,6 +32,80 @@ pub fn hide(text: &str) -> String {
     out
 }
 
+/// Secret lines taken out of code sent to a model (#37), to be put back in
+/// its answer: each is replaced by a numbered marker the model can carry
+/// over into code it returns, so a rewrite never loses the line.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Hidden {
+    lines: Vec<String>,
+}
+
+impl Hidden {
+    fn marker(n: usize) -> String {
+        format!("[secret {n} hidden by ackyDevelop]")
+    }
+
+    /// How many lines were hidden.
+    pub fn len(&self) -> usize {
+        self.lines.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// `text` with every line that looks like it holds a secret replaced by
+    /// a marker, its indentation kept. Lines keep their numbers.
+    pub fn hide(&mut self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut in_key = false;
+        for whole in text.split_inclusive('\n') {
+            let line = whole.trim_end_matches(['\r', '\n']);
+            in_key |= line.contains("-----BEGIN ") && line.contains("PRIVATE KEY");
+            if in_key || holds_one(line) {
+                let body = line.trim_start();
+                out.push_str(&line[..line.len() - body.len()]);
+                // The same line twice gets the same marker.
+                let n = match self.lines.iter().position(|l| l == body) {
+                    Some(i) => i + 1,
+                    None => {
+                        self.lines.push(body.to_owned());
+                        self.lines.len()
+                    }
+                };
+                out.push_str(&Self::marker(n));
+            } else {
+                out.push_str(line);
+            }
+            if line.contains("-----END ") {
+                in_key = false;
+            }
+            out.push_str(&whole[line.len()..]);
+        }
+        out
+    }
+
+    /// Every string in `value` (at any depth) hidden as [`Hidden::hide`].
+    pub fn hide_json(&mut self, value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::String(s) => *s = self.hide(s),
+            serde_json::Value::Array(items) => items.iter_mut().for_each(|v| self.hide_json(v)),
+            serde_json::Value::Object(map) => map.values_mut().for_each(|v| self.hide_json(v)),
+            _ => {}
+        }
+    }
+
+    /// `answer` with every marker the model kept replaced by its line.
+    pub fn restore(&self, answer: &str) -> String {
+        let mut out = answer.to_owned();
+        // Highest first, so "secret 1" never matches the start of "secret 12".
+        for (i, line) in self.lines.iter().enumerate().rev() {
+            out = out.replace(&Self::marker(i + 1), line);
+        }
+        out
+    }
+}
+
 /// Whether `line` looks like it holds a secret. Hiding too much only costs
 /// a look in the editor, so this errs that way.
 pub fn holds_one(line: &str) -> bool {
@@ -122,6 +196,67 @@ mod tests {
                     <input type=\"password\" name=\"password\">\nif token == \"\" {\n\
                     \"key\": \"name\",\nVERSION=1.2.3\n\n// the secret: patience\n";
         assert_eq!(hide(code), code);
+    }
+
+    #[test]
+    fn secrets_sent_to_a_model_are_hidden_and_put_back_in_its_answer() {
+        let code = "func connect() {\n\tconst apiKey = \"sk-abcdefghijklmnopqrstu\"\n\
+                    \tpassword := `hunter2`\n\treturn dial(apiKey)\n}\n";
+        let mut hidden = Hidden::default();
+        let sent = hidden.hide(code);
+        assert_eq!(hidden.len(), 2);
+        assert!(
+            !sent.contains("sk-abc") && !sent.contains("hunter2"),
+            "{sent}"
+        );
+        assert!(
+            sent.contains("\t[secret 1 hidden by ackyDevelop]\n"),
+            "indent kept: {sent}"
+        );
+        assert_eq!(sent.lines().count(), code.lines().count());
+        assert_eq!(
+            hidden.restore(&sent),
+            code,
+            "a rewrite that keeps them loses nothing"
+        );
+        // A rewrite that moves them about still gets them back.
+        let answer = "func connect() error {\n\t[secret 2 hidden by ackyDevelop]\n\
+                      \t[secret 1 hidden by ackyDevelop]\n\treturn dial(apiKey)\n}";
+        let back = hidden.restore(answer);
+        assert!(
+            back.contains("\tpassword := `hunter2`\n\tconst apiKey = \"sk-"),
+            "{back}"
+        );
+        assert_eq!(hidden.hide("ordinary(code)\n"), "ordinary(code)\n");
+    }
+
+    #[test]
+    fn every_string_in_a_message_is_hidden() {
+        let mut hidden = Hidden::default();
+        let mut user = serde_json::json!({
+            "code": "x := 1\nDB_PASSWORD=hunter2\n",
+            "before": "password: hunter2",
+            "nested": ["token := \"ghp_abcdefghijklmnopqrstuvwxyz0123\""],
+            "path": "main.go",
+        });
+        hidden.hide_json(&mut user);
+        let text = user.to_string();
+        assert!(
+            !text.contains("hunter2") && !text.contains("ghp_"),
+            "{text}"
+        );
+        assert_eq!(user["path"], "main.go");
+        assert_eq!(hidden.len(), 3);
+    }
+
+    #[test]
+    fn many_secrets_are_put_back_in_the_right_places() {
+        let code: String = (1..=12)
+            .map(|n| format!("DB_PASSWORD_{n}=value{n}\n"))
+            .collect();
+        let mut hidden = Hidden::default();
+        let sent = hidden.hide(&code);
+        assert_eq!(hidden.restore(&sent), code);
     }
 
     #[test]

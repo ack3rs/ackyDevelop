@@ -1060,7 +1060,11 @@ client ── HTTP, 127.0.0.1, token ──────────────�
 - **`secrets.rs`** is the never-send rule for clients. Files go through
   `suggestions::never_send`; every answer goes through `hide`. Lines are judged whole,
   in the whole file, so a search, a selection or a guess at `old_text` can't find out
-  what a hidden line holds. New tools must keep to this.
+  what a hidden line holds. New tools must keep to this. `Hidden` is the same check
+  for code sent to a model (#37): each secret line becomes a numbered marker, put
+  back in the answer by `restore`. `suggestions::complete` and `ask` use it for every
+  provider off this Mac (`Provider::on_this_mac`). `never_send` is `NEVER_SEND`
+  plus your own patterns (#41), set from settings by `use_never_send`.
 
 ### Testing it
 

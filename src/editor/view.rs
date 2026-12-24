@@ -632,7 +632,6 @@ impl ViewState {
             sent.system.clone(),
             path,
             sent.user.clone(),
-            &sent.all_text,
             ctx.clone(),
         );
         let body = if p.reply() == crate::ai_prompts::Reply::Comments {
@@ -736,7 +735,6 @@ impl ViewState {
                         version: job.sent.version,
                         system: job.sent.system.clone(),
                         user: job.sent.user.clone(),
-                        all_text: job.sent.all_text.clone(),
                         sent_path,
                     }));
                 false

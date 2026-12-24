@@ -48,6 +48,11 @@ impl Provider {
         }
     }
 
+    /// Code sent to it stays on this Mac, so nothing needs hiding (#37).
+    pub fn on_this_mac(&self) -> bool {
+        matches!(self, Self::Local(_) | Self::Apple | Self::Server(_))
+    }
+
     pub fn kind(&self) -> Option<ProviderKind> {
         Some(match self {
             Self::Chat(_) => ProviderKind::Chat,

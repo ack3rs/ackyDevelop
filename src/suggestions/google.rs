@@ -149,7 +149,6 @@ mod tests {
             "Explain".into(),
             "a.go".into(),
             json!({"code":"x+y"}),
-            "x+y",
             egui::Context::default(),
         );
         assert_eq!(answer.recv().unwrap().unwrap(), "It adds.");

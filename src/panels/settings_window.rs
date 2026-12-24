@@ -684,6 +684,7 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
         plugins: _,
         plugin_timeout_secs,
         approved_plugins: _,
+        never_send,
         themes,
         problems: _,
     } = s;
@@ -884,6 +885,30 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
                             icon::LOCK_SIMPLE
                         )));
                     },
+                ),
+            ],
+        },
+        Group {
+            pane: Pane::About,
+            title: Some("Never sent to AI"),
+            rows: vec![
+                row(
+                    "Always kept back",
+                    "Files never given to an AI provider or an MCP client, whatever else is \
+                     set: env files, keys, credentials and Terraform state. In other files, \
+                     lines that look like secrets are hidden before code is sent",
+                    |ui: &mut Ui| {
+                        ui.add(
+                            egui::Label::new(widgets::dim(crate::suggestions::NEVER_SEND.join("  ")))
+                                .wrap(),
+                        );
+                    },
+                ),
+                row(
+                    "Also never send",
+                    "Your own: names or paths, * for anything, separated by commas or spaces. \
+                     Kept only in your own settings.toml",
+                    text_field(never_send, "*.secret, private/*"),
                 ),
             ],
         },
