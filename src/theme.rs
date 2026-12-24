@@ -710,7 +710,9 @@ mod tests {
         // Use interface_font, interface_icons, panel_icons, code_font, or
         // a size from the Ui's text styles. Spinners are icons, not text.
         let fixed = regex::Regex::new(
-            r"FontId::(new|proportional|monospace)\(\s*[0-9]|\.size\(\s*[0-9]|text_font\(\s*1[0-9]",
+            // An offset of 10 or more is a point size by mistake, also in a
+            // ("text", size, colour) part of a line.
+            r#"FontId::(new|proportional|monospace)\(\s*[0-9]|\.size\(\s*[0-9]|(text_font|interface_font|code_font)\(\s*[1-9][0-9]|\("[^"]*",\s*[1-9][0-9](\.[0-9]+)?\s*,"#,
         )
         .unwrap();
         let mut found = Vec::new();

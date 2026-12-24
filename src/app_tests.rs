@@ -8338,7 +8338,7 @@ fn the_suggestions_page_follows_the_design() {
     s.local.model = "qwen2.5-coder-0.5b".into();
     suggestions_page(&mut h);
     for t in [
-        "Never sent to any provider: .env files, keys, credentials, or lines that set a secret.",
+        "Never sent to any provider: .env files, keys or credentials. Lines that look like secrets are hidden from a cloud provider.",
         "MODEL ON THIS MAC",
         "WHEN TO ASK",
         "Lines before / after the caret",

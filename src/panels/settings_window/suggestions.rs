@@ -1010,11 +1010,11 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
     ui.set_max_width(ui.available_width().min(900.0));
     ui.add(
         egui::Label::new(job(&[
-            ("Choose one provider. ", 13.0, c.text_dim),
-            ("Local", 13.0, c.green),
-            (" ones keep your code on this Mac; ", 13.0, c.text_dim),
-            ("cloud", 13.0, c.orange),
-            (" ones send it to them as you type.", 13.0, c.text_dim),
+            ("Choose one provider. ", 0.0, c.text_dim),
+            ("Local", 0.0, c.green),
+            (" ones keep your code on this Mac; ", 0.0, c.text_dim),
+            ("cloud", 0.0, c.orange),
+            (" ones send it to them as you type.", 0.0, c.text_dim),
         ]))
         .wrap()
         .selectable(false),
@@ -1023,7 +1023,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
     ui.add(
         egui::Label::new(
             RichText::new(
-                "Never sent to any provider: .env files, keys, credentials, or lines that set a secret.",
+                "Never sent to any provider: .env files, keys or credentials. Lines that look like secrets are hidden from a cloud provider.",
             )
             .font(text_font(0.0))
             .color(c.text_dim),

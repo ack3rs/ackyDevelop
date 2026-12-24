@@ -227,8 +227,10 @@ fn code_menu() {
         .tool("open_file", json!({"path": "main.go", "line": 30}))
         .unwrap();
     editor.wait_for("main.go", |s| s.says("Shop sells things."));
+    // Let the scroll to line 30 finish, or the click lands below the line.
+    std::thread::sleep(std::time::Duration::from_millis(800));
     editor.right_click_code("\tfor i, item", 9);
-    editor.wait_for("the menu", |s| s.has_button("Select Function"));
+    editor.wait_for("the menu", |s| s.has_button("Go To"));
     std::thread::sleep(std::time::Duration::from_millis(500));
     editor.picture(&to.join("code-menu.png")).unwrap();
 }
@@ -244,6 +246,8 @@ fn code_menu_go_to() {
         .tool("open_file", json!({"path": "main.go", "line": 30}))
         .unwrap();
     editor.wait_for("main.go", |s| s.says("Shop sells things."));
+    // Let the scroll to line 30 finish, or the click lands below the line.
+    std::thread::sleep(std::time::Duration::from_millis(800));
     editor.right_click_code("\tfor i, item", 9);
     editor.wait_for("the menu", |s| s.has_button("Go To"));
     editor.click("Go To");
@@ -312,6 +316,8 @@ answer = "replace"
         .tool("open_file", json!({"path": "main.go", "line": 30}))
         .unwrap();
     editor.wait_for("main.go", |s| s.says("Shop sells things."));
+    // Let the scroll to line 30 finish, or the click lands below the line.
+    std::thread::sleep(std::time::Duration::from_millis(800));
     editor.right_click_code("\tfor i, item", 9);
     editor.wait_for("the menu", |s| s.has_button("AI"));
     editor.click("AI");
