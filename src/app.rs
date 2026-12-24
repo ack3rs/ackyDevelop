@@ -3572,7 +3572,7 @@ fn breadcrumbs_bar(ui: &mut Ui, ws: &mut Workspace) {
     let file = ws.editor.active_path().map(Path::to_path_buf);
     let picked = egui::Panel::top("breadcrumbs")
         .exact_size(theme::BREADCRUMB_HEIGHT)
-        .frame(theme::chrome().inner_margin(egui::Margin {
+        .frame(theme::bare_chrome().inner_margin(egui::Margin {
             left: theme::TOOL_STRIP_WIDTH as i8 + 4,
             right: 12,
             top: 0,
@@ -3604,10 +3604,17 @@ fn show_workspace(
     mcp: crate::panels::status_bar::Item,
     actions: &mut Vec<Action>,
 ) {
+    // The project's colour bleeds into the window edge around its badge;
+    // the edge panels over it paint nothing of their own.
+    theme::paint_glow(
+        ui.painter(),
+        title_bar::glow_centre(ui.max_rect().left_top()),
+        ws.project.badge_colour(),
+    );
     // Order matters in egui: outer panels first, central panel last.
     egui::Panel::top("title_bar")
         .exact_size(theme::TITLE_BAR_HEIGHT)
-        .frame(theme::chrome())
+        .frame(theme::bare_chrome())
         .show_separator_line(false)
         .show(ui, |ui| {
             let branch = ws.git.branch().or_else(|| ws.project.branch.clone());
@@ -3708,7 +3715,7 @@ fn show_workspace(
     egui::Panel::left("left_strip")
         .exact_size(theme::TOOL_STRIP_WIDTH)
         .resizable(false)
-        .frame(theme::chrome())
+        .frame(theme::bare_chrome())
         .show_separator_line(false)
         .show(ui, |ui| {
             if let Some(tool) = tool_strip::show_left(ui, &mut ws.layout) {
@@ -3718,7 +3725,7 @@ fn show_workspace(
     egui::Panel::right("right_strip")
         .exact_size(theme::TOOL_STRIP_WIDTH)
         .resizable(false)
-        .frame(theme::chrome())
+        .frame(theme::bare_chrome())
         .show_separator_line(false)
         .show(ui, |ui| {
             let plugins = ws.plugin_rows(settings);

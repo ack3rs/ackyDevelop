@@ -15,6 +15,12 @@ use crate::widgets;
 /// Room left for the macOS window buttons.
 const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") { 78.0 } else { 8.0 };
 
+/// The middle of the project's glow in a window whose top left is
+/// `corner`: over the project name, just right of its badge.
+pub fn glow_centre(corner: egui::Pos2) -> egui::Pos2 {
+    corner + egui::vec2(TRAFFIC_LIGHTS + 50.0, theme::TITLE_BAR_HEIGHT / 2.0)
+}
+
 /// Background drag / double-click behaviour, added before any widgets so
 /// they sit on top of it.
 fn drag_area(ui: &mut Ui) {

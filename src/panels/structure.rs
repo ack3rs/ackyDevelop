@@ -33,7 +33,7 @@ pub enum Picked {
 
 pub fn show(ui: &mut Ui, s: &mut Structure, doc: Option<&Doc>) -> Option<Picked> {
     header(ui, |ui| {
-        ui.label(crate::theme::title("Structure"));
+        ui.label(crate::theme::panel_title("Structure"));
     });
     let Some(doc) = doc else {
         empty(ui, "Open a file to see its structure");

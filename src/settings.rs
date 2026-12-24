@@ -680,6 +680,18 @@ pub struct Palette {
     /// the dim text of the editor's start-up hints ("Search Everywhere").
     #[serde(with = "hex")]
     pub project_text: Color32,
+    /// The window edge around the panels: title bar, breadcrumbs, the
+    /// tool strips and the status bar. Themes saved before it keep the
+    /// shade they had, a quarter darker than `background`.
+    #[serde(with = "hex")]
+    pub window: Color32,
+}
+
+impl Palette {
+    /// The window edge themes had before it was a colour of its own.
+    pub fn derived_window(background: Color32) -> Color32 {
+        crate::theme::mix(background, Color32::BLACK, 0.25)
+    }
 }
 
 impl Default for Palette {
@@ -698,6 +710,7 @@ impl Default for Palette {
             numbers: Color32::from_rgb(0xFF, 0xD8, 0x66),
             cyan: Color32::from_rgb(0x78, 0xDC, 0xE8),
             project_text: Color32::from_rgb(0x9F, 0x9E, 0x9E),
+            window: Color32::from_rgb(0x22, 0x20, 0x23),
         }
     }
 }
@@ -1058,7 +1071,11 @@ fn theme_from(value: toml::Value, path: &str, problems: &mut Vec<String>) -> The
         theme.panel_font_size = Theme::default().panel_font_size;
     }
     if let Some(palette) = palette {
+        let had_window = palette.get("window").is_some();
         theme.palette = lenient(palette, &format!("{path}.palette"), problems);
+        if !had_window {
+            theme.palette.window = Palette::derived_window(theme.palette.background);
+        }
     }
     theme
 }
@@ -1375,6 +1392,29 @@ mod tests {
         assert!(text.contains("strings = \"#FFD866\""), "{text}");
         assert!(text.contains("[themes.\"Default copy\"]"), "{text}");
         assert_eq!(Settings::from_toml(&text).unwrap(), s);
+    }
+
+    #[test]
+    fn the_window_edge_is_its_own_colour_and_old_themes_keep_theirs() {
+        // The default is the shade every theme had before.
+        let p = Palette::default();
+        assert_eq!(p.window, Palette::derived_window(p.background));
+        // An old theme with its own background keeps its darker edge.
+        let old = Settings::from_toml(
+            "[appearance]\ntheme = \"Night\"\n[themes.Night.palette]\nbackground = \"#1E2A38\"\n",
+        )
+        .unwrap();
+        let night = old.theme().palette;
+        assert_eq!(night.window, Palette::derived_window(night.background));
+        // A saved edge is kept.
+        let mine = Settings::from_toml(
+            "[appearance]\ntheme = \"Night\"\n[themes.Night.palette]\nbackground = \"#1E2A38\"\nwindow = \"#101010\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            mine.theme().palette.window,
+            Color32::from_rgb(0x10, 0x10, 0x10)
+        );
     }
 
     #[test]

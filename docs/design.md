@@ -69,6 +69,9 @@ go from 0 (the theme's text colour) to 1 (its background).
 | `panel_radius` | 8 | Outer corners of the panels |
 | `icon_size` | 16 | |
 | `nav_row_height` | 30 | Rows in the Settings and Welcome sidebars |
+| `glow_strength` | 0.2 | The project badge's colour in the window edge, at the glow's middle: 0 turns it off |
+| `glow_width` | 540 | How far the glow reaches either side of its middle, over the project name |
+| `glow_height` | 140 | How far it reaches down, from the middle of the title bar: the panels cover it below the breadcrumbs |
 
 ## Principles
 

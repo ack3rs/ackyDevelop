@@ -103,6 +103,9 @@ numbers! {
     PANEL_RADIUS = "panel_radius"
     ICON_SIZE = "icon_size"
     NAV_ROW_HEIGHT = "nav_row_height"
+    GLOW_STRENGTH = "glow_strength"
+    GLOW_WIDTH = "glow_width"
+    GLOW_HEIGHT = "glow_height"
 }
 
 #[cfg(test)]

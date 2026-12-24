@@ -20,7 +20,7 @@ const MOST: f32 = 0.4;
 pub fn show(ui: &mut Ui, editor: &mut EditorState, tree: &FileTree, root: &Path) {
     let c = theme::c();
     super::side_panel::header(ui, |ui| {
-        ui.label(theme::title("Open Files"));
+        ui.label(theme::panel_title("Open Files"));
         ui.label(crate::widgets::dim(editor.docs.len().to_string()));
     });
     if editor.docs.is_empty() {

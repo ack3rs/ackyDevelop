@@ -24,7 +24,7 @@ pub fn show(
     match tool {
         SideTool::Project => {
             header(ui, |ui| {
-                ui.label(crate::theme::title("Project"));
+                ui.label(crate::theme::panel_title("Project"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if widgets::icon_button(ui, icon::ARROWS_CLOCKWISE, false, "Reload from disk")
                         .clicked()

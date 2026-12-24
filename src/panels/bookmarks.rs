@@ -77,7 +77,7 @@ fn hint(kind: Kind) -> &'static str {
 pub fn show(ui: &mut Ui, panel: &mut BookmarksPanel) -> Option<Nav> {
     let mut nav = None;
     super::side_panel::header(ui, |ui| {
-        ui.label(crate::theme::title("Bookmarks"));
+        ui.label(crate::theme::panel_title("Bookmarks"));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if widgets::icon_button(ui, icon::ARROWS_CLOCKWISE, false, "Rescan the project")
                 .clicked()

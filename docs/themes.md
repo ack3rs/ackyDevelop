@@ -59,6 +59,7 @@ parameters = "#FC9867"
 numbers = "#FFD866"
 cyan = "#78DCE8"
 project_text = "#9F9E9E"
+window = "#17202A"
 ```
 
 | Key | Meaning |
@@ -69,7 +70,7 @@ project_text = "#9F9E9E"
 | `terminal_font`, `terminal_font_size` | The terminal. A monospaced font keeps columns lined up. |
 | `item_spacing` | Gap between controls, `[across, down]` in points. |
 | `button_padding` | Space inside buttons, `[across, down]` in points. |
-| `palette` | Thirteen `#RRGGBB` colours. Every other shade (sidebars, hover, selection, dim text) is worked out from them. |
+| `palette` | Fourteen `#RRGGBB` colours. Every other shade (sidebars, hover, selection, dim text) is worked out from them. |
 
 The palette colours also have second jobs: **cyan** is the accent
 (selection, active items), **comments** is green: Run, added files and
@@ -83,6 +84,12 @@ struct fields, literal keys and HTML attributes. In Go, reading a field
 errors. **numbers** colours numbers in YAML (themes saved before it get
 the default yellow). **project_text** is only for file and folder names in the Project
 panel; its default matches the dim text of the editor's start-up hints.
+**window** is the window edge around the panels: the title bar,
+breadcrumbs, tool strips and status bar (Settings calls it **Window
+edge**). Themes saved before it keep the shade they had, a quarter darker
+than their background. Near the project badge the edge takes on a soft
+glow of the badge's colour; its strength and reach are in
+[design.md](design.md) (`glow_strength` 0 turns it off).
 
 ## Fonts
 

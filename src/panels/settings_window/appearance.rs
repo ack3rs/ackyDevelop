@@ -32,9 +32,15 @@ pub(super) fn groups(t: &mut Theme) -> Vec<Group<'_>> {
                 colour("Text", "Default text and icons", &mut p.text, default.text),
                 colour(
                     "Background",
-                    "Panels; the window edge is darker",
+                    "Panels",
                     &mut p.background,
                     default.background,
+                ),
+                colour(
+                    "Window edge",
+                    "Title bar, tool strips and status bar around the panels",
+                    &mut p.window,
+                    default.window,
                 ),
                 colour(
                     "Accent",

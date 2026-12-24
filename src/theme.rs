@@ -67,7 +67,7 @@ impl Colours {
     pub fn from_palette(p: &Palette) -> Self {
         let bg = p.background;
         Self {
-            window_bg: mix(bg, Color32::BLACK, 0.25),
+            window_bg: p.window,
             island_bg: bg,
             group_bg: mix(bg, p.text, 0.04),
             hover_bg: mix(bg, p.text, 0.08),
@@ -172,6 +172,55 @@ pub fn workspace_corners(side: bool, bottom: bool) -> (Corners, Corners, Corners
 /// Plain frame in the window background colour (title bar, strips, status bar).
 pub fn chrome() -> egui::Frame {
     egui::Frame::new().fill(c().window_bg)
+}
+
+/// The window edge with nothing painted: the colour (and the project's
+/// glow) underneath shows through.
+pub fn bare_chrome() -> egui::Frame {
+    egui::Frame::new()
+}
+
+/// How much of the glow's colour is mixed in at `offset` from its middle:
+/// [`design::GLOW_STRENGTH`] there, easing out to nothing at the ellipse
+/// [`design::GLOW_WIDTH`] across and [`design::GLOW_HEIGHT`] down.
+pub fn glow_amount(offset: egui::Vec2) -> f32 {
+    let d =
+        ((offset.x / design::GLOW_WIDTH).powi(2) + (offset.y / design::GLOW_HEIGHT).powi(2)).sqrt();
+    let f = (1.0 - d).max(0.0);
+    design::GLOW_STRENGTH * f * f * (3.0 - 2.0 * f)
+}
+
+/// The project badge's colour bleeding softly into the window edge around
+/// `centre`. Paint it on the backdrop, under [`bare_chrome`] panels.
+pub fn paint_glow(painter: &egui::Painter, centre: egui::Pos2, colour: Color32) {
+    if design::GLOW_STRENGTH <= 0.0 {
+        return;
+    }
+    let base = c().window_bg;
+    let size = egui::vec2(design::GLOW_WIDTH, design::GLOW_HEIGHT) * 2.0;
+    let rect = egui::Rect::from_center_size(centre, size);
+    // Fine enough that the colour steps between vertices can't be seen.
+    let (across, down) = (48u32, 16u32);
+    let mut mesh = egui::Mesh::default();
+    for j in 0..=down {
+        for i in 0..=across {
+            let at = rect.min
+                + egui::vec2(
+                    rect.width() * i as f32 / across as f32,
+                    rect.height() * j as f32 / down as f32,
+                );
+            mesh.colored_vertex(at, mix(base, colour, glow_amount(at - centre)));
+        }
+    }
+    let row = across + 1;
+    for j in 0..down {
+        for i in 0..across {
+            let a = j * row + i;
+            mesh.add_triangle(a, a + 1, a + row + 1);
+            mesh.add_triangle(a, a + row + 1, a + row);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// Set up the window once at start-up. Fonts come with [`apply`].
@@ -279,6 +328,14 @@ pub fn title(text: impl Into<String>) -> egui::RichText {
     egui::RichText::new(text)
         .text_style(TextStyle::Heading)
         .color(c().text)
+}
+
+/// The heading of a side panel (Open Files, Project…): the same font,
+/// size, weight and colour as the project name in the title bar.
+pub fn panel_title(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text)
+        .font(interface_font(0.0))
+        .color(c().label)
 }
 
 /// Help under a setting.
@@ -580,6 +637,28 @@ mod tests {
         let (_, editor, _) = workspace_corners(false, true);
         assert_eq!(editor, c(true, true, false, false));
         assert_eq!(workspace_corners(false, false).1, c(true, true, true, true));
+    }
+
+    #[test]
+    fn the_glow_is_strongest_in_the_middle_and_fades_to_nothing() {
+        let at = |x: f32, y: f32| glow_amount(egui::vec2(x, y));
+        assert_eq!(at(0.0, 0.0), design::GLOW_STRENGTH);
+        assert!(at(100.0, 0.0) < at(0.0, 0.0));
+        assert!(at(300.0, 0.0) < at(100.0, 0.0));
+        assert_eq!(at(design::GLOW_WIDTH, 0.0), 0.0);
+        assert_eq!(at(0.0, design::GLOW_HEIGHT), 0.0);
+        assert_eq!(at(design::GLOW_WIDTH, design::GLOW_HEIGHT), 0.0);
+    }
+
+    #[test]
+    fn panel_titles_look_like_the_title_bar_project_name() {
+        // The project name is a flat button: the Button text style (the
+        // interface font, regular), coloured by the inactive widget stroke.
+        let ctx = egui::Context::default();
+        apply(&ctx, &Settings::default());
+        let style = ctx.style_of(egui::Theme::Dark);
+        assert_eq!(interface_font(0.0), style.text_styles[&TextStyle::Button]);
+        assert_eq!(style.visuals.widgets.inactive.fg_stroke.color, c().label);
     }
 
     #[test]
