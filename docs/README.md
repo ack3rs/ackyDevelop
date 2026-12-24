@@ -475,6 +475,14 @@ The title bar's branch follows checkouts made outside the app. Markers
 refresh when HEAD moves (a commit or checkout), checked on focus and every
 two seconds.
 
+**Opening a folder never runs its programs.** A repository's own
+`.git/config` can name programs git runs by itself (an fsmonitor, filters,
+diff drivers, hooks), and a folder from a zip, a shared drive or someone
+else's machine brings its config with it. The git ackyDevelop runs by itself
+(status, diffs, blame, log and the Welcome screen's figures) runs with all of
+those switched off. What you ask for (commit, pull, switch branch) runs as
+git does in a terminal, hooks and filters included.
+
 ## Git diff and blame
 
 Choose **Git › Show Git Diff…** to compare the active file with HEAD. The

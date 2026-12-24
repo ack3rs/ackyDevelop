@@ -14,6 +14,7 @@
 pub mod clone;
 pub mod conflict;
 pub mod history;
+pub mod locked;
 pub mod review;
 pub mod rollback;
 pub mod stash;
@@ -271,6 +272,9 @@ fn git_env(
     env: &[(&str, &str)],
 ) -> Result<Vec<u8>, String> {
     let mut cmd = command(dir);
+    if locked::only_looks(args) {
+        locked::lock_down(&mut cmd, dir);
+    }
     cmd.envs(env.iter().copied());
     cmd.args(args).args(path);
     let out = cmd.output().map_err(|e| e.to_string())?;

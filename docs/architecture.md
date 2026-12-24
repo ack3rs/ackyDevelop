@@ -404,7 +404,14 @@ real one when it's installed.
 
 `src/git.rs`: `Repo`, one per workspace, runs the `git` CLI (PATH, then
 `/usr/bin`, Homebrew) on a worker thread with `GIT_OPTIONAL_LOCKS=0` and
-`LC_ALL=C`. It finds the top folder (`rev-parse --show-toplevel`), and on
+`LC_ALL=C`. Calls that only look (`git/locked.rs::only_looks`:
+status, diff, log, blame, cat-file…) are locked down (#38): `lock_down` sets,
+through `GIT_CONFIG_COUNT`, `core.fsmonitor=false`, `core.hooksPath=/dev/null`,
+no external diff or signature checks, and makes every filter and diff driver the
+repository's own config defines do nothing (found with `git config --show-scope`;
+yours, such as git-lfs, are left). gh, which runs git, gets the same. Actions you
+ask for are not locked down. A new automatic git call must be one `only_looks`
+knows. It finds the top folder (`rev-parse --show-toplevel`), and on
 `refresh` (the 2-second disk check and window focus) reads HEAD and the
 branch (`symbolic-ref --short`, else a short hash); a new HEAD clears the
 cached bases. `base(path)` answers `Loading` the first time and asks

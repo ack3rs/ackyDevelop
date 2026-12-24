@@ -457,7 +457,10 @@ fn gh_count(dir: &Path, what: &str) -> Option<usize> {
 /// Run gh in `dir`: whether it succeeded, and what it printed. None when
 /// it's missing, won't start, or takes longer than [`GH_TIMEOUT`].
 fn run_gh(dir: &Path, args: &[&str]) -> Option<(bool, Vec<u8>)> {
-    let mut child = Command::new(gh_binary()?)
+    let mut gh = Command::new(gh_binary()?);
+    // gh runs git in the repository: nothing the repository names (#38).
+    crate::git::locked::lock_down(&mut gh, dir);
+    let mut child = gh
         .args(args)
         .current_dir(dir)
         .env("GH_PROMPT_DISABLED", "1")
