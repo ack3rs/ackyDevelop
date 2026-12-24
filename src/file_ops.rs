@@ -170,6 +170,14 @@ impl Operation {
     }
 
     pub fn run(&self, root: &Path) -> io::Result<()> {
+        if let Self::Move(from, to) = self
+            && case_change(from, to)
+        {
+            check_path(root, from)?;
+            check_path(root, to)?;
+            // The same file under one name: nothing can be replaced.
+            return fs::rename(from, to);
+        }
         if let Some(to) = self.destination() {
             check_path(root, to)?;
             if to.symlink_metadata().is_ok() {
@@ -222,6 +230,35 @@ impl Operation {
             }
         }
     }
+}
+
+/// Whether `to` only changes the case of `from`'s name on a disk that
+/// ignores case (macOS by default), so both name the same file.
+fn case_change(from: &Path, to: &Path) -> bool {
+    let (Some(a), Some(b)) = (from.file_name(), to.file_name()) else {
+        return false;
+    };
+    if a == b
+        || from.parent() != to.parent()
+        || a.to_string_lossy().to_lowercase() != b.to_string_lossy().to_lowercase()
+    {
+        return false;
+    }
+    same_file(from, to)
+}
+
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (a.symlink_metadata(), b.symlink_metadata()) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &Path, _: &Path) -> bool {
+    false
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -299,6 +336,41 @@ pub fn relocated(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renaming_changes_only_the_case_of_a_name() {
+        // macOS disks ignore case: the new name "exists" because it is the
+        // same file, and the rename must still go through.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let from = root.join("Deployment.yaml");
+        fs::write(&from, "kind: Deployment\n").unwrap();
+        let to = root.join("deployment.yaml");
+        Operation::Move(from, to.clone()).run(root).unwrap();
+        let names: Vec<String> = fs::read_dir(root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["deployment.yaml"]);
+        assert_eq!(fs::read_to_string(&to).unwrap(), "kind: Deployment\n");
+    }
+
+    #[test]
+    fn a_case_change_still_refuses_a_different_file() {
+        // Two real files on a case-sensitive disk: not a case change.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let from = root.join("Notes.md");
+        fs::write(&from, "a").unwrap();
+        let other = root.join("notes.md");
+        if other.exists() {
+            return; // case-insensitive disk: there is only one file
+        }
+        fs::write(&other, "b").unwrap();
+        let err = Operation::Move(from, other.clone()).run(root).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&other).unwrap(), "b");
+    }
 
     #[test]
     fn templates_supply_extensions_and_valid_packages() {
