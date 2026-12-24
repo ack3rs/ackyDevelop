@@ -6,7 +6,7 @@
 //! hairline and the buttons at the right: Cancel, then the action last,
 //! filled (red when it can't be undone).
 
-use egui::{Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Stroke, Ui, Vec2};
+use egui::{Align, Align2, Color32, CornerRadius, Layout, RichText, Stroke, Ui, Vec2};
 use egui_phosphor::regular as ph;
 
 use crate::theme;
@@ -105,7 +105,7 @@ pub fn header(ui: &mut Ui, glyph: &str, tone: Tone, title: impl Into<String>) {
             rect.center(),
             Align2::CENTER_CENTER,
             glyph,
-            FontId::new(17.0, theme::icons()),
+            theme::interface_icons(4.0),
             colour,
         );
         ui.add(egui::Label::new(theme::title(title)).wrap());

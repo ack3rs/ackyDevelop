@@ -7911,7 +7911,7 @@ fn the_ai_prompts_page_follows_the_design() {
     h.frame(vec![]);
     // What's never sent leads the page; the list names the menu's order.
     assert!(h.has_text(
-        "Never sent, whatever a prompt asks for: .env and other secret files, and code that sets a key or password."
+        "Never sent, whatever a prompt asks for: .env and other secret files. Lines that look like secrets are hidden from a cloud provider."
     ));
     assert!(h.has_text("BUILT IN"));
     assert!(h.has_text("YOURS"));

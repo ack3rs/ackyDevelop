@@ -130,7 +130,7 @@ impl Row {
                     at,
                     Align2::CENTER_CENTER,
                     glyph,
-                    FontId::new(14.0, theme::icons()),
+                    theme::panel_icons(1.0),
                     colour,
                 );
             }
@@ -184,7 +184,7 @@ impl Row {
                 close_rect.center(),
                 Align2::CENTER_CENTER,
                 glyph,
-                FontId::new(11.0, theme::icons()),
+                theme::panel_icons(-2.0),
                 c.text_dim,
             );
         }

@@ -150,7 +150,7 @@ pub fn pill(ui: &mut Ui, label: &str, selected: bool) -> Response {
 pub fn switch(ui: &mut Ui, on: &mut bool, label: &str, colour: Color32) -> Response {
     let c = theme::c();
     let enabled = ui.is_enabled();
-    let font = FontId::proportional(13.0);
+    let font = theme::interface_font(0.0);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
@@ -233,7 +233,7 @@ pub fn popup_frame() -> egui::Frame {
 /// A popup's group name: small spaced capitals ("LOCAL · STAYS ON THIS MAC").
 pub fn popup_caption(ui: &mut Ui, text: &str, colour: Color32) -> Response {
     let mut job = egui::text::LayoutJob::default();
-    let mut format = egui::TextFormat::simple(FontId::monospace(11.0), colour);
+    let mut format = egui::TextFormat::simple(theme::interface_font(-2.0), colour);
     format.extra_letter_spacing = 1.0;
     job.append(&text.to_uppercase(), 0.0, format);
     ui.add_space(4.0);
@@ -387,14 +387,14 @@ pub fn nav_row(ui: &mut Ui, glyph: &str, colour: Color32, label: &str, selected:
         icon_rect.center(),
         Align2::CENTER_CENTER,
         glyph,
-        FontId::proportional(14.0),
+        theme::interface_icons(1.0),
         c.window_bg,
     );
     ui.painter().text(
         icon_rect.right_center() + vec2(10.0, 0.0),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(13.0),
+        theme::interface_font(0.0),
         if selected { c.text } else { c.label },
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
@@ -464,7 +464,7 @@ pub fn stepper(
         rect.center(),
         Align2::CENTER_CENTER,
         &text,
-        FontId::proportional(12.0),
+        theme::interface_font(-1.0),
         theme::c().label,
     );
     button(ui, if rightwards { step } else { -step });

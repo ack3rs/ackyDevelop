@@ -17,7 +17,7 @@ Settings › Appearance. This file says how they're used.
 
 ## Numbers
 
-Sizes are in points. Interface font sizes are derived from the theme's interface font size. Tool panels use their own font family and size, with row heights growing to fit larger text. Fades
+Sizes are in points. Interface font sizes are derived from the theme's interface font size. No size is a fixed number: text and icons use `theme::interface_font`, `interface_icons`, `panel_icons` or `code_font` with an offset from the theme's size (+1 for a title, -1 for help), or the Ui's text styles. A test fails on a fixed size anywhere else. Tool panels use their own font family and size, with row heights growing to fit larger text. Fades
 go from 0 (the theme's text colour) to 1 (its background).
 
 ### Text

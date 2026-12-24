@@ -184,6 +184,40 @@ pub fn install_fonts(ctx: &egui::Context) {
 
 static FONT_PROBLEMS: RwLock<Vec<String>> = RwLock::new(Vec::new());
 static TERMINAL_SIZE: RwLock<f32> = RwLock::new(13.0);
+/// The theme's interface, panel and editor font sizes, for the helpers
+/// below.
+static SIZES: RwLock<[f32; 3]> = RwLock::new([13.0; 3]);
+
+fn sizes() -> [f32; 3] {
+    *SIZES.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// No helper goes smaller than this, however small the setting.
+const SMALLEST: f32 = 6.0;
+
+/// Interface text, `delta` points from the theme's interface font size
+/// (+1 for a title, -1 for help, -2 small). Every size outside the theme
+/// comes from one of these helpers, so all of it follows Settings ›
+/// Appearance (a test checks).
+pub fn interface_font(delta: f32) -> FontId {
+    FontId::new((sizes()[0] + delta).max(SMALLEST), FontFamily::Proportional)
+}
+
+/// An icon beside interface text, `delta` points from its size.
+pub fn interface_icons(delta: f32) -> FontId {
+    FontId::new((sizes()[0] + delta).max(SMALLEST), icons())
+}
+
+/// An icon in a tool panel, `delta` points from the panel font size.
+pub fn panel_icons(delta: f32) -> FontId {
+    FontId::new((sizes()[1] + delta).max(SMALLEST), icons())
+}
+
+/// Code outside the editor (previews, commands), `delta` points from the
+/// editor font size, in the editor font.
+pub fn code_font(delta: f32) -> FontId {
+    FontId::new((sizes()[2] + delta).max(SMALLEST), FontFamily::Monospace)
+}
 
 /// Fonts the theme names that couldn't be loaded (the bundled font is
 /// used instead).
@@ -265,6 +299,11 @@ pub fn apply(ctx: &egui::Context, settings: &Settings) {
     let colours = Colours::from_palette(&theme.palette);
     *COLOURS.write().unwrap_or_else(|e| e.into_inner()) = Some(colours);
     *TERMINAL_SIZE.write().unwrap_or_else(|e| e.into_inner()) = theme.terminal_font_size;
+    *SIZES.write().unwrap_or_else(|e| e.into_inner()) = [
+        theme.ui_font_size,
+        theme.panel_font_size,
+        theme.editor_font_size,
+    ];
 
     // Fonts only reload when the families change (per context: tests make
     // several).
@@ -633,5 +672,97 @@ mod tests {
         assert_eq!(c.accent, Color32::from_rgb(0x78, 0xDC, 0xE8));
         // The Project panel's names match the start-up hints' dim text.
         assert_eq!(c.project_text, c.text_dim);
+    }
+
+    /// Code outside the tests, without its test modules: the lines after a
+    /// `#[cfg(test)]` up to the end of the item it marks.
+    fn shipped_lines(text: &str) -> Vec<(usize, &str)> {
+        let mut out = Vec::new();
+        let mut skip_depth: Option<i32> = None;
+        let mut depth = 0i32;
+        let mut marked = false;
+        for (n, line) in text.lines().enumerate() {
+            let opens = line.matches('{').count() as i32;
+            let closes = line.matches('}').count() as i32;
+            if line.trim_start().starts_with("#[cfg(test)]") {
+                marked = true;
+            } else if marked && skip_depth.is_none() && !line.trim_start().starts_with("#[") {
+                marked = false;
+                skip_depth = Some(depth);
+            }
+            if skip_depth.is_none() {
+                out.push((n + 1, line));
+            }
+            depth += opens - closes;
+            if let Some(d) = skip_depth
+                && depth <= d
+                && (opens > 0 || closes > 0 || line.trim_end().ends_with(';'))
+            {
+                skip_depth = None;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_font_size_follows_the_settings() {
+        // A number as a font's size: it would ignore Settings › Appearance.
+        // Use interface_font, interface_icons, panel_icons, code_font, or
+        // a size from the Ui's text styles. Spinners are icons, not text.
+        let fixed = regex::Regex::new(
+            r"FontId::(new|proportional|monospace)\(\s*[0-9]|\.size\(\s*[0-9]|text_font\(\s*1[0-9]",
+        )
+        .unwrap();
+        let mut found = Vec::new();
+        let mut folders = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src"
+        ))];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                if path.is_dir() {
+                    if name != "bench" {
+                        folders.push(path);
+                    }
+                    continue;
+                }
+                if !name.ends_with(".rs") || name.ends_with("tests.rs") || name == "theme.rs" {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for (n, line) in shipped_lines(&text) {
+                    if fixed.is_match(line) && !line.contains("Spinner") {
+                        found.push(format!("{}:{n}: {}", path.display(), line.trim()));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "fixed font sizes:\n{}", found.join("\n"));
+    }
+
+    #[test]
+    fn test_modules_are_left_out_of_the_check() {
+        let text = "fn a() {}\n#[cfg(test)]\nmod tests {\n    fn b() {\n    }\n}\nfn c() {}\n";
+        let kept: Vec<usize> = shipped_lines(text).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(kept, [1, 2, 7]);
+    }
+
+    #[test]
+    fn helpers_follow_the_theme_sizes() {
+        let mut settings = Settings::default();
+        settings.theme_mut().ui_font_size = 16.0;
+        settings.theme_mut().panel_font_size = 11.0;
+        settings.theme_mut().editor_font_size = 18.0;
+        let ctx = egui::Context::default();
+        apply(&ctx, &settings);
+        // Other tests apply their own themes at the same time: check the
+        // sizes against each other, not alone.
+        let [ui, panel, editor] = sizes();
+        assert_eq!(interface_font(1.0).size, (ui + 1.0).max(SMALLEST));
+        assert_eq!(panel_icons(-2.0).size, (panel - 2.0).max(SMALLEST));
+        assert_eq!(code_font(0.0).size, editor);
+        assert_eq!(interface_font(-100.0).size, SMALLEST);
     }
 }

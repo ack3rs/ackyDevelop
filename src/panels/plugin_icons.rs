@@ -75,7 +75,7 @@ pub fn grid(ui: &mut Ui, key: &mut String) {
                 let all = std::iter::once(&generic).chain(ICONS);
                 for (i, (k, name, glyph)) in all.enumerate() {
                     let chosen = find(key).0 == *name;
-                    let text = egui::RichText::new(*glyph).size(18.0);
+                    let text = egui::RichText::new(*glyph).font(crate::theme::interface_icons(5.0));
                     let button = Button::selectable(chosen, text).min_size(egui::vec2(34.0, 34.0));
                     let button = ui.add(button);
                     button.widget_info(|| {

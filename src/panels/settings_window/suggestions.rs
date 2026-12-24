@@ -530,20 +530,21 @@ use egui::{
     Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, Sense, Stroke, TextFormat,
 };
 
-pub(super) const LABEL_SIZE: f32 = 14.0;
-pub(super) const HELP_SIZE: f32 = 12.0;
+/// A row's name and its help, in points from the interface font size.
+pub(super) const LABEL_SIZE: f32 = 1.0;
+pub(super) const HELP_SIZE: f32 = -1.0;
 /// The space between a row's words and its control.
 const ROW_GAP: f32 = 24.0;
 
-/// Text in the page's monospace face.
-pub(super) fn mono(size: f32) -> FontId {
-    FontId::monospace(size)
+/// The page's text: the interface font, `delta` points from its size.
+pub(super) fn text_font(delta: f32) -> FontId {
+    theme::interface_font(delta)
 }
 
 pub(super) fn job(parts: &[(&str, f32, Color32)]) -> LayoutJob {
     let mut job = LayoutJob::default();
     for (text, size, colour) in parts {
-        job.append(text, 0.0, TextFormat::simple(mono(*size), *colour));
+        job.append(text, 0.0, TextFormat::simple(text_font(*size), *colour));
     }
     job
 }
@@ -555,14 +556,14 @@ fn help_text(ui: &mut Ui, text: impl Into<egui::WidgetText>) {
 
 pub(super) fn help_rich(text: &str) -> RichText {
     RichText::new(text)
-        .font(mono(HELP_SIZE))
+        .font(text_font(HELP_SIZE))
         .color(theme::c().text_dim)
 }
 
 /// "MODEL ON THIS MAC": small, spaced capitals above a card.
 pub(super) fn caption_job(text: &str, colour: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
-    let mut format = TextFormat::simple(mono(HELP_SIZE), colour);
+    let mut format = TextFormat::simple(text_font(HELP_SIZE), colour);
     format.extra_letter_spacing = 1.0;
     job.append(text, 0.0, format);
     job
@@ -638,7 +639,7 @@ impl<'h> Rows<'h> {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(label)
-                                    .font(mono(LABEL_SIZE))
+                                    .font(text_font(LABEL_SIZE))
                                     .color(theme::c().text),
                             )
                             .selectable(false),
@@ -691,7 +692,7 @@ pub(super) fn field_style(ui: &mut Ui) {
 pub(super) fn button(ui: &mut Ui, text: &str) -> egui::Response {
     let c = theme::c();
     ui.add(
-        egui::Button::new(RichText::new(text).font(mono(13.0)).color(c.text))
+        egui::Button::new(RichText::new(text).font(text_font(0.0)).color(c.text))
             .fill(c.control)
             .corner_radius(crate::design::CONTROL_RADIUS as u8)
             .min_size(vec2(0.0, 28.0)),
@@ -824,14 +825,14 @@ fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind
         egui::pos2(rect.left() + 26.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         &text,
-        mono(13.0),
+        text_font(0.0),
         c.text,
     );
     ui.painter().text(
         egui::pos2(rect.right() - 14.0, rect.center().y),
         egui::Align2::RIGHT_CENTER,
         icon::CARET_DOWN,
-        FontId::proportional(14.0),
+        theme::interface_icons(1.0),
         c.text_dim,
     );
     response.widget_info(|| {
@@ -904,14 +905,14 @@ fn choice(
         egui::pos2(x, rect.top() + 9.0),
         egui::Align2::LEFT_TOP,
         k.title(),
-        mono(LABEL_SIZE),
+        text_font(LABEL_SIZE),
         fade(c.text),
     );
     ui.painter().text(
         egui::pos2(x, rect.top() + 29.0),
         egui::Align2::LEFT_TOP,
         &about,
-        mono(HELP_SIZE),
+        text_font(HELP_SIZE),
         fade(c.text_dim),
     );
     response.widget_info(|| {
@@ -940,7 +941,11 @@ fn banner(ui: &mut Ui, host: &str, agreed: bool) -> bool {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                ui.label(RichText::new(icon::CLOUD).size(18.0).color(c.orange));
+                ui.label(
+                    RichText::new(icon::CLOUD)
+                        .font(theme::interface_icons(5.0))
+                        .color(c.orange),
+                );
                 let text = if agreed {
                     format!("Code you edit is sent to {host}")
                 } else {
@@ -949,7 +954,7 @@ fn banner(ui: &mut Ui, host: &str, agreed: bool) -> bool {
                 ui.add(
                     egui::Label::new(
                         RichText::new(text)
-                            .font(mono(13.0))
+                            .font(text_font(0.0))
                             .color(theme::mix(c.orange, c.text, 0.5)),
                     )
                     .wrap()
@@ -1020,7 +1025,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
             RichText::new(
                 "Never sent to any provider: .env files, keys, credentials, or lines that set a secret.",
             )
-            .font(mono(13.0))
+            .font(text_font(0.0))
             .color(c.text_dim),
         )
         .wrap()
@@ -1185,7 +1190,7 @@ fn acceptance_section(
             let in_use = Some(model.as_str()) == current;
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
-                let name = RichText::new(model).font(mono(12.5));
+                let name = RichText::new(model).font(text_font(-0.5));
                 ui.label(if in_use {
                     name.color(c.text)
                 } else {
@@ -1199,7 +1204,7 @@ fn acceptance_section(
                     let rate = counts
                         .rate()
                         .map_or_else(|| "–".to_owned(), |r| format!("{r}%"));
-                    ui.label(RichText::new(rate).font(mono(13.0)).color(c.text));
+                    ui.label(RichText::new(rate).font(text_font(0.0)).color(c.text));
                     ui.label(
                         widgets::dim(format!(
                             "{} of {} · {} dismissed",
@@ -1251,12 +1256,12 @@ fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highli
                         done.append(
                             icon::CHECK,
                             0.0,
-                            TextFormat::simple(FontId::new(HELP_SIZE, theme::icons()), c.green),
+                            TextFormat::simple(theme::interface_icons(HELP_SIZE), c.green),
                         );
                         done.append(
                             " Downloaded",
                             0.0,
-                            TextFormat::simple(mono(HELP_SIZE), c.green),
+                            TextFormat::simple(text_font(HELP_SIZE), c.green),
                         );
                         ui.add(egui::Label::new(done).selectable(false));
                     } else if going.is_some() {
@@ -1304,7 +1309,9 @@ fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highli
                     gigabytes(d.total)
                 ))
             } else if let Some(error) = error {
-                RichText::new(error).font(mono(HELP_SIZE)).color(c.orange)
+                RichText::new(error)
+                    .font(text_font(HELP_SIZE))
+                    .color(c.orange)
             } else {
                 help_rich(&format!(
                     "{} · {} on disk · about {} memory · Apache 2.0",
@@ -1388,7 +1395,7 @@ fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highli
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let link = egui::Button::new(
                     RichText::new("Show in Finder")
-                        .font(mono(HELP_SIZE))
+                        .font(text_font(HELP_SIZE))
                         .color(c.accent),
                 )
                 .frame(false);
@@ -1503,14 +1510,18 @@ fn server_models(ui: &mut Ui, s: &mut Suggestions, st: &mut State) {
                     .inner_margin(Margin::symmetric(8, 2))
                     .show(&mut row, |ui| {
                         ui.add(
-                            egui::Label::new(RichText::new(tag).font(mono(HELP_SIZE)).color(text))
-                                .selectable(false),
+                            egui::Label::new(
+                                RichText::new(tag).font(text_font(HELP_SIZE)).color(text),
+                            )
+                            .selectable(false),
                         );
                     });
                 row.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add(
                         egui::Label::new(
-                            RichText::new(&m.name).font(mono(LABEL_SIZE)).color(c.text),
+                            RichText::new(&m.name)
+                                .font(text_font(LABEL_SIZE))
+                                .color(c.text),
                         )
                         .selectable(false)
                         .truncate(),
@@ -1593,7 +1604,7 @@ fn cloud_section(
                 egui::TextEdit::singleline(text)
                     .hint_text(hint)
                     .password(password)
-                    .font(mono(13.0))
+                    .font(text_font(0.0))
                     .margin(Margin::symmetric(10, 7)),
             );
         };
@@ -1705,7 +1716,7 @@ fn cloud_section(
                 }
                 ui.label(
                     RichText::new(super::thousands(total))
-                        .font(mono(13.0))
+                        .font(text_font(0.0))
                         .color(theme::c().text),
                 )
                 .on_hover_text(full);

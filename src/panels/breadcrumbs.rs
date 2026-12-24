@@ -168,7 +168,7 @@ impl Breadcrumbs {
             strip.bottom() - 0.5,
             egui::Stroke::new(1.0, theme::mix(c.window_bg, c.text, 0.06)),
         );
-        let font = FontId::proportional(13.0);
+        let font = theme::interface_font(0.0);
         let width = |name: &str, icon: bool| {
             let text = ui
                 .painter()
@@ -359,7 +359,7 @@ impl Breadcrumbs {
     ) -> Option<(Rect, Option<Out>)> {
         let c = theme::c();
         let level = self.levels.get(depth)?;
-        let font = FontId::proportional(13.0);
+        let font = theme::interface_font(0.0);
         let widest = level
             .entries
             .iter()

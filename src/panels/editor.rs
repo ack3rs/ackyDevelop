@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use egui::{Align, CornerRadius, FontId, Layout, RichText, Sense, TextStyle, Ui, vec2};
+use egui::{Align, CornerRadius, Layout, RichText, Sense, TextStyle, Ui, vec2};
 use egui_phosphor::regular as icon;
 
 use crate::editor::view::{self, ViewState};
@@ -1750,7 +1750,7 @@ enum TabClick {
 /// One tab: name, then a dot for unsaved changes that turns into × on hover.
 fn tab(ui: &mut Ui, doc: &Doc, selected: bool) -> TabClick {
     let c = theme::c();
-    let font = FontId::proportional(13.0);
+    let font = theme::interface_font(0.0);
     let title = doc.title();
     let deleted = doc.external == Some(External::Deleted);
     let galley = if deleted {
@@ -1789,7 +1789,7 @@ fn tab(ui: &mut Ui, doc: &Doc, selected: bool) -> TabClick {
             rect.left_center() + vec2(17.0, 0.0),
             egui::Align2::CENTER_CENTER,
             icon::PUZZLE_PIECE,
-            FontId::proportional(14.0),
+            theme::interface_icons(1.0),
             c.purple,
         );
     } else if doc.is_diff() {
@@ -1797,7 +1797,7 @@ fn tab(ui: &mut Ui, doc: &Doc, selected: bool) -> TabClick {
             rect.left_center() + vec2(17.0, 0.0),
             egui::Align2::CENTER_CENTER,
             icon::GIT_DIFF,
-            FontId::proportional(14.0),
+            theme::interface_icons(1.0),
             c.cyan,
         );
     } else {
@@ -1828,7 +1828,7 @@ fn tab(ui: &mut Ui, doc: &Doc, selected: bool) -> TabClick {
             close_rect.center(),
             egui::Align2::CENTER_CENTER,
             glyph,
-            FontId::proportional(11.0),
+            theme::interface_icons(-2.0),
             text_colour,
         );
     }
@@ -2100,9 +2100,17 @@ fn empty_hints(ui: &mut Ui) {
             for (label, keys) in HINTS {
                 ui.horizontal(|ui| {
                     ui.set_min_height(line_height);
-                    ui.label(RichText::new(label).size(14.0).color(theme::c().text_dim));
+                    ui.label(
+                        RichText::new(label)
+                            .font(theme::interface_font(1.0))
+                            .color(theme::c().text_dim),
+                    );
                     if !keys.is_empty() {
-                        ui.label(RichText::new(keys).size(14.0).color(theme::c().text));
+                        ui.label(
+                            RichText::new(keys)
+                                .font(theme::interface_font(1.0))
+                                .color(theme::c().text),
+                        );
                     }
                 });
             }

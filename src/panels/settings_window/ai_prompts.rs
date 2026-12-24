@@ -3,13 +3,14 @@
 //! its answer.
 
 use super::suggestions::{
-    HELP_SIZE, LABEL_SIZE, Rows, button, caption, caption_job, card, field_style, help_rich, mono,
+    HELP_SIZE, LABEL_SIZE, Rows, button, caption, caption_job, card, field_style, help_rich,
+    text_font,
 };
 use super::*;
 use crate::ai_prompts::{Prompt, Reply, WorksOn, ai_comments};
 use crate::editor::buffer::Buffer;
 use egui::text::LayoutJob;
-use egui::{Color32, CornerRadius, FontId, Frame, Stroke, TextFormat};
+use egui::{Color32, CornerRadius, Frame, Stroke, TextFormat};
 
 /// The file in front of you, for the "what would be sent" line.
 #[derive(Clone, Debug, PartialEq)]
@@ -247,7 +248,7 @@ fn one_line(
     colour: Color32,
     width: f32,
 ) -> std::sync::Arc<egui::Galley> {
-    let mut job = LayoutJob::simple_singleline(text.to_owned(), mono(size), colour);
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), text_font(size), colour);
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(10.0));
     painter.layout_job(job)
 }
@@ -258,9 +259,9 @@ fn icon_job(glyph: &str, glyph_colour: Color32, text: &str, colour: Color32) -> 
     job.append(
         glyph,
         0.0,
-        TextFormat::simple(FontId::new(13.0, theme::icons()), glyph_colour),
+        TextFormat::simple(theme::interface_icons(0.0), glyph_colour),
     );
-    job.append(text, 0.0, TextFormat::simple(mono(13.0), colour));
+    job.append(text, 0.0, TextFormat::simple(text_font(0.0), colour));
     job
 }
 
@@ -305,7 +306,7 @@ fn prompt_row(ui: &mut Ui, sense: Sense, selected: bool, p: &Prompt) -> egui::Re
             rect.right_center() - vec2(12.0, 0.0),
             egui::Align2::RIGHT_CENTER,
             icon::DOTS_SIX_VERTICAL,
-            FontId::new(14.0, theme::icons()),
+            theme::interface_icons(1.0),
             c.text_dim,
         );
     }
@@ -339,7 +340,7 @@ fn group_caption(ui: &mut Ui, name: &str, file: &str) {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.add(egui::Label::new(caption_job(name, theme::c().text_dim)).selectable(false));
         if !file.is_empty() {
-            ui.add(egui::Label::new(help_rich(file).size(11.0)).selectable(false));
+            ui.add(egui::Label::new(help_rich(file).font(text_font(-2.0))).selectable(false));
         }
     });
     ui.add_space(4.0);
@@ -358,7 +359,7 @@ fn search(ui: &mut Ui, query: &mut String) {
                     "  Search prompts",
                     c.text_dim,
                 ))
-                .font(mono(13.0))
+                .font(text_font(0.0))
                 .margin(vec2(10.0, 7.0))
                 .desired_width(ui.available_width()),
         );
@@ -389,7 +390,7 @@ fn prompt_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Prompt], op: &mut Op
         ui.horizontal(|ui| {
             ui.add_space(12.0);
             if ui
-                .link(RichText::new("Bring back AI Comments").font(mono(HELP_SIZE)))
+                .link(RichText::new("Bring back AI Comments").font(text_font(HELP_SIZE)))
                 .labelled("Bring back AI Comments")
                 .clicked()
             {
@@ -418,16 +419,31 @@ fn prompt_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Prompt], op: &mut Op
     ui.painter()
         .hline(ui.max_rect().x_range(), y, Stroke::new(1.0, c.hairline));
     ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        ui.add(egui::Label::new(help_rich("Drag to reorder")).selectable(false));
+    let link = |ui: &mut Ui, text: &str| {
+        ui.link(
+            RichText::new(text)
+                .font(text_font(HELP_SIZE))
+                .color(c.accent),
+        )
+        .clicked()
+    };
+    // The links at the right; under the note when a large font leaves no
+    // room beside it.
+    let note_width = ui
+        .painter()
+        .layout_no_wrap("Drag to reorder".into(), text_font(HELP_SIZE), c.text_dim)
+        .size()
+        .x;
+    let links_width = ui
+        .painter()
+        .layout_no_wrap("Open file   Reload".into(), text_font(HELP_SIZE), c.accent)
+        .size()
+        .x;
+    let side_by_side = note_width + links_width + 60.0 <= ui.available_width();
+    let links = |ui: &mut Ui, state: &mut SettingsUi| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(12.0);
             ui.spacing_mut().item_spacing.x = 12.0;
-            let link = |ui: &mut Ui, text: &str| {
-                ui.link(RichText::new(text).font(mono(HELP_SIZE)).color(c.accent))
-                    .clicked()
-            };
             if link(ui, "Reload") {
                 state.requests.push(Request::Reload);
             }
@@ -435,7 +451,17 @@ fn prompt_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Prompt], op: &mut Op
                 state.requests.push(Request::EditFile);
             }
         });
+    };
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.add(egui::Label::new(help_rich("Drag to reorder")).selectable(false));
+        if side_by_side {
+            links(ui, state);
+        }
     });
+    if !side_by_side {
+        ui.horizontal(|ui| links(ui, state));
+    }
     ui.add_space(4.0);
 }
 
@@ -481,11 +507,15 @@ fn note(ui: &mut Ui, glyph: &str, colour: Color32, text: &str) {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                ui.label(RichText::new(glyph).size(16.0).color(colour));
+                ui.label(
+                    RichText::new(glyph)
+                        .font(theme::interface_icons(3.0))
+                        .color(colour),
+                );
                 ui.add(
                     egui::Label::new(
                         RichText::new(text)
-                            .font(mono(13.0))
+                            .font(text_font(0.0))
                             .color(theme::mix(colour, c.text, 0.5)),
                     )
                     .wrap()
@@ -500,7 +530,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
     ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        let words = |text: &str, colour| RichText::new(text).font(mono(13.0)).color(colour);
+        let words = |text: &str, colour| RichText::new(text).font(text_font(0.0)).color(colour);
         ui.label(words(
             "Each prompt is an item in the editor's right-click ",
             c.text_dim,
@@ -520,7 +550,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
         ui,
         icon::SHIELD_CHECK,
         c.green,
-        "Never sent, whatever a prompt asks for: .env and other secret files, and code that sets a key or password.",
+        "Never sent, whatever a prompt asks for: .env and other secret files. Lines that look like secrets are hidden from a cloud provider.",
     );
     ui.add_space(16.0);
     let list = &mut settings.ai.prompts;
@@ -576,7 +606,7 @@ fn editor(
     let mut buttons = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         let delete = ui.add(
-            egui::Button::new(RichText::new("Delete").font(mono(13.0)).color(c.red))
+            egui::Button::new(RichText::new("Delete").font(text_font(0.0)).color(c.red))
                 .fill(c.control)
                 .corner_radius(crate::design::CONTROL_RADIUS as u8)
                 .min_size(vec2(0.0, 28.0)),
@@ -606,7 +636,7 @@ fn editor(
                         ui.spacing_mut().item_spacing.x = 9.0;
                         ui.add(
                             egui::Label::new(
-                                RichText::new(&p.title).font(mono(16.0)).color(c.text),
+                                RichText::new(&p.title).font(text_font(3.0)).color(c.text),
                             )
                             .truncate()
                             .selectable(false),
@@ -629,7 +659,7 @@ fn editor(
                         p.title.as_str()
                     };
                     ui.add(
-                        egui::Label::new(RichText::new(title).font(mono(16.0)).color(c.text))
+                        egui::Label::new(RichText::new(title).font(text_font(3.0)).color(c.text))
                             .truncate()
                             .selectable(false),
                     );
@@ -665,7 +695,7 @@ fn editor(
                     *op = Some(ListOp::Reset);
                 }
                 let delete = ui.add(
-                    egui::Button::new(RichText::new("Delete").font(mono(13.0)).color(c.red))
+                    egui::Button::new(RichText::new("Delete").font(text_font(0.0)).color(c.red))
                         .fill(c.control)
                         .corner_radius(crate::design::CONTROL_RADIUS as u8)
                         .min_size(vec2(0.0, 28.0)),
@@ -684,7 +714,7 @@ fn editor(
             ui.add(
                 egui::TextEdit::singleline(text)
                     .hint_text(hint)
-                    .font(mono(13.0))
+                    .font(text_font(0.0))
                     .margin(vec2(10.0, 7.0))
                     .desired_width(FIELD_WIDTH),
             );
@@ -718,7 +748,7 @@ fn editor(
             field_style(ui);
             ui.add(
                 egui::TextEdit::multiline(&mut p.prompt)
-                    .font(mono(13.0))
+                    .font(text_font(0.0))
                     .margin(vec2(12.0, 10.0))
                     .desired_rows(7)
                     .desired_width(ui.available_width()),
@@ -742,7 +772,7 @@ fn editor(
             let fixed = |text: &'static str| {
                 move |ui: &mut Ui| {
                     ui.add(
-                        egui::Label::new(RichText::new(text).font(mono(13.0)).color(c.label))
+                        egui::Label::new(RichText::new(text).font(text_font(0.0)).color(c.label))
                             .selectable(false),
                     );
                 }
@@ -789,9 +819,14 @@ fn editor(
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                ui.label(RichText::new(icon::INFO).size(16.0).color(c.accent));
+                ui.label(
+                    RichText::new(icon::INFO)
+                        .font(theme::interface_icons(3.0))
+                        .color(c.accent),
+                );
                 ui.add(
-                    egui::Label::new(RichText::new(line).font(mono(13.0)).color(c.text_dim)).wrap(),
+                    egui::Label::new(RichText::new(line).font(text_font(0.0)).color(c.text_dim))
+                        .wrap(),
                 );
             });
         });
@@ -853,7 +888,7 @@ fn chip(
     };
     let galley = ui
         .painter()
-        .layout_no_wrap(text.to_owned(), mono(13.0), ink);
+        .layout_no_wrap(text.to_owned(), text_font(0.0), ink);
     let size = vec2(galley.size().x + 22.0, 26.0);
     let sense = if enabled { sense } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(size, sense);
@@ -885,8 +920,12 @@ fn chip(
 /// A word of the sentence.
 fn word(ui: &mut Ui, text: &str, size: f32) {
     ui.add(
-        egui::Label::new(RichText::new(text).font(mono(size)).color(theme::c().label))
-            .selectable(false),
+        egui::Label::new(
+            RichText::new(text)
+                .font(text_font(size))
+                .color(theme::c().label),
+        )
+        .selectable(false),
     );
 }
 
@@ -956,7 +995,7 @@ fn works_on_chip(ui: &mut Ui, p: &mut Prompt) {
         response.rect.right_center() - vec2(12.0, 0.0),
         egui::Align2::RIGHT_CENTER,
         icon::CARET_DOWN,
-        FontId::new(11.0, theme::icons()),
+        theme::interface_icons(-2.0),
         c.text,
     );
     let response = response.on_hover_text(works_on_help(p.works_on));
@@ -991,14 +1030,14 @@ fn option(ui: &mut Ui, text: &str, help: &str, selected: bool) -> egui::Response
         rect.left_top() + vec2(12.0, 7.0),
         egui::Align2::LEFT_TOP,
         text,
-        mono(13.0),
+        text_font(0.0),
         c.text,
     );
     painter.text(
         rect.left_top() + vec2(12.0, 25.0),
         egui::Align2::LEFT_TOP,
         help,
-        mono(HELP_SIZE),
+        text_font(HELP_SIZE),
         c.text_dim,
     );
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, text));
@@ -1061,8 +1100,14 @@ fn answers(ui: &mut Ui, answer: &mut Reply) {
         Reply::Insert => ("Insert below", "Added under the code it was sent"),
         _ => ("Copy", "Put on the clipboard"),
     };
-    let help_job =
-        |text: &str| LayoutJob::simple(text.to_owned(), mono(HELP_SIZE), c.text_dim, width - 28.0);
+    let help_job = |text: &str| {
+        LayoutJob::simple(
+            text.to_owned(),
+            text_font(HELP_SIZE),
+            c.text_dim,
+            width - 28.0,
+        )
+    };
     // Every tile as tall as the tallest.
     let tallest = Reply::CHOICES
         .iter()
@@ -1101,7 +1146,7 @@ fn answers(ui: &mut Ui, answer: &mut Reply) {
                     rect.left_top() + vec2(14.0, 32.0),
                     egui::Align2::LEFT_TOP,
                     title,
-                    mono(LABEL_SIZE),
+                    text_font(LABEL_SIZE),
                     c.text,
                 );
                 let galley = painter.layout_job(help_job(help));

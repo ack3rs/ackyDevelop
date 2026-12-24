@@ -723,11 +723,15 @@ fn empty(ui: &mut Ui, mine: &mut Vec<Plugin>, state: &mut PluginEditor) {
         ui.add_space(ui.available_height() / 3.0);
         ui.label(
             RichText::new(icon::PUZZLE_PIECE)
-                .size(36.0)
+                .font(theme::interface_icons(23.0))
                 .color(theme::c().purple),
         );
         ui.add_space(8.0);
-        ui.label(RichText::new("No plugins yet").size(18.0).strong());
+        ui.label(
+            RichText::new("No plugins yet")
+                .font(theme::interface_font(5.0))
+                .strong(),
+        );
         ui.label(widgets::dim(
             "A plugin runs a script on the file or the selected text.",
         ));
@@ -826,7 +830,7 @@ fn header(ui: &mut Ui, plugin: &mut Plugin, project: Option<&str>, approved: boo
                 badge.center(),
                 egui::Align2::CENTER_CENTER,
                 icon::PENCIL_SIMPLE,
-                FontId::proportional(12.0),
+                theme::interface_icons(-1.0),
                 c.text,
             );
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -847,7 +851,7 @@ fn header(ui: &mut Ui, plugin: &mut Plugin, project: Option<&str>, approved: boo
             ui.add(
                 egui::TextEdit::singleline(&mut plugin.name)
                     .id_salt("plugin-editor-name")
-                    .font(FontId::proportional(22.0))
+                    .font(theme::interface_font(9.0))
                     .hint_text("Name")
                     .frame(Frame::NONE)
                     .margin(Margin::ZERO)
@@ -902,7 +906,7 @@ fn colour_swatches(ui: &mut Ui, plugin: &mut Plugin) {
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
                     "A",
-                    FontId::proportional(10.0),
+                    theme::interface_font(-3.0),
                     c.window_bg,
                 );
             }
@@ -932,7 +936,7 @@ fn approval(ui: &mut Ui) -> bool {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(icon::SHIELD_WARNING)
-                        .size(22.0)
+                        .font(theme::interface_icons(9.0))
                         .color(c.orange),
                 );
                 ui.add_space(6.0);
@@ -981,7 +985,7 @@ fn field<R>(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
             rect.left_center(),
             egui::Align2::LEFT_CENTER,
             name,
-            FontId::proportional(13.0),
+            theme::interface_font(0.0),
             theme::c().text_dim,
         );
         add(ui)
@@ -1136,7 +1140,7 @@ fn properties(
 /// True when × was clicked.
 fn chip(ui: &mut Ui, pattern: &str) -> bool {
     let c = theme::c();
-    let font = FontId::proportional(13.0);
+    let font = theme::interface_font(0.0);
     let galley = ui
         .painter()
         .layout_no_wrap(pattern.to_owned(), font, c.text);
@@ -1158,7 +1162,7 @@ fn chip(ui: &mut Ui, pattern: &str) -> bool {
         x.center(),
         egui::Align2::CENTER_CENTER,
         icon::X,
-        FontId::proportional(11.0),
+        theme::interface_icons(-2.0),
         if remove.hovered() { c.text } else { c.text_dim },
     );
     let label = format!("Remove {pattern}");
@@ -1322,7 +1326,7 @@ fn script(ui: &mut Ui, state: &mut PluginEditor, pick: Pick, plugin: &mut Plugin
                                     // A purple $, as variables are in scripts.
                                     let mut job = egui::text::LayoutJob::default();
                                     let style = |colour| egui::TextFormat {
-                                        font_id: FontId::proportional(13.0),
+                                        font_id: theme::interface_font(0.0),
                                         color: colour,
                                         ..Default::default()
                                     };
@@ -1400,7 +1404,7 @@ fn script(ui: &mut Ui, state: &mut PluginEditor, pick: Pick, plugin: &mut Plugin
                     let room = ui.available_width() - 90.0;
                     let width = ui
                         .painter()
-                        .layout_no_wrap(note.to_owned(), FontId::proportional(11.0), c.text_dim)
+                        .layout_no_wrap(note.to_owned(), theme::interface_font(-2.0), c.text_dim)
                         .size()
                         .x;
                     if width < room {
@@ -1493,21 +1497,21 @@ fn variables(ui: &mut Ui, vars: &Vars) -> Option<&'static str> {
             rect.left_top() + vec2(10.0, 7.0),
             egui::Align2::LEFT_TOP,
             name,
-            FontId::monospace(13.0),
+            theme::code_font(0.0),
             c.purple,
         );
         painter.text(
             rect.left_top() + vec2(120.0, 7.0),
             egui::Align2::LEFT_TOP,
             what,
-            FontId::proportional(12.0),
+            theme::interface_font(-1.0),
             c.label,
         );
         painter.text(
             rect.left_top() + vec2(120.0, 23.0),
             egui::Align2::LEFT_TOP,
             now,
-            FontId::proportional(11.0),
+            theme::interface_font(-2.0),
             c.text_dim,
         );
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));

@@ -475,7 +475,7 @@ fn preview(ui: &mut Ui, p: &Palette) {
             ui.set_width(ui.available_width());
             let line = |ui: &mut Ui, tokens: &[(&str, Color32)], selected: bool| {
                 let mut job = LayoutJob::default();
-                let font = FontId::new(12.0, egui::FontFamily::Monospace);
+                let font = theme::code_font(-1.0);
                 for &(text, colour) in tokens {
                     job.append(
                         text,

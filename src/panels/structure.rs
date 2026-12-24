@@ -1,7 +1,7 @@
 //! The Structure panel (#68): the active file's outline. Clicking an entry
 //! goes to it, and the one the caret is in is highlighted.
 
-use egui::{Align2, CornerRadius, FontId, Sense, TextStyle, Ui, vec2};
+use egui::{Align2, CornerRadius, Sense, TextStyle, Ui, vec2};
 
 use super::editor::Doc;
 use super::side_panel::{empty, header};
@@ -135,7 +135,7 @@ fn row(ui: &mut Ui, entry: &Entry, current: bool) -> egui::Response {
         egui::pos2(x, y),
         Align2::CENTER_CENTER,
         entry.icon,
-        FontId::proportional(13.0),
+        theme::panel_icons(0.0),
         c.text_dim,
     );
     painter.text(

@@ -162,7 +162,7 @@ fn section_header(
         pos2(rect.left() + 24.0, y),
         Align2::CENTER_CENTER,
         glyph,
-        FontId::proportional(14.0),
+        theme::panel_icons(1.0),
         colour,
     );
     p.text(
@@ -212,7 +212,7 @@ fn row(ui: &mut Ui, root: &Path, marker: &Marker) -> egui::Response {
         pos2(left, y + line_height / 2.0),
         Align2::CENTER_CENTER,
         glyph,
-        FontId::proportional(13.0),
+        theme::panel_icons(0.0),
         colour,
     );
     let text_left = left + 12.0;
