@@ -133,6 +133,10 @@ const ROW: f32 = 26.0;
 const MOST_ROWS: f32 = 20.0;
 const SEPARATOR: f32 = 16.0;
 const ICON: f32 = 14.0;
+/// Space inside a part, before its icon or name.
+const PAD: f32 = 7.0;
+/// From the strip's left edge to the middle of the first part's icon.
+pub const FIRST_ICON_CENTRE: f32 = PAD + ICON / 2.0;
 
 #[derive(Default)]
 pub struct Breadcrumbs {
@@ -165,7 +169,7 @@ impl Breadcrumbs {
         let strip = ui.max_rect();
         ui.painter().hline(
             strip.x_range(),
-            strip.bottom() - 0.5,
+            strip.bottom() + crate::design::BREADCRUMB_GAP - 0.5,
             egui::Stroke::new(1.0, theme::mix(c.window_bg, c.text, 0.06)),
         );
         let font = theme::interface_font(0.0);
@@ -508,7 +512,7 @@ fn part(
         Color32::TRANSPARENT
     };
     ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-    let mut x = rect.left() + 7.0;
+    let mut x = rect.left() + PAD;
     if let Some(icon) = icon {
         file_icons::paint(
             ui.painter(),

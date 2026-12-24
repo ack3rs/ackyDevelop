@@ -3572,11 +3572,13 @@ fn breadcrumbs_bar(ui: &mut Ui, ws: &mut Workspace) {
     let file = ws.editor.active_path().map(Path::to_path_buf);
     let picked = egui::Panel::top("breadcrumbs")
         .exact_size(theme::BREADCRUMB_HEIGHT)
+        // The folder icon sits over the tool strip's icons.
         .frame(theme::bare_chrome().inner_margin(egui::Margin {
-            left: theme::TOOL_STRIP_WIDTH as i8 + 4,
+            left: (theme::TOOL_STRIP_WIDTH / 2.0 - crate::panels::breadcrumbs::FIRST_ICON_CENTRE)
+                as i8,
             right: 12,
             top: 0,
-            bottom: 0,
+            bottom: crate::design::BREADCRUMB_GAP as i8,
         }))
         .show_separator_line(false)
         .show(ui, |ui| {

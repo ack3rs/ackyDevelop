@@ -2,7 +2,7 @@
 //! the left edge, so content starts after them. Empty space drags the window.
 
 use egui::containers::menu::MenuButton;
-use egui::{Align, Button, Layout, RichText, Sense, Ui, ViewportCommand};
+use egui::{Align, Button, Layout, RichText, Sense, Ui, UiBuilder, ViewportCommand};
 use egui_phosphor::regular as icon;
 
 use crate::app::Action;
@@ -18,7 +18,25 @@ const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") { 78.0 } else { 8.0 };
 /// The middle of the project's glow in a window whose top left is
 /// `corner`: over the project name, just right of its badge.
 pub fn glow_centre(corner: egui::Pos2) -> egui::Pos2 {
-    corner + egui::vec2(TRAFFIC_LIGHTS + 50.0, theme::TITLE_BAR_HEIGHT / 2.0)
+    corner + egui::vec2(TRAFFIC_LIGHTS + 50.0, theme::TITLE_BAR_HEIGHT / 2.0 - LIFT)
+}
+
+/// On macOS the window buttons sit above the bar's middle: raise the row
+/// to line up with them.
+const LIFT: f32 = if cfg!(target_os = "macos") {
+    crate::design::TITLE_LIFT
+} else {
+    0.0
+};
+
+/// The bar's one row, centred on the window buttons.
+fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let mut rect = ui.max_rect();
+    rect.max.y -= 2.0 * LIFT;
+    ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+        ui.horizontal_centered(add).inner
+    })
+    .inner
 }
 
 /// Background drag / double-click behaviour, added before any widgets so
@@ -50,7 +68,7 @@ pub fn show_welcome(ui: &mut Ui) {
 /// Title bar with only a title: the Welcome and Plugin Editor windows.
 pub fn show_window(ui: &mut Ui, title: &str) {
     drag_area(ui);
-    ui.horizontal_centered(|ui| {
+    row(ui, |ui| {
         ui.add_space(TRAFFIC_LIGHTS);
         ui.label(crate::theme::title(title));
     });
@@ -60,7 +78,7 @@ pub fn show_window(ui: &mut Ui, title: &str) {
 /// clicked.
 pub fn show_floating(ui: &mut Ui, title: &str) -> bool {
     drag_area(ui);
-    ui.horizontal_centered(|ui| {
+    row(ui, |ui| {
         ui.add_space(TRAFFIC_LIGHTS);
         ui.label(crate::theme::title(title));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -71,7 +89,6 @@ pub fn show_floating(ui: &mut Ui, title: &str) -> bool {
         })
         .inner
     })
-    .inner
 }
 
 /// The `make ▾` dropdown: the root Makefile's targets, read when it opens.
@@ -140,7 +157,7 @@ pub fn show_workspace(
 ) -> Option<Action> {
     drag_area(ui);
     let mut action = None;
-    ui.horizontal_centered(|ui| {
+    row(ui, |ui| {
         ui.add_space(TRAFFIC_LIGHTS);
 
         widgets::badge(ui, &project.initials(), project.badge_colour(), 20.0);
