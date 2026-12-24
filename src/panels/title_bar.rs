@@ -38,10 +38,15 @@ fn flat(text: impl Into<RichText>) -> Button<'static> {
 
 /// Title bar for the welcome screen: just the window title.
 pub fn show_welcome(ui: &mut Ui) {
+    show_window(ui, "Welcome to ackyDevelop");
+}
+
+/// Title bar with only a title: the Welcome and Plugin Editor windows.
+pub fn show_window(ui: &mut Ui, title: &str) {
     drag_area(ui);
     ui.horizontal_centered(|ui| {
         ui.add_space(TRAFFIC_LIGHTS);
-        ui.label(crate::theme::title("Welcome to ackyDevelop"));
+        ui.label(crate::theme::title(title));
     });
 }
 

@@ -45,9 +45,7 @@ pub fn show(ui: &mut Ui, editor: &mut EditorState, tree: &FileTree, root: &Path)
                 let row = Row {
                     title: doc.title(),
                     folder: path.and_then(|p| folder(p, root)),
-                    icon: if doc.is_plugin_editor() {
-                        Glyph::Phosphor(icon::PUZZLE_PIECE, c.purple)
-                    } else if doc.is_diff() {
+                    icon: if doc.is_diff() {
                         Glyph::Phosphor(icon::GIT_DIFF, c.cyan)
                     } else {
                         Glyph::File

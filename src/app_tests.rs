@@ -5770,14 +5770,18 @@ fn the_edit_menus_line_commands_change_the_file() {
 }
 
 #[test]
-fn plugins_on_the_welcome_screen_shows_the_plugin_editor() {
+fn plugins_on_the_welcome_screen_opens_the_plugin_editor() {
     let mut h = Harness::new("welcome-plugins");
     h.app.handle(&h.ctx.clone(), Action::CloseProject);
     h.frame(vec![]);
     h.click("Plugins");
     h.settle();
     assert!(!h.app.settings_ui.open);
-    assert!(h.has_label_text("Yours"), "the page, in the main area");
+    assert!(h.has_label_text("Yours"), "in its window");
+    assert!(
+        h.has_button("\u{e278} Clone Repository"),
+        "the projects page stays"
+    );
 }
 
 /// Text in the app that promised something "with #17" outlived #17.
@@ -6685,40 +6689,51 @@ mod plugin_tests {
         );
     }
 
-    fn tabs_named(h: &mut Harness, title: &str) -> usize {
-        h.ws()
-            .editor
-            .docs
-            .iter()
-            .filter(|d| d.title() == title)
-            .count()
-    }
-
     #[test]
-    fn the_plugin_editor_opens_as_a_tab_of_its_own() {
-        let mut h = Harness::new("plugin-editor-tab");
+    fn the_plugin_editor_opens_in_a_window_of_its_own() {
+        let mut h = Harness::new("plugin-editor-window");
         h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
+        let main = h.dir.join("main.go");
+        h.ws().editor.open(&main);
+        let tabs = h.ws().editor.docs.len();
         h.app.queue(Cmd::PluginEditor);
         h.settle();
         h.settle();
-        let ws = h.ws();
-        let active = &ws.editor.docs[ws.editor.active];
-        assert!(active.is_plugin_editor());
-        assert_eq!(active.title(), "Plugin Editor");
-        assert!(ws.editor.active_doc().is_none(), "not a file");
+        h.settle();
+        assert!(h.ws().plugin_window.is_some());
+        assert_eq!(h.ws().editor.docs.len(), tabs, "no tab for it");
+        assert!(
+            h.ws().editor.active_doc().is_some(),
+            "the file stays in front"
+        );
         assert!(h.has_button("Wrap"), "the list shows your plugins");
-        // Again, from the ⋮ menu's action: the same tab.
-        let main = h.dir.join("main.go");
-        h.ws().editor.open(&main);
+        // Again, from the ⋮ menu's action: the same window.
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        // Its window shows from its second frame.
         h.settle();
-        assert_eq!(tabs_named(&mut h, "Plugin Editor"), 1);
-        let active = h.ws().editor.active;
-        assert!(h.ws().editor.docs[active].is_plugin_editor());
-        // ⌘W closes it.
-        h.app.queue(Cmd::CloseTab);
         h.settle();
-        assert_eq!(tabs_named(&mut h, "Plugin Editor"), 0);
+        assert!(h.ws().plugin_window.is_some());
+        // ⌘W with it in front closes it, not the file.
+        h.ws().plugin_window.as_mut().unwrap().focused = true;
+        let mut actions = Vec::new();
+        h.app.run(&h.ctx.clone(), Cmd::CloseTab, &mut actions);
+        h.settle();
+        assert!(h.ws().plugin_window.is_none());
+        assert_eq!(h.ws().editor.docs.len(), tabs, "the file is still open");
+    }
+
+    #[test]
+    fn edits_from_the_menu_go_to_the_plugin_editor_with_it_in_front() {
+        let mut h = Harness::new("plugin-editor-paste");
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        // Its window shows from its second frame.
+        h.settle();
+        h.settle();
+        h.ws().plugin_window.as_mut().unwrap().focused = true;
+        let mut actions = Vec::new();
+        h.app.run(&h.ctx.clone(), Cmd::SelectAll, &mut actions);
+        let window = h.ws().plugin_window.as_ref().unwrap();
+        assert_eq!(window.inject.len(), 1, "for the window, not the editor");
     }
 
     #[test]
@@ -6726,6 +6741,8 @@ mod plugin_tests {
         let mut h = Harness::new("plugin-editor-vars");
         h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        // Its window shows from its second frame.
+        h.settle();
         h.settle();
         h.click("$  Variables");
         h.settle();
@@ -6733,7 +6750,13 @@ mod plugin_tests {
         h.settle();
         assert_eq!(h.app.settings.plugins[0].command, "$FILEcat");
         assert_eq!(
-            h.ws().plugin_page.script_text().as_deref(),
+            h.ws()
+                .plugin_window
+                .as_mut()
+                .expect("the Plugin Editor")
+                .page
+                .script_text()
+                .as_deref(),
             Some("$FILEcat")
         );
     }
@@ -6743,6 +6766,8 @@ mod plugin_tests {
         let mut h = Harness::new("plugin-editor-switch");
         h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        // Its window shows from its second frame.
+        h.settle();
         h.settle();
         let switch = h.node_with_text("Enabled").expect("the switch");
         h.press_node(switch);
@@ -6756,6 +6781,8 @@ mod plugin_tests {
         p.pinned = true;
         h.app.settings.plugins = vec![p];
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        // Its window shows from its second frame.
+        h.settle();
         h.settle();
         h.click("Change the icon and colour");
         h.click("Colour: Pink");
@@ -6770,6 +6797,8 @@ mod plugin_tests {
         let mut h = Harness::new("plugin-editor-insert");
         h.app.settings.plugins = vec![plugin("make hash", Mode::Selection, "openssl rand -hex 32")];
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        // Its window shows from its second frame.
+        h.settle();
         h.settle();
         let switch = h.node_with_text("Insert output").expect("the switch");
         h.press_node(switch);
@@ -6789,6 +6818,8 @@ mod plugin_tests {
         p.files = "*.css".into();
         h.app.settings.plugins = vec![p];
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        // Its window shows from its second frame.
+        h.settle();
         h.settle();
         // Enter adds it.
         h.click("Add a pattern");
@@ -6823,28 +6854,55 @@ mod plugin_tests {
             plugin("gofmt", Mode::File, "true"),
         ];
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        // Its window shows from its second frame.
+        h.settle();
         h.settle();
         h.click("gofmt");
         assert_eq!(
-            h.ws().plugin_page.selected,
+            h.ws()
+                .plugin_window
+                .as_mut()
+                .expect("the Plugin Editor")
+                .page
+                .selected,
             Some(Pick {
                 project: false,
                 index: 1
             })
         );
-        h.ws().plugin_page.query = "wra".into();
+        h.ws()
+            .plugin_window
+            .as_mut()
+            .expect("the Plugin Editor")
+            .page
+            .query = "wra".into();
         h.settle();
         assert_eq!(
-            h.ws().plugin_page.selected,
+            h.ws()
+                .plugin_window
+                .as_mut()
+                .expect("the Plugin Editor")
+                .page
+                .selected,
             Some(Pick {
                 project: false,
                 index: 0
             })
         );
-        h.ws().plugin_page.query = "nothing like it".into();
+        h.ws()
+            .plugin_window
+            .as_mut()
+            .expect("the Plugin Editor")
+            .page
+            .query = "nothing like it".into();
         h.settle();
         assert_eq!(
-            h.ws().plugin_page.selected,
+            h.ws()
+                .plugin_window
+                .as_mut()
+                .expect("the Plugin Editor")
+                .page
+                .selected,
             None,
             "nothing to edit or delete"
         );
@@ -6876,6 +6934,8 @@ mod plugin_tests {
         let name = h.ws().project.name.clone();
         h.app.settings.plugins = vec![plugin("deploy", Mode::File, "API_KEY=abc123 ./deploy")];
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        // Its window shows from its second frame.
+        h.settle();
         h.settle();
         h.click(egui_phosphor::regular::DOTS_THREE);
         h.click(&format!("Move to {name}"));
@@ -6893,6 +6953,8 @@ mod plugin_tests {
         let main = h.dir.join("main.go");
         h.ws().editor.open(&main);
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        // Its window shows from its second frame.
+        h.settle();
         h.settle();
         h.click("None");
         let keys = Modifiers {
@@ -6919,6 +6981,8 @@ mod plugin_tests {
         let mut h = Harness::new("plugin-editor-look-note");
         h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        // Its window shows from its second frame.
+        h.settle();
         h.settle();
         assert!(h.nodes.iter().any(|(_, n)| {
             n.label()
@@ -6936,18 +7000,32 @@ mod plugin_tests {
         h.frame(vec![]);
         h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        // Its window shows from its second frame.
+        h.settle();
         h.settle();
         h.click("tidy");
         h.settle();
         assert_eq!(
-            h.ws().plugin_page.script_text().as_deref(),
+            h.ws()
+                .plugin_window
+                .as_mut()
+                .expect("the Plugin Editor")
+                .page
+                .script_text()
+                .as_deref(),
             Some("echo one")
         );
         crate::plugins::save_project(&dir, &[plugin("tidy", Mode::File, "echo two")]).unwrap();
         h.wait(3.0);
         h.settle();
         assert_eq!(
-            h.ws().plugin_page.script_text().as_deref(),
+            h.ws()
+                .plugin_window
+                .as_mut()
+                .expect("the Plugin Editor")
+                .page
+                .script_text()
+                .as_deref(),
             Some("echo two")
         );
         h.wait(3.0);
@@ -6969,7 +7047,11 @@ mod plugin_tests {
         h.app.handle(&ctx, Action::PluginEditor);
         h.settle();
         h.settle();
-        assert!(!h.app.settings_ui.open, "the page, not Settings");
+        assert!(!h.app.settings_ui.open, "the window, not Settings");
+        match &h.app.win.screen {
+            Screen::Welcome(w) => assert!(w.plugins.is_some(), "its window"),
+            Screen::Workspace(_) => panic!("expected Welcome"),
+        }
         assert!(h.has_label_text("Yours"));
         assert!(h.has_button("Wrap"));
         assert!(!h.has_button("theirs"), "no project here");
@@ -6985,24 +7067,35 @@ mod plugin_tests {
             .map(|p| p.name.clone())
             .collect();
         assert_eq!(names, ["Wrap", "Wrap copy"]);
-        // Projects takes you back.
-        h.click("Projects");
+        // Opening a project closes it, with the Welcome screen.
+        h.app.reopen(&ctx, dir);
         h.settle();
+        assert!(h.ws().plugin_window.is_none());
         assert!(!h.has_button("Wrap copy"));
     }
 
     #[test]
-    fn the_plugin_editor_tab_is_remembered() {
+    fn the_plugin_editor_window_is_remembered() {
         let mut h = Harness::new("plugin-editor-session");
         let dir = h.dir.clone();
         h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        // Its window shows from its second frame.
+        h.settle();
         h.settle();
         let ctx = h.ctx.clone();
         h.app.handle(&ctx, Action::CloseProject);
         h.frame(vec![]);
         h.app.reopen(&ctx, dir.clone());
         h.frame(vec![]);
-        assert_eq!(tabs_named(&mut h, "Plugin Editor"), 1);
+        assert!(h.ws().plugin_window.is_some(), "open again");
+        assert!(
+            h.ws()
+                .editor
+                .docs
+                .iter()
+                .all(|d| d.title() != "Plugin Editor"),
+            "and no tab for it"
+        );
     }
 
     #[test]

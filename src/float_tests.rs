@@ -510,19 +510,26 @@ fn settings_plugins_opens_the_plugin_editor() {
     h.window_click(&title, "Open Plugin Editor");
     h.settle();
     assert!(!h.app.settings_ui.open, "Settings closes");
-    let active = h.ws().editor.active;
-    assert!(h.ws().editor.docs[active].is_plugin_editor());
+    assert!(h.ws().plugin_window.is_some());
+    assert!(
+        titles().iter().any(|t| t.starts_with("Plugin Editor — ")),
+        "a window of its own, named for the project: {:?}",
+        titles()
+    );
 }
 
 #[test]
 fn a_plugins_icon_and_pin_are_chosen_in_the_plugin_editor() {
-    let mut h = Harness::windowed("plugin-icon-picker", &[]);
+    // Its window drawn inside the main one, so the strip and the list are
+    // on one screen.
+    let mut h = Harness::with_files("plugin-icon-picker", &[]);
     h.app.settings.plugins = vec![crate::plugins::Plugin {
         name: "Shout".into(),
         command: "cat".into(),
         ..Default::default()
     }];
     h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+    h.settle();
     h.settle();
     let pin = h.node_with_text("Tool strip button").expect("the switch");
     h.press_node(pin);

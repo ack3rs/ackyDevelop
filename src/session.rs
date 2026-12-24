@@ -22,7 +22,7 @@ pub struct Session {
     pub bottom: Option<String>,
     /// Tool tabs open in the bottom panel, by name, in order (#49).
     pub bottom_tabs: Vec<String>,
-    /// The Plugin Editor's tab was open (#12).
+    /// The Plugin Editor's window was open (#12).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub plugin_editor: bool,
     /// Where the window was, so the project reopens there.

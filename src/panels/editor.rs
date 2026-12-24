@@ -91,8 +91,6 @@ pub struct Doc {
     yaml: YamlCheck,
     /// This tab is a Git diff, not a text file (#45).
     diff: Option<Box<super::diff::Viewer>>,
-    /// The Plugin Editor's tab (#12): drawn by the workspace, not a file.
-    plugin_editor: bool,
     /// Saved since the app last asked (for plugins that run on save, #40).
     just_saved: bool,
     /// (repository version, text version) the change markers are for.
@@ -149,11 +147,6 @@ impl Doc {
     /// A Git diff tab (#45): no text, nothing to save.
     pub fn is_diff(&self) -> bool {
         self.diff.is_some()
-    }
-
-    /// The Plugin Editor's tab (#12).
-    pub fn is_plugin_editor(&self) -> bool {
-        self.plugin_editor
     }
 
     /// The problems the YAML checker found, for the Errors list (#48).
@@ -492,9 +485,6 @@ impl Doc {
         if let Some(diff) = &self.diff {
             return diff.title();
         }
-        if self.plugin_editor {
-            return "Plugin Editor".to_owned();
-        }
         self.path
             .as_ref()
             .and_then(|p| p.file_name())
@@ -619,8 +609,6 @@ impl Doc {
 pub enum EditorAction {
     /// Ask for a file name, save, then close the tab if `close`.
     SaveAs { id: u64, close: bool },
-    /// The Plugin Editor's tab is showing: draw it in what's left (#12).
-    PluginEditor,
 }
 
 #[derive(Default)]
@@ -844,7 +832,6 @@ impl EditorState {
             diagnostics_key: None,
             yaml: YamlCheck::default(),
             diff: None,
-            plugin_editor: false,
             just_saved: false,
             changes_key: None,
             blame: None,
@@ -1001,29 +988,14 @@ impl EditorState {
     /// The active text file. A diff tab (#45) isn't one: commands, the
     /// status bar and the like see "no file" while it's showing.
     pub fn active_doc(&self) -> Option<&Doc> {
-        self.docs
-            .get(self.active)
-            .filter(|d| !d.is_diff() && !d.plugin_editor)
+        self.docs.get(self.active).filter(|d| !d.is_diff())
     }
 
-    /// The file tab shown last (the active one, or the one before the
-    /// Plugin Editor or a diff): what `$FILE` and the like are about.
+    /// The file tab shown last (the active one, or the one before a
+    /// diff): what a plugin's `$FILE` and the like are about.
     pub fn last_file_doc(&self) -> Option<&Doc> {
         self.active_doc()
             .or_else(|| self.docs.iter().find(|d| Some(d.id) == self.last_file))
-    }
-
-    /// Show the Plugin Editor (#12): its tab if there is one, else a new one.
-    pub fn open_plugin_editor(&mut self) {
-        match self.docs.iter().position(|d| d.plugin_editor) {
-            Some(i) => self.active = i,
-            None => {
-                self.push(None, String::new());
-                if let Some(doc) = self.docs.last_mut() {
-                    doc.plugin_editor = true;
-                }
-            }
-        }
     }
 
     /// The active tab, whatever it is (⌘W closes it).
@@ -1428,10 +1400,6 @@ pub fn show(ui: &mut Ui, state: &mut EditorState, settings: &Settings) -> Option
     if let Some(doc) = state.active_doc() {
         state.last_file = Some(doc.id);
     }
-    // The Plugin Editor (#12) is drawn by the workspace, below the tabs.
-    if state.docs[state.active].plugin_editor {
-        return Some(EditorAction::PluginEditor);
-    }
     state.poll_definition();
     for (i, doc) in state.docs.iter_mut().enumerate() {
         if i != state.active {
@@ -1771,28 +1739,7 @@ fn tab(ui: &mut Ui, doc: &Doc, selected: bool) -> TabClick {
         painter.rect_filled(rect, CornerRadius::same(5), c.hover_bg);
     }
     let text_colour = if selected { c.text } else { c.text_dim };
-    if doc.plugin_editor {
-        // Purple, with a top edge, so it isn't taken for a file (#12).
-        if selected {
-            painter.rect_filled(
-                rect,
-                CornerRadius::same(5),
-                c.island_bg.lerp_to_gamma(c.purple, 0.18),
-            );
-            painter.hline(
-                rect.x_range().shrink(4.0),
-                rect.top() + 1.0,
-                egui::Stroke::new(2.0, c.purple),
-            );
-        }
-        painter.text(
-            rect.left_center() + vec2(17.0, 0.0),
-            egui::Align2::CENTER_CENTER,
-            icon::PUZZLE_PIECE,
-            theme::interface_icons(1.0),
-            c.purple,
-        );
-    } else if doc.is_diff() {
+    if doc.is_diff() {
         painter.text(
             rect.left_center() + vec2(17.0, 0.0),
             egui::Align2::CENTER_CENTER,
@@ -1833,9 +1780,7 @@ fn tab(ui: &mut Ui, doc: &Doc, selected: bool) -> TabClick {
         );
     }
 
-    let hover_path = if doc.plugin_editor {
-        "Your plugins and the project's".to_owned()
-    } else if doc.is_diff() {
+    let hover_path = if doc.is_diff() {
         "Git diff (read-only)".to_owned()
     } else {
         doc.path

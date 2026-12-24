@@ -65,6 +65,21 @@ impl WindowState {
         }
     }
 
+    /// The Plugin Editor's window (#12), when this window has it open.
+    pub fn plugin_window(&mut self) -> Option<&mut crate::panels::plugin_window::PluginWindow> {
+        match &mut self.screen {
+            Screen::Workspace(ws) => ws.plugin_window.as_deref_mut(),
+            Screen::Welcome(w) => w.plugins.as_deref_mut(),
+        }
+    }
+
+    pub fn close_plugin_window(&mut self) {
+        match &mut self.screen {
+            Screen::Workspace(ws) => ws.plugin_window = None,
+            Screen::Welcome(w) => w.plugins = None,
+        }
+    }
+
     /// The project open in this window, or about to open in it.
     pub fn project(&self) -> Option<&std::path::Path> {
         if let Screen::Workspace(ws) = &self.screen {
