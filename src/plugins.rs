@@ -85,6 +85,10 @@ pub struct Plugin {
     /// orange, red, pink); empty picks one from the name (#12).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub colour: String,
+    /// Seconds before its command is ended, so a stuck one can't hang.
+    /// None: `plugin_timeout_secs` from Settings (30).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u32>,
 }
 
 fn is_on(on: &bool) -> bool {
@@ -105,6 +109,7 @@ impl Default for Plugin {
             pinned: false,
             enabled: true,
             colour: String::new(),
+            timeout: None,
         }
     }
 }
@@ -123,7 +128,15 @@ pub struct Id {
     pub name: String,
 }
 
+/// The longest a plugin may run, in seconds.
+pub const MAX_TIMEOUT: u32 = 600;
+
 impl Plugin {
+    /// How long it may run, given the default from Settings.
+    pub fn timeout_secs(&self, default: u32) -> u32 {
+        self.timeout.unwrap_or(default).clamp(1, MAX_TIMEOUT)
+    }
+
     /// Whether this plugin applies to `path`'s file name.
     pub fn applies_to(&self, path: &Path) -> bool {
         let name = path
@@ -752,6 +765,41 @@ mod tests {
         assert_eq!(minimal_edit("old", ""), Some((0..3, String::new())));
         // Chars, not bytes.
         assert_eq!(minimal_edit("é-é", "é+é"), Some((1..2, "+".into())));
+    }
+
+    #[test]
+    fn each_plugin_can_have_its_own_time_limit() {
+        let mut p = Plugin::default();
+        assert_eq!(p.timeout_secs(30), 30, "Settings' default");
+        p.timeout = Some(90);
+        assert_eq!(p.timeout_secs(30), 90, "its own");
+        p.timeout = Some(0);
+        assert_eq!(p.timeout_secs(30), 1, "never none at all");
+        p.timeout = Some(5000);
+        assert_eq!(p.timeout_secs(30), MAX_TIMEOUT);
+        // Written only when set, and read back.
+        let dir = tempfile::tempdir().unwrap();
+        let mut plugins = vec![
+            Plugin {
+                name: "Slow".into(),
+                command: "sleep 60".into(),
+                timeout: Some(90),
+                ..Plugin::default()
+            },
+            Plugin {
+                name: "Quick".into(),
+                command: "true".into(),
+                ..Plugin::default()
+            },
+        ];
+        let text = save_project(dir.path(), &plugins).unwrap();
+        assert_eq!(text.matches("timeout").count(), 1, "{text}");
+        assert!(text.contains("timeout = 90"), "{text}");
+        let (loaded, _, _) = load_project(dir.path());
+        assert_eq!(loaded, plugins);
+        plugins[0].timeout = None;
+        let text = save_project(dir.path(), &plugins).unwrap();
+        assert!(!text.contains("timeout"), "{text}");
     }
 
     #[test]

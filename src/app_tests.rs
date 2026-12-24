@@ -6713,6 +6713,22 @@ mod plugin_tests {
     }
 
     #[test]
+    fn a_plugins_time_limit_is_set_on_its_page() {
+        let mut h = Harness::new("plugin-editor-time-limit");
+        h.app.settings.plugins = vec![plugin("Wrap", Mode::Selection, "cat")];
+        h.app.settings.plugin_timeout_secs = 30;
+        h.app.handle(&h.ctx.clone(), Action::PluginEditor);
+        h.settle();
+        h.settle();
+        assert!(h.has_label_text("then it's stopped, so a stuck one can't hang"));
+        assert_eq!(h.app.settings.plugins[0].timeout, None);
+        h.click("+");
+        h.settle();
+        assert_eq!(h.app.settings.plugins[0].timeout, Some(35));
+        assert_eq!(h.app.settings.plugin_timeout_secs, 30, "only this plugin's");
+    }
+
+    #[test]
     fn a_project_plugin_edited_in_settings_goes_back_to_its_window() {
         let mut h = Harness::new("plugin-editor-project");
         let dir = h.dir.clone();

@@ -311,7 +311,7 @@ impl Workspace {
                 env,
                 stdin,
                 timeout: std::time::Duration::from_secs(u64::from(
-                    settings.plugin_timeout_secs.clamp(1, 600),
+                    plugin.timeout_secs(settings.plugin_timeout_secs),
                 )),
             },
             move || wake.request_repaint(),

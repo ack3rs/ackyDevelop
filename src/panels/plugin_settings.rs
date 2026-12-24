@@ -1,5 +1,6 @@
 //! Settings › Plugins (#40, #12): the Plugin Editor, with your plugins and
-//! those of the project window last in front. The timeout is in its ⋯ menu.
+//! those of the project window last in front. Each plugin has its own time
+//! limit; Settings' `plugin_timeout_secs` is the one a plugin starts with.
 
 use egui::Ui;
 
@@ -47,7 +48,7 @@ pub fn page(
         &mut settings.plugins,
         side,
         vars,
-        &mut settings.plugin_timeout_secs,
+        settings.plugin_timeout_secs,
     );
     for ask in asks {
         requests.push(match ask {

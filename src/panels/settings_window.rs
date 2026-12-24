@@ -858,7 +858,8 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
             title: Some("Running"),
             rows: vec![row(
                 "Plugin timeout",
-                "A plugin's command is ended after this long, so a stuck one can't hang",
+                "For plugins that don't set their own Time limit: their command is ended \
+                 after this long",
                 |ui: &mut Ui| {
                     let mut seconds = (*plugin_timeout_secs).clamp(1, 600) as f32;
                     widgets::stepper(ui, &mut seconds, 1.0..=600.0, 5.0, |v| format!("{v:.0} s"));

@@ -80,6 +80,8 @@ pub struct PluginEditor {
     pattern: Option<String>,
     /// The pattern field has just opened: focus it.
     pattern_opened: bool,
+    /// Settings' timeout, for plugins that don't set their own.
+    default_timeout: u32,
     /// The plugin shown last frame.
     shown: Option<Pick>,
 }
@@ -255,8 +257,9 @@ pub fn show(
     mine: &mut Vec<Plugin>,
     mut project: Option<ProjectSide>,
     vars: &Vars,
-    timeout: &mut u32,
+    default_timeout: u32,
 ) -> Vec<Ask> {
+    state.default_timeout = default_timeout;
     let mut asks = Vec::new();
     // Keep the selection on a plugin that's there.
     let len = |pick: Pick, project: &Option<ProjectSide>| {
@@ -292,9 +295,7 @@ pub fn show(
         .resizable(false)
         .show_separator_line(false)
         .frame(Frame::new().fill(c.island_bg.lerp_to_gamma(c.window_bg, 0.3)))
-        .show(ui, |ui| {
-            list(ui, state, mine, project.as_mut(), &mut asks, timeout)
-        });
+        .show(ui, |ui| list(ui, state, mine, project.as_mut(), &mut asks));
     egui::CentralPanel::default()
         .frame(Frame::new().inner_margin(Margin {
             left: 30,
@@ -332,7 +333,6 @@ fn list(
     mine: &mut Vec<Plugin>,
     mut project: Option<&mut ProjectSide>,
     asks: &mut Vec<Ask>,
-    timeout: &mut u32,
 ) {
     let c = theme::c();
     egui::Panel::bottom("plugin_editor_tools")
@@ -346,7 +346,7 @@ fn list(
                 top,
                 egui::Stroke::new(1.0, c.hairline),
             );
-            toolbar(ui, state, mine, project.as_deref_mut(), asks, timeout);
+            toolbar(ui, state, mine, project.as_deref_mut(), asks);
         });
     egui::CentralPanel::default()
         .frame(Frame::new().inner_margin(Margin {
@@ -558,7 +558,6 @@ fn toolbar(
     mine: &mut Vec<Plugin>,
     mut project: Option<&mut ProjectSide>,
     asks: &mut Vec<Ask>,
-    timeout: &mut u32,
 ) {
     ui.horizontal_centered(|ui| {
         let mut added: Option<Pick> = None;
@@ -712,16 +711,6 @@ fn toolbar(
                     ui.close();
                 }
             }
-            // For every plugin: a stuck one can't hang.
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.label("Stop a plugin after");
-                let mut seconds = (*timeout).clamp(1, 600) as f32;
-                widgets::stepper(ui, &mut seconds, 1.0..=600.0, 5.0, |v| format!("{v:.0} s"));
-                *timeout = seconds as u32;
-            })
-            .response
-            .on_hover_text("A plugin's command is ended after this long (Plugin timeout)");
         })
         .response
         .on_hover_text("More");
@@ -1040,7 +1029,7 @@ fn runs_on(ui: &mut Ui, plugin: &mut Plugin) {
     });
 }
 
-fn switches(ui: &mut Ui, plugin: &mut Plugin) {
+fn switches(ui: &mut Ui, plugin: &mut Plugin, default_timeout: u32) {
     let c = theme::c();
     field(ui, "Options", |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
@@ -1066,6 +1055,21 @@ fn switches(ui: &mut Ui, plugin: &mut Plugin) {
     field(ui, "", |ui| {
         widgets::switch(ui, &mut plugin.pinned, "Tool strip button", c.cyan)
             .on_hover_text("A button for it at the right of the window");
+    });
+    field(ui, "Time limit", |ui| {
+        let before = plugin.timeout_secs(default_timeout);
+        let mut seconds = before as f32;
+        let max = crate::plugins::MAX_TIMEOUT as f32;
+        widgets::stepper(ui, &mut seconds, 1.0..=max, 5.0, |v| format!("{v:.0} s"));
+        let after = seconds.round() as u32;
+        if after != before {
+            plugin.timeout = Some(after);
+        }
+        // Centred on the stepper, not on the row's top.
+        let note = vec2(ui.available_width(), 28.0);
+        ui.allocate_ui_with_layout(note, Layout::left_to_right(Align::Center), |ui| {
+            ui.label(widgets::dim("then it's stopped, so a stuck one can't hang").small());
+        });
     });
     field(ui, "", |ui| {
         ui.label(
@@ -1125,7 +1129,7 @@ fn properties(
                         |ui| {
                             ui.set_max_width(half);
                             shortcut(ui, plugin);
-                            switches(ui, plugin);
+                            switches(ui, plugin, state.default_timeout);
                         },
                     );
                 });
@@ -1135,7 +1139,7 @@ fn properties(
                 field(ui, "Only for", |ui| {
                     ui.horizontal_wrapped(|ui| patterns(ui, state, plugin))
                 });
-                switches(ui, plugin);
+                switches(ui, plugin, state.default_timeout);
             }
             if let Some(who) = clash {
                 ui.label(

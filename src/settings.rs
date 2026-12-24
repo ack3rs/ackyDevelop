@@ -48,7 +48,8 @@ pub struct Settings {
     pub dismissed: Vec<String>,
     /// Your own plugins (#40); a project's are in its `.acky/plugins.toml`.
     pub plugins: Vec<crate::plugins::Plugin>,
-    /// Seconds before a plugin's command is ended.
+    /// Seconds before a plugin's command is ended, for plugins that don't
+    /// set their own `timeout` (#12).
     pub plugin_timeout_secs: u32,
     /// Project plugin files you've approved, by project folder: the text
     /// that was approved. A changed file needs approving again.

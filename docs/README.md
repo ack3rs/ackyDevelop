@@ -856,8 +856,9 @@ text (#40). Reformatting is one: **gofmt**, **goimports** and
 **Settings › Plugins**. Open it there, or with **Run › Plugin Editor…**,
 **Plugin Editor…** in the **⋮** menu, the command palette, or **Plugins** on
 the Welcome screen. It shows your plugins and those of the project window
-you came from (none from the Welcome screen). How long a plugin may run
-before it's stopped is in the list's **⋯** menu.
+you came from (none from the Welcome screen). Each plugin has a **Time
+limit** (30 seconds unless you change it), after which its command is
+stopped, so a stuck one can't hang; it's saved as `timeout = 90`.
 
 - **The list** on the left has **Yours** (kept in `settings.toml`, for
   every project) and the open project's (kept in its `.acky/plugins.toml`,
@@ -916,8 +917,8 @@ scroll them. One that can't run now is greyed out and says why
 - Commands run in the project folder with `$FILE`, `$PROJECT`, `$LINE`
   (the caret's) and `$SELECTION`, one at a time. If one fails (non-zero
   exit, or it prints nothing usable), you get a message with its error
-  output (a long one opens a bigger box, to read it) and **nothing changes**. A command is ended after the **Plugin
-  timeout** (30 s by default, in Settings), or with **Stop** in the ⋮ menu.
+  output (a long one opens a bigger box, to read it) and **nothing changes**. A command is ended after its plugin's
+  **Time limit** (30 s unless you change it), or with **Stop** in the ⋮ menu.
 
 **Projects' plugins stay off until you approve them.** A project's
 `.acky/plugins.toml` can come from someone else's repository, and plugins
