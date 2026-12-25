@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <mask id="m"><rect width="16" height="16" fill="#fff"/>
+    <path d="M5 8.2h6M5 10.6h6M5 13h3.5" stroke="#000" stroke-width="1.2" stroke-linecap="round"/>
+  </mask>
+  <path d="M4 1.5h5.5L13 5v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2.5a1 1 0 0 1 1-1z" fill="currentColor" mask="url(#m)" opacity="0.85"/>
+  <path d="M9.5 1.5V4a1 1 0 0 0 1 1H13z" fill="currentColor"/>
+</svg>
