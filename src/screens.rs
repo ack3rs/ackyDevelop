@@ -6,18 +6,33 @@
 /// the window goes where it was.
 #[cfg(target_os = "macos")]
 pub fn list() -> Vec<egui::Rect> {
+    read(false)
+}
+
+/// Each screen less its menu bar and Dock: the area a zoomed window fills.
+#[cfg(target_os = "macos")]
+pub fn usable() -> Vec<egui::Rect> {
+    read(true)
+}
+
+#[cfg(target_os = "macos")]
+fn read(usable: bool) -> Vec<egui::Rect> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSScreen;
     let Some(mtm) = MainThreadMarker::new() else {
         return Vec::new();
     };
-    let frames: Vec<_> = NSScreen::screens(mtm).iter().map(|s| s.frame()).collect();
+    let screens = NSScreen::screens(mtm);
     // AppKit counts up from the bottom of the main screen; windows down from its top.
-    let Some(top) = frames.first().map(|f| f.origin.y + f.size.height) else {
+    let Some(top) = screens.iter().next().map(|s| {
+        let f = s.frame();
+        f.origin.y + f.size.height
+    }) else {
         return Vec::new();
     };
-    frames
+    screens
         .iter()
+        .map(|s| if usable { s.visibleFrame() } else { s.frame() })
         .map(|f| {
             egui::Rect::from_min_size(
                 egui::pos2(f.origin.x as f32, (top - f.origin.y - f.size.height) as f32),
@@ -29,5 +44,10 @@ pub fn list() -> Vec<egui::Rect> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn list() -> Vec<egui::Rect> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn usable() -> Vec<egui::Rect> {
     Vec::new()
 }

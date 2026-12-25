@@ -45,10 +45,26 @@ pub struct Window {
 
 impl Window {
     /// The window as egui sees it now, given what was seen before. None
-    /// until the window has a place.
-    pub fn seen(info: &egui::ViewportInfo, before: Option<Window>) -> Option<Window> {
+    /// until the window has a place. `usable` is each screen less its menu
+    /// bar and Dock (macOS; empty elsewhere and in tests).
+    pub fn seen(
+        info: &egui::ViewportInfo,
+        before: Option<Window>,
+        usable: &[egui::Rect],
+    ) -> Option<Window> {
         let (outer, inner) = (info.outer_rect?, info.inner_rect?);
-        let maximised = info.maximized == Some(true);
+        // On macOS egui reads the zoom state only when the window opens
+        // (emilk/egui#3494), so it can't see the window resized by hand
+        // or zoomed with the green button. A zoomed window fills its
+        // screen's usable area: go by that.
+        let maximised = if usable.is_empty() {
+            info.maximized == Some(true)
+        } else {
+            let near = |a: f32, b: f32| (a - b).abs() <= 2.0;
+            usable
+                .iter()
+                .any(|s| near(s.width(), outer.width()) && near(s.height(), outer.height()))
+        };
         let fullscreen = info.fullscreen == Some(true);
         let place = match before {
             Some(before) if maximised || fullscreen => before,
@@ -65,6 +81,21 @@ impl Window {
             fullscreen,
             ..place
         })
+    }
+
+    /// The window to remember, from what was kept, what was seen last
+    /// frame and what is seen now. A new size or place counts once it
+    /// holds for two frames, so the sizes a zoom animates through aren't
+    /// kept as the one to go back to.
+    pub fn settled(
+        kept: Option<Window>,
+        last: Option<Window>,
+        now: Option<Window>,
+    ) -> Option<Window> {
+        match now {
+            Some(w) if w.maximised || w.fullscreen || last == Some(w) => Some(w),
+            _ => kept,
+        }
     }
 
     /// Where to put the window on these screens (points, the first is the
@@ -213,10 +244,10 @@ mod tests {
     #[test]
     fn the_window_is_read_from_egui_and_keeps_its_size_while_maximised() {
         let mut info = egui::ViewportInfo::default();
-        assert_eq!(Window::seen(&info, None), None);
+        assert_eq!(Window::seen(&info, None, &[]), None);
         info.outer_rect = Some(screen(10.0, 20.0, 1000.0, 728.0));
         info.inner_rect = Some(screen(10.0, 48.0, 1000.0, 700.0));
-        let normal = Window::seen(&info, None).unwrap();
+        let normal = Window::seen(&info, None, &[]).unwrap();
         assert_eq!(
             normal,
             Window {
@@ -228,7 +259,7 @@ mod tests {
         info.maximized = Some(true);
         info.outer_rect = Some(screen(0.0, 0.0, 1512.0, 982.0));
         info.inner_rect = Some(screen(0.0, 0.0, 1512.0, 982.0));
-        let zoomed = Window::seen(&info, Some(normal)).unwrap();
+        let zoomed = Window::seen(&info, Some(normal), &[]).unwrap();
         assert_eq!(
             zoomed,
             Window {
@@ -236,5 +267,51 @@ mod tests {
                 ..normal
             }
         );
+    }
+
+    #[test]
+    fn on_a_mac_maximised_means_filling_the_screen_not_what_egui_last_heard() {
+        // egui reads the zoom state on macOS only when the window opens:
+        // after that it says "maximised" until the app says otherwise, even
+        // once the window is resized by hand.
+        let usable = [screen(0.0, 25.0, 1512.0, 900.0)];
+        let mut info = egui::ViewportInfo {
+            maximized: Some(true),
+            outer_rect: Some(screen(100.0, 80.0, 1000.0, 728.0)),
+            inner_rect: Some(screen(100.0, 108.0, 1000.0, 700.0)),
+            ..Default::default()
+        };
+        let resized = Window::seen(&info, Some(window(1400.0, 880.0)), &usable).unwrap();
+        assert!(!resized.maximised, "{resized:?}");
+        assert_eq!(resized.width, 1000.0);
+        // The green button, which egui never hears about: the window fills
+        // the screen less the menu bar and Dock.
+        info.maximized = Some(false);
+        info.outer_rect = Some(screen(0.0, 25.0, 1512.0, 900.0));
+        info.inner_rect = Some(screen(0.0, 25.0, 1512.0, 900.0));
+        let zoomed = Window::seen(&info, Some(resized), &usable).unwrap();
+        assert!(zoomed.maximised);
+        assert_eq!(zoomed.width, 1000.0, "keeps the size it goes back to");
+    }
+
+    #[test]
+    fn a_size_counts_once_the_window_stops_changing() {
+        // While macOS animates a zoom, each frame is a size on the way.
+        let start = window(1000.0, 700.0);
+        let step = window(1300.0, 820.0);
+        assert_eq!(Window::settled(Some(start), None, Some(step)), Some(start));
+        assert_eq!(
+            Window::settled(Some(start), Some(step), Some(step)),
+            Some(step)
+        );
+        let zoomed = Window {
+            maximised: true,
+            ..start
+        };
+        assert_eq!(
+            Window::settled(Some(start), Some(step), Some(zoomed)),
+            Some(zoomed)
+        );
+        assert_eq!(Window::settled(Some(start), None, None), Some(start));
     }
 }

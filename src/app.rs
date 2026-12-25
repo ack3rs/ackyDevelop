@@ -369,6 +369,8 @@ pub struct Workspace {
     session_checked: f64,
     /// Where the window is, saved with the session.
     window: Option<crate::session::Window>,
+    /// The window as seen last frame: a size counts once it settles.
+    window_seen: Option<crate::session::Window>,
     /// Plugin Runner state (#40): the project's plugins and any run.
     pub plugins: PluginState,
     /// A folder to open in a window of its own (a worktree, #28).
@@ -2902,6 +2904,7 @@ impl AckyDevelop {
             recent_files: crate::recent_files::RecentFiles::load(path),
             session_checked: 0.0,
             window: None,
+            window_seen: None,
             plugins: PluginState::load(path),
             open_elsewhere: None,
         }));
@@ -2917,20 +2920,20 @@ impl AckyDevelop {
 
 /// Put the window back where a project had it.
 fn place_window(ctx: &egui::Context, window: crate::session::Window) {
-    let (now_maximised, now_fullscreen) = ctx.input(|i| {
-        let v = i.viewport();
-        (v.maximized == Some(true), v.fullscreen == Some(true))
-    });
+    // Say what we want rather than ask: on macOS egui's maximised flag is
+    // only what it last told the window (emilk/egui#3494), and the window
+    // ignores a request for the state it's already in.
+    let now_fullscreen = ctx.input(|i| i.viewport().fullscreen == Some(true));
     if now_fullscreen && !window.fullscreen {
         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
     }
-    if now_maximised && !window.maximised {
+    if !window.maximised {
         ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
     }
     let (pos, size) = window.placed(&crate::screens::list());
     ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
     ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
-    if window.maximised && !now_maximised {
+    if window.maximised {
         ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
     }
     if window.fullscreen && !now_fullscreen {
@@ -3259,9 +3262,11 @@ impl AckyDevelop {
                 let mcp = crate::panels::status_bar::mcp_item(&self.mcp);
                 show_workspace(ui, ws, &self.settings, mcp, &mut actions);
                 ws.editor.save_folds();
-                ws.window = ctx
-                    .input(|i| crate::session::Window::seen(i.viewport(), ws.window))
-                    .or(ws.window);
+                let usable = crate::screens::usable();
+                let seen =
+                    ctx.input(|i| crate::session::Window::seen(i.viewport(), ws.window, &usable));
+                ws.window = crate::session::Window::settled(ws.window, ws.window_seen, seen);
+                ws.window_seen = seen;
                 ws.save_session(ctx.input(|i| i.time), false);
                 if let Some(path) = ws.editor.active_path() {
                     ws.recent_files.showing(path);
