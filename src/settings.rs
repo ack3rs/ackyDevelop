@@ -86,7 +86,7 @@ impl Default for Settings {
             suggestions: Suggestions::default(),
             mcp: Mcp::default(),
             ai: crate::ai_prompts::Ai::default(),
-            themes: BTreeMap::from([(DEFAULT_THEME.to_owned(), Theme::default())]),
+            themes: built_in_themes().collect(),
             problems: Vec::new(),
         }
     }
@@ -94,6 +94,25 @@ impl Default for Settings {
 
 /// The built-in theme: the signed-off look. Always present.
 pub const DEFAULT_THEME: &str = "Default";
+
+/// A built-in light theme, an example to duplicate and change. Always
+/// present, never the default.
+pub const LIGHT_THEME: &str = "Light";
+
+/// Whether `name` is one of the themes the app ships, which can't be
+/// renamed or deleted.
+pub fn is_built_in(name: &str) -> bool {
+    name == DEFAULT_THEME || name == LIGHT_THEME
+}
+
+/// The themes the app ships, as they come.
+pub fn built_in_themes() -> impl Iterator<Item = (String, Theme)> {
+    [
+        (DEFAULT_THEME.to_owned(), Theme::default()),
+        (LIGHT_THEME.to_owned(), Theme::light()),
+    ]
+    .into_iter()
+}
 
 /// The font egui bundles, used when a theme names none or one that isn't
 /// installed.
@@ -136,6 +155,27 @@ impl Default for Theme {
             item_spacing: [6.0, 4.0],
             button_padding: [8.0, 3.0],
             palette: Palette::default(),
+        }
+    }
+}
+
+impl Theme {
+    /// The built-in Light theme: Default's fonts and spacing with
+    /// [`Palette::light`].
+    pub fn light() -> Self {
+        Self {
+            palette: Palette::light(),
+            ..Self::default()
+        }
+    }
+
+    /// The colours a theme called `name` came with: Light's for Light,
+    /// Default's for every other.
+    pub fn built_in_palette(name: &str) -> Palette {
+        if name == LIGHT_THEME {
+            Palette::light()
+        } else {
+            Palette::default()
         }
     }
 }
@@ -681,8 +721,10 @@ pub struct Palette {
     #[serde(with = "hex")]
     pub project_text: Color32,
     /// The window edge around the panels: title bar, breadcrumbs, the
-    /// tool strips and the status bar. Themes saved before it keep the
-    /// shade they had, a quarter darker than `background`.
+    /// tool strips and the status bar. The built-in themes use their
+    /// background, so the edge and the panels are one surface. Themes
+    /// saved before it keep the shade they had, a quarter darker than
+    /// `background`.
     #[serde(with = "hex")]
     pub window: Color32,
 }
@@ -691,6 +733,38 @@ impl Palette {
     /// The window edge themes had before it was a colour of its own.
     pub fn derived_window(background: Color32) -> Color32 {
         crate::theme::mix(background, Color32::BLACK, 0.25)
+    }
+
+    /// Default's window edge before it matched the background.
+    pub const OLD_DEFAULT_WINDOW: Color32 = Color32::from_rgb(0x22, 0x20, 0x23);
+
+    /// The built-in Light theme: warm off-white panels, Default's dark
+    /// grey for text, and the code colours deepened to read on white.
+    pub fn light() -> Self {
+        let background = Color32::from_rgb(0xFA, 0xF9, 0xF7);
+        Self {
+            text: Color32::from_rgb(0x2D, 0x2A, 0x2E),
+            background,
+            deleted: Color32::from_rgb(0xD1, 0x2F, 0x5E),
+            comments: Color32::from_rgb(0x3E, 0x8E, 0x2A),
+            code_comments: Color32::from_rgb(0x8C, 0x89, 0x8D),
+            functions: Color32::from_rgb(0x4A, 0x84, 0x1C),
+            attributes: Color32::from_rgb(0x6A, 0x5A, 0xC4),
+            variables: Color32::from_rgb(0x78, 0x5A, 0xD4),
+            strings: Color32::from_rgb(0xC0, 0x34, 0x9C),
+            parameters: Color32::from_rgb(0xCC, 0x62, 0x28),
+            numbers: Color32::from_rgb(0xA6, 0x78, 0x00),
+            cyan: Color32::from_rgb(0x18, 0x8C, 0xA0),
+            project_text: Color32::from_rgb(0x5E, 0x5B, 0x5F),
+            window: background,
+        }
+    }
+
+    /// A light background (text should be dark on it).
+    pub fn is_light(&self) -> bool {
+        let [r, g, b, _] = self.background.to_array();
+        // Rec. 709 luma on sRGB values: good enough to tell light from dark.
+        0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32 > 128.0
     }
 }
 
@@ -710,7 +784,9 @@ impl Default for Palette {
             numbers: Color32::from_rgb(0xFF, 0xD8, 0x66),
             cyan: Color32::from_rgb(0x78, 0xDC, 0xE8),
             project_text: Color32::from_rgb(0x9F, 0x9E, 0x9E),
-            window: Color32::from_rgb(0x22, 0x20, 0x23),
+            // The same as the background: the edge and the panels are
+            // one surface, parted by the panels' rounded corners.
+            window: Color32::from_rgb(0x2D, 0x2A, 0x2E),
         }
     }
 }
@@ -929,7 +1005,19 @@ impl Settings {
                 settings.themes.insert(DEFAULT_THEME.to_owned(), theme);
             }
         }
-        settings.themes.entry(DEFAULT_THEME.to_owned()).or_default();
+        for (name, theme) in built_in_themes() {
+            settings.themes.entry(name).or_insert(theme);
+        }
+        // Default's edge was darker than its panels; it's their colour
+        // now. A Default saved with the old shade moves to the new one.
+        if let Some(default) = settings.themes.get_mut(DEFAULT_THEME) {
+            let p = &mut default.palette;
+            if p.window == Palette::OLD_DEFAULT_WINDOW
+                && p.background == Palette::default().background
+            {
+                p.window = p.background;
+            }
+        }
         if !settings.themes.contains_key(&settings.appearance.theme) {
             problems.push(format!(
                 "no theme called “{}”; using {DEFAULT_THEME}",
@@ -971,12 +1059,12 @@ impl Settings {
         name
     }
 
-    /// Rename the chosen theme. The Default theme keeps its name.
+    /// Rename the chosen theme. The built-in themes keep their names.
     pub fn rename_theme(&mut self, to: &str) -> Result<(), String> {
         let to = to.trim();
         let from = self.appearance.theme.clone();
-        if from == DEFAULT_THEME {
-            return Err(format!("{DEFAULT_THEME} can't be renamed; duplicate it"));
+        if is_built_in(&from) {
+            return Err(format!("{from} can't be renamed; duplicate it"));
         }
         if to.is_empty() {
             return Err("A theme needs a name".to_owned());
@@ -994,9 +1082,9 @@ impl Settings {
         Ok(())
     }
 
-    /// Delete the chosen theme (not Default) and go back to Default.
+    /// Delete the chosen theme (not a built-in one) and go back to Default.
     pub fn delete_theme(&mut self) {
-        if self.appearance.theme != DEFAULT_THEME {
+        if !is_built_in(&self.appearance.theme) {
             self.themes.remove(&self.appearance.theme);
             self.appearance.theme = DEFAULT_THEME.to_owned();
         }
@@ -1396,9 +1484,10 @@ mod tests {
 
     #[test]
     fn the_window_edge_is_its_own_colour_and_old_themes_keep_theirs() {
-        // The default is the shade every theme had before.
+        // The built-in themes' edge is their background.
         let p = Palette::default();
-        assert_eq!(p.window, Palette::derived_window(p.background));
+        assert_eq!(p.window, p.background);
+        assert_eq!(Palette::light().window, Palette::light().background);
         // An old theme with its own background keeps its darker edge.
         let old = Settings::from_toml(
             "[appearance]\ntheme = \"Night\"\n[themes.Night.palette]\nbackground = \"#1E2A38\"\n",
@@ -1415,6 +1504,46 @@ mod tests {
             mine.theme().palette.window,
             Color32::from_rgb(0x10, 0x10, 0x10)
         );
+    }
+
+    #[test]
+    fn a_default_saved_with_the_old_edge_moves_to_the_new_one() {
+        let old = Settings::from_toml(
+            "[themes.Default.palette]\nbackground = \"#2D2A2E\"\nwindow = \"#222023\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            old.themes[DEFAULT_THEME].palette.window,
+            Palette::default().background
+        );
+        // Another theme with the old shade chose it, so it stays.
+        let copy = Settings::from_toml(
+            "[themes.Mine.palette]\nbackground = \"#2D2A2E\"\nwindow = \"#222023\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            copy.themes["Mine"].palette.window,
+            Palette::OLD_DEFAULT_WINDOW
+        );
+    }
+
+    #[test]
+    fn light_is_built_in_and_kept() {
+        let mut s = Settings::default();
+        assert_eq!(s.themes[LIGHT_THEME], Theme::light());
+        assert!(Palette::light().is_light());
+        assert!(!Palette::default().is_light());
+        // A file from before Light gains it, but doesn't choose it.
+        let old = Settings::from_toml("[themes.Default]\nui_font_size = 14.0\n").unwrap();
+        assert!(old.themes.contains_key(LIGHT_THEME));
+        assert_eq!(old.appearance.theme, DEFAULT_THEME);
+        // It can't be renamed or deleted.
+        s.appearance.theme = LIGHT_THEME.into();
+        assert!(s.rename_theme("Day").is_err());
+        s.delete_theme();
+        assert!(s.themes.contains_key(LIGHT_THEME));
+        assert_eq!(Theme::built_in_palette(LIGHT_THEME), Palette::light());
+        assert_eq!(Theme::built_in_palette("Mine"), Palette::default());
     }
 
     #[test]

@@ -10,7 +10,7 @@ use egui::{
 use egui_phosphor::regular as icon;
 
 use crate::design;
-use crate::settings::{BUNDLED_FONT, DEFAULT_THEME, Palette, Settings};
+use crate::settings::{BUNDLED_FONT, DEFAULT_THEME, Palette, Settings, Theme};
 use crate::theme;
 use crate::widgets;
 
@@ -704,8 +704,9 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
         themes,
         problems: _,
     } = s;
+    let default = Theme::built_in_palette(&appearance.theme);
     let theme = themes.entry(appearance.theme.clone()).or_default();
-    let mut groups = appearance::groups(theme);
+    let mut groups = appearance::groups(theme, default);
     groups.extend([
         Group {
             pane: Pane::Editor,

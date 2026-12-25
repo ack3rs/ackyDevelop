@@ -2,11 +2,11 @@
 //! and the command palette, so a setting has only one name and help string.
 
 use super::*;
-use crate::settings::Theme;
+use crate::settings::{LIGHT_THEME, Theme, is_built_in};
 use egui::{FontId, Label, Popup, PopupCloseBehavior, Stroke, TextFormat, text::LayoutJob};
 
-pub(super) fn groups(t: &mut Theme) -> Vec<Group<'_>> {
-    let default = Palette::default();
+/// `default`: the colours a swatch's reset goes back to.
+pub(super) fn groups(t: &mut Theme, default: Palette) -> Vec<Group<'_>> {
     fn colour<'a>(
         label: &'static str,
         help: &'static str,
@@ -219,8 +219,14 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
     });
     ui.add_space(12.0);
 
-    let default = Palette::default();
     let name = settings.appearance.theme.clone();
+    // A built-in theme resets to its own colours; the rest to Default's.
+    let default = Theme::built_in_palette(&name);
+    let base = if name == LIGHT_THEME {
+        LIGHT_THEME
+    } else {
+        DEFAULT_THEME
+    };
     if state
         .colour_undo
         .as_ref()
@@ -235,7 +241,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
             if ui
                 .add_enabled(
                     settings.theme().palette != default,
-                    egui::Button::new("Reset to Default"),
+                    egui::Button::new(format!("Reset to {base}")),
                 )
                 .clicked()
             {
@@ -248,7 +254,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
         card().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(icon::CHECK).color(theme::c().green));
-                ui.label(format!("{name}'s colours are back to Default"));
+                ui.label(format!("{name}'s colours are back to {base}"));
                 if ui.button("Undo").clicked() {
                     settings.theme_mut().palette = previous;
                     state.colour_undo = None;
@@ -257,7 +263,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
         });
     }
 
-    let mut groups = groups(settings.theme_mut()).into_iter();
+    let mut groups = groups(settings.theme_mut(), default).into_iter();
     let interface = groups.next().unwrap();
     let code = groups.next().unwrap();
     card().show(ui, |ui| {
@@ -410,7 +416,7 @@ fn theme_controls(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) 
             if ui.button("Duplicate").clicked() {
                 settings.duplicate_theme();
             }
-            let editable = settings.appearance.theme != DEFAULT_THEME;
+            let editable = !is_built_in(&settings.appearance.theme);
             if ui
                 .add_enabled(editable, egui::Button::new("Rename…"))
                 .clicked()
@@ -425,10 +431,11 @@ fn theme_controls(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) 
                 settings.delete_theme();
             }
         });
-        if settings.appearance.theme == DEFAULT_THEME {
-            ui.label(theme::help(
-                "Default is built in. Duplicate it to make a theme you can rename and change.",
-            ));
+        if is_built_in(&settings.appearance.theme) {
+            ui.label(theme::help(format!(
+                "{} is built in. Duplicate it to make a theme you can rename and change.",
+                settings.appearance.theme
+            )));
         }
     }
     ui.separator();

@@ -560,7 +560,18 @@ fn fonts(theme: &Theme) -> (egui::FontDefinitions, Vec<String>) {
 }
 
 fn visuals(c: &Colours) -> egui::Visuals {
-    let mut v = egui::Visuals::dark();
+    // egui's own light or dark base for what isn't set below (shadows,
+    // the text cursor, scroll bars).
+    let light = Palette {
+        background: c.island_bg,
+        ..Palette::default()
+    }
+    .is_light();
+    let mut v = if light {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
     let radius = CornerRadius::same(design::CONTROL_RADIUS as u8);
 
     v.override_text_color = Some(c.label);
@@ -747,7 +758,8 @@ mod tests {
     fn default_palette_gives_expected_shades() {
         let c = Colours::from_palette(&Palette::default());
         assert_eq!(c.island_bg, Color32::from_rgb(0x2D, 0x2A, 0x2E));
-        assert_eq!(c.window_bg, Color32::from_rgb(0x22, 0x20, 0x23));
+        // The window edge is the panels' colour.
+        assert_eq!(c.window_bg, c.island_bg);
         assert_eq!(c.accent, Color32::from_rgb(0x78, 0xDC, 0xE8));
         // The Project panel's names match the start-up hints' dim text.
         assert_eq!(c.project_text, c.text_dim);
