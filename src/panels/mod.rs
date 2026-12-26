@@ -24,6 +24,7 @@ pub mod plugin_editor;
 pub mod plugin_icons;
 pub mod plugin_settings;
 pub mod problems;
+pub mod pull_requests;
 pub mod rollback;
 pub mod search_panel;
 pub mod settings_window;

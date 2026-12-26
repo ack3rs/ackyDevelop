@@ -76,6 +76,8 @@ pub enum Action {
     PluginEditor,
     /// Approve the project's plugin file as it is now.
     ApprovePlugins,
+    /// Open a web page (a pull request on GitHub).
+    OpenUrl(String),
     /// Add plugins from a file you choose to yours.
     ImportPlugins,
 }
@@ -109,15 +111,23 @@ pub enum SideTool {
     Commit,
     Structure,
     Bookmarks,
+    PullRequests,
 }
 
 impl SideTool {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Project,
         Self::Commit,
         Self::Structure,
         Self::Bookmarks,
+        Self::PullRequests,
     ];
+
+    /// Whether it's in the left strip: Pull Requests only while the GitHub
+    /// integration and its panel are on.
+    pub fn shown(self, github: &crate::settings::GitHub) -> bool {
+        self != Self::PullRequests || github.panel_on()
+    }
 
     pub fn icon(self) -> &'static str {
         match self {
@@ -125,6 +135,7 @@ impl SideTool {
             Self::Commit => icon::GIT_COMMIT,
             Self::Structure => icon::TREE_STRUCTURE,
             Self::Bookmarks => icon::BOOKMARK_SIMPLE,
+            Self::PullRequests => icon::GIT_PULL_REQUEST,
         }
     }
 
@@ -135,6 +146,7 @@ impl SideTool {
             Self::Commit => "Commit (⌘0)".to_owned(),
             Self::Structure => commands::tooltip(Cmd::ToggleStructure),
             Self::Bookmarks => commands::tooltip(Cmd::ToggleBookmarks),
+            Self::PullRequests => commands::tooltip(Cmd::TogglePullRequests),
         }
     }
 }
@@ -302,6 +314,8 @@ pub struct Workspace {
     pub branch_popup: crate::panels::branches::BranchPopup,
     /// The Commit tool and Push dialog (#15).
     pub commit: crate::panels::commit::CommitPanel,
+    /// The Pull Requests panel (GitHub).
+    pub pull_requests: crate::panels::pull_requests::PullRequests,
     /// Notifications in the corner (#15), each also in the Activity log.
     pub notices: crate::panels::notices::Notices,
     /// The code suggestion error last said in Activity, so it's said once.
@@ -1290,6 +1304,32 @@ impl Workspace {
         }
     }
 
+    /// The Pull Requests panel's dialog and what its actions did.
+    fn pull_request_overlays(&mut self, ctx: &egui::Context, github: &mut crate::settings::GitHub) {
+        if let Some(action) = self.pull_requests.dialog(ctx) {
+            self.pull_requests.run(action, ctx);
+        }
+        if let Some(method) = self.pull_requests.take_merge_choice() {
+            github.merge_method = method;
+        }
+        let Some((action, result)) = self.pull_requests.take_outcome() else {
+            return;
+        };
+        use crate::github::pulls::PrAction;
+        if matches!(action, PrAction::Checkout(_)) {
+            // Like a git action: the branch and files changed underneath.
+            self.git.refresh();
+            self.git.load_status();
+            self.git.load_branches();
+            self.editor.check_disk();
+            self.file_tree.refresh();
+        }
+        match result {
+            Ok(_) => self.notices.log_only(Kind::Git, action.done(), ""),
+            Err(why) => self.notices.error_as(Kind::Git, "GitHub", why),
+        }
+    }
+
     /// Project › Git › Rollback Changes… and Show History (#66).
     fn project_git(&mut self, ctx: &egui::Context) {
         use crate::panels::rollback::{self, Answer, Ask};
@@ -1615,7 +1655,7 @@ pub struct AckyDevelop {
     settings_ui: SettingsUi,
     /// Web pages asked for; tests don't open a browser.
     #[cfg(test)]
-    opened_urls: Vec<&'static str>,
+    opened_urls: Vec<String>,
     /// Set once the user has agreed to quit, so the close goes through.
     allow_close: bool,
     /// settings.toml: changes are written there, and edits made to it
@@ -2095,6 +2135,12 @@ impl AckyDevelop {
                 self.settings_ui.show_pane(settings_window::Pane::Plugins);
                 self.handle(ctx, Action::Settings);
                 ctx.request_repaint();
+            }
+            Action::OpenUrl(url) => {
+                #[cfg(test)]
+                self.opened_urls.push(url);
+                #[cfg(not(test))]
+                open_url(&url);
             }
             Action::ApprovePlugins => {
                 if let Screen::Workspace(ws) = &self.win.screen {
@@ -2751,6 +2797,11 @@ impl AckyDevelop {
             }
             (Cmd::ToggleBookmarks, Some(ws)) => toggle_side(ws, SideTool::Bookmarks),
             (Cmd::ToggleStructure, Some(ws)) => toggle_side(ws, SideTool::Structure),
+            (Cmd::TogglePullRequests, Some(ws)) => {
+                if SideTool::PullRequests.shown(&self.settings.github) {
+                    toggle_side(ws, SideTool::PullRequests);
+                }
+            }
             // ⌃`: show and focus the terminal; from the terminal, hide it
             // and go back to the editor.
             (Cmd::ToggleTerminal, Some(ws)) => {
@@ -2871,6 +2922,7 @@ impl AckyDevelop {
             git,
             branch_popup: Default::default(),
             commit: Default::default(),
+            pull_requests: crate::panels::pull_requests::PullRequests::new(path.to_path_buf()),
             notices: Default::default(),
             suggestion_error: None,
             activity: Default::default(),
@@ -3261,6 +3313,16 @@ impl AckyDevelop {
                     self.project_stats.record_problems(&ws.project.path, counts);
                 }
                 ws.sync_gopls(&ctx, &self.settings.languages);
+                if ws
+                    .layout
+                    .side
+                    .is_some_and(|t| !t.shown(&self.settings.github))
+                {
+                    ws.layout.side = None;
+                }
+                if ws.layout.side != Some(SideTool::PullRequests) {
+                    ws.pull_requests.cancel();
+                }
                 ws.git.set_sync(crate::git::work::Sync {
                     retry: self.settings.git.update_on_rejected_push,
                     rebase: self.settings.git.rebase_on_update,
@@ -3277,6 +3339,7 @@ impl AckyDevelop {
                 ws.sync_bookmarks();
                 let mcp = crate::panels::status_bar::mcp_item(&self.mcp);
                 show_workspace(ui, ws, &self.settings, mcp, &mut actions);
+                ws.pull_request_overlays(&ctx, &mut self.settings.github);
                 ws.editor.save_folds();
                 let usable = crate::screens::usable();
                 let seen =
@@ -3431,7 +3494,7 @@ impl AckyDevelop {
                 settings_window::Request::Reload => self.reload_settings(&ctx),
                 settings_window::Request::OpenUrl(url) => {
                     #[cfg(test)]
-                    self.opened_urls.push(url);
+                    self.opened_urls.push(url.to_owned());
                     #[cfg(not(test))]
                     open_url(url);
                 }
@@ -3741,7 +3804,7 @@ fn show_workspace(
         .frame(theme::bare_chrome())
         .show_separator_line(false)
         .show(ui, |ui| {
-            if let Some(tool) = tool_strip::show_left(ui, &mut ws.layout) {
+            if let Some(tool) = tool_strip::show_left(ui, &mut ws.layout, &settings.github) {
                 ws.toggle_bottom(tool);
             }
         });
@@ -3908,6 +3971,42 @@ fn show_workspace(
                         }
                         Some(CommitAction::Push) => actions.push(Action::Command(Cmd::Push)),
                         None => {}
+                    }
+                    ui.take_available_space();
+                    return;
+                }
+                if tool == SideTool::PullRequests {
+                    use crate::panels::pull_requests::PanelAction;
+                    let refresh = std::time::Duration::from_secs(
+                        u64::from(settings.github.refresh_minutes.max(1)) * 60,
+                    );
+                    let picked = ws
+                        .pull_requests
+                        .show(ui, refresh, settings.github.merge_method);
+                    match picked {
+                        Some(PanelAction::Open(url)) if url.starts_with("https://") => {
+                            actions.push(Action::OpenUrl(url));
+                        }
+                        Some(PanelAction::Open(_)) | None => {}
+                        Some(PanelAction::Copy(url)) => ui.ctx().copy_text(url),
+                        Some(PanelAction::Compare(n)) => {
+                            ws.editor.open_diff(crate::panels::diff::Viewer::open(
+                                &ws.git,
+                                "HEAD".into(),
+                                Some(format!("refs/remotes/origin/pr/{n}")),
+                                None,
+                            ));
+                        }
+                        Some(PanelAction::Run(action)) => {
+                            let checkout =
+                                matches!(action, crate::github::pulls::PrAction::Checkout(_));
+                            match ws.editor.save_files() {
+                                Err(e) if checkout => ws
+                                    .notices
+                                    .error("Couldn't save files before checking out", e),
+                                _ => ws.pull_requests.run(action, ui.ctx()),
+                            }
+                        }
                     }
                     ui.take_available_space();
                     return;

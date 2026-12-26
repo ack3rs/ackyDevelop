@@ -243,11 +243,6 @@ impl PrAction {
             Self::CreateWeb => "Opened GitHub to create a pull request".to_owned(),
         }
     }
-
-    /// Whether it changes something on GitHub (and so asks first).
-    pub fn needs_confirming(&self) -> bool {
-        !matches!(self, Self::Checkout(_) | Self::CreateWeb)
-    }
 }
 
 /// `gh` arguments doing it.

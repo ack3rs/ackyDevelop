@@ -76,6 +76,7 @@ pub enum Cmd {
     // Git
     ToggleCommit,
     ToggleStructure,
+    TogglePullRequests,
     Commit,
     Push,
     UpdateProject,
@@ -288,6 +289,12 @@ pub const COMMANDS: &[Command] = &[
         "Structure",
         Some("Cmd+7"),
     ),
+    c(
+        C::TogglePullRequests,
+        "view.pull_requests",
+        "Pull Requests",
+        None,
+    ),
     c(C::Commit, "git.commit", "Commit…", Some("Cmd+K")),
     c(C::Push, "git.push", "Push…", Some("Cmd+Shift+K")),
     c(C::UpdateProject, "git.update", "Update Project…", None),
@@ -337,6 +344,7 @@ pub fn palette_title(cmd: Cmd) -> std::borrow::Cow<'static, str> {
         | C::ToggleDebug
         | C::ToggleCommit
         | C::ToggleStructure
+        | C::TogglePullRequests
         | C::ToggleGit => format!("Toggle {}", get(cmd).title).into(),
         C::ClearRecent => "Clear Recent Projects".into(),
         _ => get(cmd).title.trim_end_matches('…').to_owned().into(),
@@ -536,6 +544,7 @@ pub fn available(cmd: Cmd, s: &State) -> Result<(), &'static str> {
         | C::ToggleProblems
         | C::ToggleDebug
         | C::ToggleStructure
+        | C::TogglePullRequests
         | C::ToggleGit => need(s.workspace, NO_PROJECT),
         C::WrapLines | C::Breadcrumbs | C::ZoomIn | C::ZoomOut | C::ActualSize => Ok(()),
         C::Fold | C::Unfold | C::FoldAll | C::UnfoldAll => need(s.has_doc, NO_FILE),

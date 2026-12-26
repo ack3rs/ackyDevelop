@@ -7729,6 +7729,49 @@ fn github_pane_has_the_switch_and_its_settings() {
     assert!(h.is_disabled(id));
 }
 
+// ---- The Pull Requests panel ----------------------------------------------
+
+#[test]
+fn pull_requests_tool_follows_the_switch() {
+    let on = crate::settings::GitHub::default();
+    let off = crate::settings::GitHub {
+        enabled: false,
+        ..on.clone()
+    };
+    let no_panel = crate::settings::GitHub {
+        panel: false,
+        ..on.clone()
+    };
+    assert!(SideTool::PullRequests.shown(&on));
+    assert!(!SideTool::PullRequests.shown(&off));
+    assert!(!SideTool::PullRequests.shown(&no_panel));
+    for tool in SideTool::ALL {
+        if tool != SideTool::PullRequests {
+            assert!(tool.shown(&off), "{tool:?}");
+        }
+    }
+    let mut h = Harness::new("pr-switch");
+    h.ws().layout.side = Some(SideTool::PullRequests);
+    h.frame(vec![]);
+    assert_eq!(h.ws().layout.side, Some(SideTool::PullRequests));
+    h.app.settings.github.enabled = false;
+    h.frame(vec![]);
+    assert_eq!(h.ws().layout.side, None, "closed when switched off");
+}
+
+#[test]
+fn pull_requests_panel_says_when_not_on_github() {
+    let mut h = Harness::new("pr-not-github");
+    h.ws().layout.side = Some(SideTool::PullRequests);
+    let start = std::time::Instant::now();
+    while !h.has_text("This project isn't on GitHub") {
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        h.frame(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(h.has_text("Pull Requests"));
+}
+
 // ---- Settings › About (#72, #73) ---------------------------------------
 
 #[test]
