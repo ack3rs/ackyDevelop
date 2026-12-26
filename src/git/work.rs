@@ -203,6 +203,48 @@ pub fn push(
     git(top, &args).map(text)
 }
 
+/// What to do when a push is rejected because the remote is ahead:
+/// `retry` runs Update Project (merging, or rebasing if `rebase`) and
+/// pushes once more.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sync {
+    pub retry: bool,
+    pub rebase: bool,
+}
+
+/// The first line of a push that had to update first.
+pub const SYNCED: &str = "Updated from the remote first.";
+
+/// Push, and if the remote is ahead, update and push once more (never for
+/// a forced push, or a first push that's setting the upstream).
+pub fn push_synced(
+    top: &Path,
+    branch: &str,
+    force_with_lease: bool,
+    set_upstream: bool,
+    sync: Sync,
+) -> Result<String, String> {
+    let first = push(top, branch, force_with_lease, set_upstream);
+    let rejected = match first {
+        Err(e) if sync.retry && !force_with_lease && !set_upstream && rejected_as_behind(&e) => e,
+        done => return done,
+    };
+    if let Err(u) = update(top, sync.rebase) {
+        return Err(if conflicts(top).is_empty() {
+            format!("{rejected}\nUpdating first didn't work either:\n{u}")
+        } else {
+            format!("{u}\nYour commit is safe; push again once it's resolved.")
+        });
+    }
+    push(top, branch, false, false).map(|p| format!("{SYNCED}\n{p}"))
+}
+
+/// Whether a push was refused only because the remote has commits we
+/// don't (from `--porcelain`'s own lines, so hints being off doesn't matter).
+fn rejected_as_behind(err: &str) -> bool {
+    err.contains("[rejected] (fetch first)") || err.contains("[rejected] (non-fast-forward)")
+}
+
 /// The stash's top entry, if any.
 pub(super) fn stash_top(top: &Path) -> Option<String> {
     git(top, &["rev-parse", "-q", "--verify", "refs/stash"])
@@ -633,5 +675,97 @@ mod tests {
         }
         assert!(err.contains("stash@{0}"), "{err}");
         assert_eq!(show(&top, &["stash", "list"]).lines().count(), 1);
+    }
+
+    /// The clone pushes a commit (touching `file`), then `top` commits its
+    /// own (touching `mine`): `top` is now behind and ahead.
+    fn diverge(top: &Path, clone: &Path, file: &str, mine: &str) {
+        fs::write(clone.join(file), "theirs\n").unwrap();
+        git_isolated(clone, &["add", "."]);
+        git_isolated(clone, &["commit", "-qm", "Theirs"]);
+        git_isolated(clone, &["push", "-q"]);
+        fs::write(top.join(mine), "mine\n").unwrap();
+        git_isolated(top, &["add", "."]);
+        git_isolated(top, &["commit", "-qm", "Mine"]);
+    }
+
+    const ON: Sync = Sync {
+        retry: true,
+        rebase: false,
+    };
+
+    #[test]
+    fn a_rejected_push_updates_and_pushes_again() {
+        for rebase in [false, true] {
+            let (_d, top, _r, clone, _o) = with_remote("acky-sync-");
+            diverge(&top, &clone, "theirs.txt", "mine.txt");
+            let out = push_synced(&top, "main", false, false, Sync { retry: true, rebase })
+                .unwrap_or_else(|e| panic!("rebase {rebase}: {e}"));
+            assert!(out.starts_with(SYNCED), "{out}");
+            git_isolated(&clone, &["pull", "-q"]);
+            let log = show(&clone, &["log", "--format=%s"]);
+            assert!(log.contains("Mine") && log.contains("Theirs"), "{log}");
+        }
+    }
+
+    #[test]
+    fn a_synced_push_keeps_uncommitted_edits() {
+        let (_d, top, _r, clone, _o) = with_remote("acky-sync-edits-");
+        diverge(&top, &clone, "theirs.txt", "mine.txt");
+        fs::write(top.join("main.go"), "package main // editing\n").unwrap();
+        fs::write(top.join("scratch.txt"), "s\n").unwrap();
+        push_synced(&top, "main", false, false, ON).unwrap();
+        assert!(
+            fs::read_to_string(top.join("main.go"))
+                .unwrap()
+                .contains("editing")
+        );
+        assert!(top.join("scratch.txt").exists());
+    }
+
+    #[test]
+    fn a_synced_push_stops_on_conflicts_and_says_the_commit_is_safe() {
+        let (_d, top, _r, clone, _o) = with_remote("acky-sync-conflict-");
+        diverge(&top, &clone, "main.go", "main.go");
+        let err = push_synced(&top, "main", false, false, ON).unwrap_err();
+        assert!(err.contains("main.go"), "{err}");
+        assert!(
+            err.contains("Your commit is safe; push again once it's resolved."),
+            "{err}"
+        );
+        assert!(show(&top, &["log", "--all", "--format=%s"]).contains("Mine"));
+    }
+
+    #[test]
+    fn no_retry_when_turned_off_or_forced() {
+        let (_d, top, remote, clone, _o) = with_remote("acky-sync-off-");
+        diverge(&top, &clone, "theirs.txt", "mine.txt");
+        let off = Sync { retry: false, ..ON };
+        let err = push_synced(&top, "main", false, false, off).unwrap_err();
+        assert!(err.contains("[rejected]"), "{err}");
+        // A force push whose lease is stale (the clone pushed again since
+        // our last fetch) is refused and never retried.
+        git_isolated(&top, &["fetch", "-q"]);
+        fs::write(clone.join("again.txt"), "a\n").unwrap();
+        git_isolated(&clone, &["add", "."]);
+        git_isolated(&clone, &["commit", "-qm", "Again"]);
+        git_isolated(&clone, &["push", "-q"]);
+        let before = show(remote.path(), &["rev-parse", "main"]);
+        assert!(push_synced(&top, "main", true, false, ON).is_err());
+        assert_eq!(show(remote.path(), &["rev-parse", "main"]), before);
+        assert!(!show(&top, &["log", "--format=%s"]).contains("Again"));
+    }
+
+    #[test]
+    fn rejection_is_spotted_without_hints() {
+        assert!(rejected_as_behind(
+            "!\trefs/heads/main:refs/heads/main\t[rejected] (fetch first)"
+        ));
+        assert!(rejected_as_behind(
+            "!\trefs/heads/main:refs/heads/main\t[rejected] (non-fast-forward)"
+        ));
+        assert!(!rejected_as_behind(
+            "!\trefs/heads/main:refs/heads/main\t[rejected] (stale info)"
+        ));
     }
 }
