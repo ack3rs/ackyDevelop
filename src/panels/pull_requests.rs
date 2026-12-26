@@ -270,7 +270,7 @@ impl PullRequests {
 
     fn header(&mut self, ui: &mut Ui, ctx: &egui::Context, action: &mut Option<PanelAction>) {
         let open = match (&self.rows, self.tab) {
-            (Ok(rows), Tab::Open) if self.loaded => Some(rows.len()),
+            (Ok(rows), Tab::Open) if self.loaded && !rows.is_empty() => Some(rows.len()),
             _ => None,
         };
         let busy = self.loading.is_some() || self.job.is_some();
@@ -341,7 +341,7 @@ impl PullRequests {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let footer = 24.0;
+        let footer = 34.0;
         egui::ScrollArea::vertical()
             .id_salt("pull_requests")
             .auto_shrink(false)
@@ -393,6 +393,7 @@ impl PullRequests {
                 ui.label(widgets::dim(format!("#{}", pr.number)).small());
                 let menu = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let more = widgets::icon_button(ui, icon::DOTS_THREE_VERTICAL, false, "More");
+                    ui.label(widgets::dim(pulls::age(&pr.updated_at, now)).small());
                     if pr.is_draft {
                         ui.label(widgets::dim("draft").small());
                     }
@@ -407,38 +408,29 @@ impl PullRequests {
                 ui.add(egui::Label::new(widgets::dim(&pr.branch).small().monospace()).truncate());
                 let me = self.login.as_deref() == Some(pr.author.as_str());
                 ui.label(widgets::dim(if me { "you" } else { &pr.author }).small());
-                let (checks, colour) = match pr.checks {
-                    Checks::None => ("— no checks".to_owned(), c.text_dim),
-                    Checks::Running => ("◌ checks running".to_owned(), c.yellow),
-                    Checks::Passed => ("✓ checks".to_owned(), c.green),
-                    Checks::Failed(n) => (format!("✗ {n} failed"), c.red),
+                let (glyph, checks, colour) = match pr.checks {
+                    Checks::None => (icon::MINUS, "no checks".to_owned(), c.text_dim),
+                    Checks::Running => (icon::CIRCLE_NOTCH, "checks running".to_owned(), c.yellow),
+                    Checks::Passed => (icon::CHECK, "checks".to_owned(), c.green),
+                    Checks::Failed(n) => (icon::X, format!("{n} failed"), c.red),
                 };
-                ui.label(RichText::new(checks).small().color(colour));
+                status(ui, glyph, &checks, colour);
                 let review = match pr.review {
                     Review::None => None,
-                    Review::Wanted => Some(("● review wanted", c.yellow)),
-                    Review::Approved => Some(("✓ approved", c.green)),
-                    Review::ChangesRequested => Some(("✗ changes requested", c.red)),
+                    Review::Wanted => Some((icon::DOT_OUTLINE, "review wanted", c.yellow)),
+                    Review::Approved => Some((icon::CHECK, "approved", c.green)),
+                    Review::ChangesRequested => Some((icon::X, "changes requested", c.red)),
                 };
-                if let Some((text, colour)) = review {
-                    ui.label(RichText::new(text).small().color(colour));
+                if let Some((glyph, text, colour)) = review {
+                    status(ui, glyph, text, colour);
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(widgets::dim(pulls::age(&pr.updated_at, now)).small());
-                });
             });
             if selected {
                 ui.horizontal(|ui| {
-                    if ui
-                        .button(format!("{} Check out", icon::GIT_BRANCH))
-                        .clicked()
-                    {
+                    if ui.button("Check out").clicked() {
                         *action = Some(PanelAction::Run(PrAction::Checkout(pr.number)));
                     }
-                    if ui
-                        .button(format!("{} GitHub", icon::ARROW_SQUARE_OUT))
-                        .clicked()
-                    {
+                    if ui.button("GitHub").clicked() {
                         *action = Some(PanelAction::Open(pr.url.clone()));
                     }
                 });
@@ -449,6 +441,10 @@ impl PullRequests {
             ui.scope_id().with(("pr_row", pr.number)),
             Sense::click(),
         );
+        // Screen readers (and the UI tests) see the row as its title.
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, true, selected, &pr.title)
+        });
         if response.double_clicked() {
             *action = Some(PanelAction::Open(pr.url.clone()));
         } else if response.clicked() {
@@ -579,6 +575,20 @@ impl PullRequests {
         }
         go
     }
+}
+
+/// An icon (in the icon font: the panel's font has no such glyphs) and a
+/// few words, both in `colour`.
+fn status(ui: &mut Ui, glyph: &str, text: &str, colour: egui::Color32) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.label(
+            RichText::new(glyph)
+                .font(theme::panel_icons(-2.0))
+                .color(colour),
+        );
+        ui.label(RichText::new(text).small().color(colour));
+    });
 }
 
 /// Load a tab: the rows, the To review count alongside Open, and (once)
