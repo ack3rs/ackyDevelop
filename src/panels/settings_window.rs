@@ -691,6 +691,7 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
         languages,
         palette: _,
         git,
+        github: _,
         suggestions,
         mcp,
         ai: _,

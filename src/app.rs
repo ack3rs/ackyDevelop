@@ -3238,6 +3238,8 @@ impl AckyDevelop {
                     .iter()
                     .map(|p| p.path.clone())
                     .collect();
+                self.project_stats
+                    .set_github(self.settings.github.badges_on());
                 self.project_stats.refresh(projects, &ctx);
                 egui::CentralPanel::default()
                     .frame(theme::content().inner_margin(egui::Margin::symmetric(20, 12)))

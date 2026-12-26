@@ -11,11 +11,12 @@
 //! at a time with a pause between them, `git status` without submodules or
 //! the insides of untracked folders, at most [`GH_PER_PASS`] projects asking
 //! GitHub per showing (the longest unasked first), and each `gh` call cut
-//! off after [`GH_TIMEOUT`].
+//! off after [`crate::github::GH_TIMEOUT`]. With the GitHub integration off
+//! ([`ProjectStats::set_github`]) nothing asks GitHub, and its badges and
+//! hint aren't shown.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -23,33 +24,17 @@ use std::time::Duration;
 use egui_phosphor::regular as icon;
 use serde::{Deserialize, Serialize};
 
+pub use crate::github::GhHint;
+use crate::github::{gh_binary, on_github, run_gh};
+
 /// How often the GitHub counts are asked for again, per project.
 pub const GH_EVERY_SECS: u64 = 15 * 60;
 /// The most `gh` is asked to list; a full list shows as "100+".
 pub const GH_LIMIT: usize = 100;
 /// Projects that may ask GitHub in one showing of the Welcome screen.
 pub const GH_PER_PASS: usize = 5;
-/// A `gh` call that takes longer is stopped.
-const GH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Between one project's `git status` and the next.
 const PAUSE: Duration = Duration::from_millis(30);
-
-/// Why there are no GitHub counts, when it's something to fix: shown once,
-/// under the Welcome screen's header.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum GhHint {
-    Install,
-    SignIn,
-}
-
-impl GhHint {
-    pub fn text(self) -> &'static str {
-        match self {
-            Self::Install => "Install the GitHub CLI (gh) to see pull requests and issues here.",
-            Self::SignIn => "Sign in with `gh auth login` to see pull requests and issues here.",
-        }
-    }
-}
 
 /// What's kept between runs, per project.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +98,8 @@ pub struct ProjectStats {
     requested: Option<Vec<PathBuf>>,
     /// A worker is going: another waits for it.
     running: Arc<AtomicBool>,
+    /// The GitHub integration (or its Welcome badges) is switched off.
+    github_off: Arc<AtomicBool>,
 }
 
 impl ProjectStats {
@@ -150,6 +137,11 @@ impl ProjectStats {
         }
     }
 
+    /// Whether to ask GitHub, and show its badges and hint.
+    pub fn set_github(&mut self, on: bool) {
+        self.github_off.store(!on, Ordering::SeqCst);
+    }
+
     /// Look again next time the Welcome screen shows (a project closed).
     pub fn invalidate(&mut self) {
         self.requested = None;
@@ -171,6 +163,7 @@ impl ProjectStats {
             self.running.clone(),
             ctx.clone(),
         );
+        let github_off = self.github_off.clone();
         std::thread::spawn(move || {
             // Cleared however the worker ends, a panic included, so a
             // later pass isn't shut out.
@@ -199,6 +192,9 @@ impl ProjectStats {
                 std::thread::sleep(PAUSE);
             }
             // The network: a few projects, the longest unasked first.
+            if github_off.load(Ordering::SeqCst) {
+                return;
+            }
             let now = now();
             let turns = saved
                 .lock()
@@ -242,6 +238,9 @@ impl ProjectStats {
     /// What to tell the user about gh, if any project's last try failed
     /// for a reason they can fix; installing comes before signing in.
     pub fn gh_hint(&self) -> Option<GhHint> {
+        if self.github_off.load(Ordering::SeqCst) {
+            return None;
+        }
         let saved = self.saved.lock().ok()?;
         let failed: Vec<GhHint> = saved.values().filter_map(|s| s.gh_failed).collect();
         failed
@@ -267,7 +266,11 @@ impl ProjectStats {
     pub fn badges(&self, project: &Path) -> Vec<Badge> {
         let saved = self.saved(project);
         let git = self.git.lock().ok().and_then(|g| g.get(project).copied());
-        badges_for(saved.as_ref(), git.as_ref())
+        let mut badges = badges_for(saved.as_ref(), git.as_ref());
+        if self.github_off.load(Ordering::SeqCst) {
+            badges.retain(|b| b.icon != icon::GIT_PULL_REQUEST && b.icon != icon::CIRCLE_DASHED);
+        }
+        badges
     }
 }
 
@@ -405,11 +408,6 @@ fn parse_git_status(out: &[u8]) -> GitStats {
     stats
 }
 
-/// Whether `git remote -v` names GitHub.
-fn on_github(remotes: &str) -> bool {
-    remotes.contains("github.com")
-}
-
 fn gh_due(checked: u64, now: u64) -> bool {
     now >= checked.saturating_add(GH_EVERY_SECS)
 }
@@ -454,66 +452,10 @@ fn gh_count(dir: &Path, what: &str) -> Option<usize> {
     }
 }
 
-/// Run gh in `dir`: whether it succeeded, and what it printed. None when
-/// it's missing, won't start, or takes longer than [`GH_TIMEOUT`].
-fn run_gh(dir: &Path, args: &[&str]) -> Option<(bool, Vec<u8>)> {
-    let mut gh = Command::new(gh_binary()?);
-    // gh runs git in the repository: nothing the repository names (#38).
-    crate::git::locked::lock_down(&mut gh, dir);
-    let mut child = gh
-        .args(args)
-        .current_dir(dir)
-        .env("GH_PROMPT_DISABLED", "1")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .ok()?;
-    // Read as it comes (a full pipe would stall gh), and stop it if the
-    // network keeps it too long.
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        std::io::Read::read_to_end(&mut stdout, &mut out).map(|_| out)
-    });
-    let start = std::time::Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if start.elapsed() < GH_TIMEOUT => {
-                std::thread::sleep(Duration::from_millis(50))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    };
-    let out = reader.join().ok()?.ok()?;
-    Some((status.success(), out))
-}
-
 fn count_json(out: &[u8]) -> Option<usize> {
     serde_json::from_slice::<Vec<serde_json::Value>>(out)
         .ok()
         .map(|v| v.len())
-}
-
-/// gh on PATH, or where Homebrew puts it (an app opened from the Finder
-/// doesn't get the shell's PATH).
-fn gh_binary() -> Option<PathBuf> {
-    let on_path = std::env::var_os("PATH").and_then(|p| {
-        std::env::split_paths(&p)
-            .map(|d| d.join("gh"))
-            .find(|p| p.is_file())
-    });
-    on_path.or_else(|| {
-        ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]
-            .iter()
-            .map(PathBuf::from)
-            .find(|p| p.is_file())
-    })
 }
 
 /// The badges for what's known, left to right; a zero isn't shown.
@@ -775,6 +717,57 @@ mod tests {
             },
         );
         assert_eq!(stats.gh_hint(), Some(GhHint::Install));
+    }
+
+    #[test]
+    fn github_off_hides_pr_and_issue_badges_and_the_hint() {
+        let mut stats = ProjectStats::default();
+        let p = Path::new("/w/a");
+        stats.set_for_test(
+            p,
+            Saved {
+                problems: Some((1, 0)),
+                prs: Some(3),
+                issues: Some(2),
+                gh_failed: Some(GhHint::SignIn),
+                ..Saved::default()
+            },
+        );
+        let icons = |s: &ProjectStats| s.badges(p).iter().map(|b| b.icon).collect::<Vec<_>>();
+        assert!(icons(&stats).contains(&icon::GIT_PULL_REQUEST));
+        assert!(icons(&stats).contains(&icon::CIRCLE_DASHED));
+        assert!(stats.gh_hint().is_some());
+        stats.set_github(false);
+        assert!(!icons(&stats).contains(&icon::GIT_PULL_REQUEST));
+        assert!(!icons(&stats).contains(&icon::CIRCLE_DASHED));
+        assert_eq!(icons(&stats).len(), 1, "the error badge stays");
+        assert_eq!(stats.gh_hint(), None);
+    }
+
+    #[test]
+    fn github_off_never_asks_gh() {
+        let dir = repo("acky-gh-off-");
+        let top = dir.path().canonicalize().unwrap();
+        crate::git::tests::git_isolated(
+            &top,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/example/none.git",
+            ],
+        );
+        let mut stats = ProjectStats::default();
+        stats.set_github(false);
+        let ctx = egui::Context::default();
+        stats.refresh(vec![top.clone()], &ctx);
+        let start = std::time::Instant::now();
+        while stats.running.load(Ordering::SeqCst) {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(stats.git.lock().unwrap().contains_key(&top), "git half ran");
+        assert_eq!(stats.saved(&top).map_or(0, |s| s.gh_checked), 0);
     }
 
     #[test]
