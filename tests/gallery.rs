@@ -94,6 +94,7 @@ const PAGES: &[&str] = &[
     "MCP Server",
     "Plugins",
     "Version Control",
+    "GitHub",
     "About",
 ];
 

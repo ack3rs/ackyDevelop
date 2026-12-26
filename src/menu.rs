@@ -133,6 +133,7 @@ pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
                 Some(C::ToggleCommit),
                 Some(C::ToggleStructure),
                 Some(C::ToggleBookmarks),
+                Some(C::TogglePullRequests),
                 Some(C::ToggleTerminal),
                 Some(C::ToggleProblems),
                 Some(C::ToggleDebug),

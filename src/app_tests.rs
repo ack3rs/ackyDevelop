@@ -7694,6 +7694,84 @@ mod plugin_tests {
     }
 }
 
+// ---- Settings › GitHub --------------------------------------------------
+
+#[test]
+fn github_pane_has_the_switch_and_its_settings() {
+    let mut h = Harness::new("github-settings");
+    h.app.settings_ui.open = true;
+    h.app.settings_ui.show_pane(settings_window::Pane::GitHub);
+    for _ in 0..4 {
+        h.frame(vec![]);
+    }
+    let node = |h: &Harness, text: &str| {
+        h.nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(text))
+            .map(|(i, _)| *i)
+            .unwrap_or_else(|| panic!("{text} on screen"))
+    };
+    for text in [
+        "GitHub integration",
+        "Badges on the Welcome screen",
+        "Pull Requests panel",
+    ] {
+        let id = node(&h, text);
+        assert!(!h.is_disabled(id), "{text} usable while on");
+    }
+    assert!(h.has_text("ackyDevelop keeps no tokens of its own"));
+    h.app.settings.github.enabled = false;
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let id = node(&h, "Badges on the Welcome screen");
+    assert!(h.is_disabled(id), "greyed out while the switch is off");
+    let id = node(&h, "Pull Requests panel");
+    assert!(h.is_disabled(id));
+}
+
+// ---- The Pull Requests panel ----------------------------------------------
+
+#[test]
+fn pull_requests_tool_follows_the_switch() {
+    let on = crate::settings::GitHub::default();
+    let off = crate::settings::GitHub {
+        enabled: false,
+        ..on.clone()
+    };
+    let no_panel = crate::settings::GitHub {
+        panel: false,
+        ..on.clone()
+    };
+    assert!(SideTool::PullRequests.shown(&on));
+    assert!(!SideTool::PullRequests.shown(&off));
+    assert!(!SideTool::PullRequests.shown(&no_panel));
+    for tool in SideTool::ALL {
+        if tool != SideTool::PullRequests {
+            assert!(tool.shown(&off), "{tool:?}");
+        }
+    }
+    let mut h = Harness::new("pr-switch");
+    h.ws().layout.side = Some(SideTool::PullRequests);
+    h.frame(vec![]);
+    assert_eq!(h.ws().layout.side, Some(SideTool::PullRequests));
+    h.app.settings.github.enabled = false;
+    h.frame(vec![]);
+    assert_eq!(h.ws().layout.side, None, "closed when switched off");
+}
+
+#[test]
+fn pull_requests_panel_says_when_not_on_github() {
+    let mut h = Harness::new("pr-not-github");
+    h.ws().layout.side = Some(SideTool::PullRequests);
+    let start = std::time::Instant::now();
+    while !h.has_text("This project isn't on GitHub") {
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        h.frame(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(h.has_text("Pull Requests"));
+}
+
 // ---- Settings › About (#72, #73) ---------------------------------------
 
 #[test]

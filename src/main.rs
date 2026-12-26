@@ -15,6 +15,7 @@ mod find;
 mod fonts;
 mod fuzzy;
 mod git;
+mod github;
 mod godoc;
 mod gotmpl;
 #[cfg(debug_assertions)]

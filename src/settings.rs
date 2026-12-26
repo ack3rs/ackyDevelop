@@ -35,6 +35,8 @@ pub struct Settings {
     pub languages: Languages,
     pub palette: PaletteHistory,
     pub git: Git,
+    /// The GitHub integration: Welcome badges and the Pull Requests panel.
+    pub github: GitHub,
     pub suggestions: Suggestions,
     pub mcp: Mcp,
     /// Your AI prompts (#29), for Right-click › AI.
@@ -76,6 +78,7 @@ impl Default for Settings {
             languages: Languages::default(),
             palette: PaletteHistory::default(),
             git: Git::default(),
+            github: GitHub::default(),
             suggestion_usage: SuggestionUsage::default(),
             suggestion_acceptance: SuggestionAcceptance::default(),
             dismissed: Vec::new(),
@@ -670,6 +673,58 @@ impl Default for Git {
             update_on_rejected_push: true,
         }
     }
+}
+
+/// The GitHub integration, through the GitHub CLI (`gh`). Off, nothing
+/// asks GitHub: no Welcome badges for pull requests and issues, and no Pull
+/// Requests panel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitHub {
+    pub enabled: bool,
+    /// Open pull requests and issues next to each project on the Welcome
+    /// screen.
+    pub welcome_badges: bool,
+    /// The Pull Requests tool in an open project's left strip.
+    pub panel: bool,
+    /// How often an open Pull Requests panel checks again.
+    pub refresh_minutes: u32,
+    /// The merge last chosen in the Merge dialog.
+    pub merge_method: MergeMethod,
+}
+
+impl Default for GitHub {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            welcome_badges: true,
+            panel: true,
+            refresh_minutes: 2,
+            merge_method: MergeMethod::default(),
+        }
+    }
+}
+
+impl GitHub {
+    /// The Welcome screen asks GitHub and shows its badges.
+    pub fn badges_on(&self) -> bool {
+        self.enabled && self.welcome_badges
+    }
+
+    /// An open project has the Pull Requests panel.
+    pub fn panel_on(&self) -> bool {
+        self.enabled && self.panel
+    }
+}
+
+/// How a pull request is merged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MergeMethod {
+    #[default]
+    Squash,
+    Merge,
+    Rebase,
 }
 
 /// What the command palette (#9) remembers.
@@ -1308,6 +1363,19 @@ mod tests {
         crate::suggestions::apple::pretend(Some(None));
         assert_eq!(s.missing(), None);
         crate::suggestions::apple::pretend(None);
+    }
+
+    #[test]
+    fn github_defaults() {
+        let g = GitHub::default();
+        assert!(g.enabled && g.welcome_badges && g.panel);
+        assert_eq!(g.refresh_minutes, 2);
+        assert_eq!(g.merge_method, MergeMethod::Squash);
+        assert!(g.badges_on() && g.panel_on());
+        let s: Settings = toml::from_str("[github]\nenabled = false\n").unwrap();
+        assert!(!s.github.badges_on());
+        assert!(!s.github.panel_on());
+        assert!(s.github.welcome_badges, "kept for when it's back on");
     }
 
     #[test]

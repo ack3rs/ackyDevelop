@@ -19,11 +19,15 @@ fn toggle<T: PartialEq + Copy>(slot: &mut Option<T>, tool: T) {
 }
 
 /// Returns the bottom tool whose icon was clicked.
-pub fn show_left(ui: &mut Ui, layout: &mut AppLayout) -> Option<BottomTool> {
+pub fn show_left(
+    ui: &mut Ui,
+    layout: &mut AppLayout,
+    github: &crate::settings::GitHub,
+) -> Option<BottomTool> {
     let mut picked = None;
     ui.vertical_centered(|ui| {
         ui.add_space(2.0);
-        for tool in SideTool::ALL {
+        for tool in SideTool::ALL.into_iter().filter(|t| t.shown(github)) {
             let active = layout.side == Some(tool);
             if widgets::icon_button(ui, tool.icon(), active, &tool.title()).clicked() {
                 toggle(&mut layout.side, tool);

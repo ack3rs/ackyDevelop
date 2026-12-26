@@ -40,7 +40,7 @@ pub fn show(
         }
         // These panels need workspace state owned by app.rs; duplicating that
         // plumbing here buys only future confusion.
-        SideTool::Commit | SideTool::Structure => {}
+        SideTool::Commit | SideTool::Structure | SideTool::PullRequests => {}
         SideTool::Bookmarks => return bookmarks::show(ui, marks),
     }
     None
