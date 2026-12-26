@@ -365,9 +365,13 @@ mod mac {
 
             // ackyDevelop menu.
             let app = Submenu::new("ackyDevelop", true);
+            // Without an icon the About box shows a generic one when the
+            // app isn't running from its bundle.
+            let logo = crate::icon::window_icon();
             let about = AboutMetadata {
                 name: Some("ackyDevelop".into()),
                 version: Some(env!("CARGO_PKG_VERSION").into()),
+                icon: muda::Icon::from_rgba(logo.rgba, logo.width, logo.height).ok(),
                 ..Default::default()
             };
             let settings = make(Cmd::Settings);
