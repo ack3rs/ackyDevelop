@@ -16,6 +16,7 @@ use crate::widgets;
 
 pub mod ai_prompts;
 mod appearance;
+mod github;
 mod suggestions;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,11 +30,12 @@ pub enum Pane {
     Mcp,
     Plugins,
     VersionControl,
+    GitHub,
     About,
 }
 
 impl Pane {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Appearance,
         Self::Editor,
         Self::Terminal,
@@ -43,6 +45,7 @@ impl Pane {
         Self::Mcp,
         Self::Plugins,
         Self::VersionControl,
+        Self::GitHub,
         Self::About,
     ];
 
@@ -57,6 +60,7 @@ impl Pane {
             Self::AiPrompts => "AI Prompts",
             Self::Mcp => "MCP Server",
             Self::Plugins => "Plugins",
+            Self::GitHub => "GitHub",
             Self::About => "About",
         }
     }
@@ -72,6 +76,7 @@ impl Pane {
             Self::AiPrompts => icon::SPARKLE,
             Self::Mcp => icon::PLUGS_CONNECTED,
             Self::Plugins => icon::PUZZLE_PIECE,
+            Self::GitHub => icon::GITHUB_LOGO,
             Self::About => icon::INFO,
         }
     }
@@ -88,6 +93,7 @@ impl Pane {
             Self::AiPrompts => c.function,
             Self::Mcp => c.green,
             Self::Plugins => c.orange,
+            Self::GitHub => c.text,
             Self::About => c.text_dim,
         }
     }
@@ -134,6 +140,8 @@ pub struct SettingsUi {
     /// The project's plugins on that page, from the window last in front.
     pub plugin_project: Option<super::plugin_settings::ProjectPlugins>,
     show_token: bool,
+    /// Settings › GitHub: whether gh is there and signed in.
+    gh: github::CliCheck,
     /// The app icon, once About has been shown.
     logo: Option<egui::TextureHandle>,
     /// A row the palette sent us to (#39): scrolled into view once, then
@@ -283,6 +291,7 @@ impl Default for SettingsUi {
             requests: Vec::new(),
             mcp: None,
             show_token: false,
+            gh: github::CliCheck::default(),
             mcp_project: None,
             plugin_page: Default::default(),
             plugin_project: None,
@@ -481,6 +490,9 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
             if !searching && state.pane == Pane::Mcp {
                 mcp_connect(ui, state, &mut settings.mcp);
             }
+            if !searching && state.pane == Pane::GitHub {
+                github::cli_box(ui, &mut state.gh);
+            }
             if !searching && state.pane == Pane::About {
                 acknowledgements(ui, &mut state.requests);
             }
@@ -509,6 +521,8 @@ struct Row<'a> {
 enum Control<'a> {
     /// A tick box, which has the label beside it.
     Check(&'a mut bool),
+    /// A tick box that's greyed out unless the bool is true.
+    CheckWhen(&'a mut bool, bool),
     /// Anything else, after the label.
     Other(Box<dyn FnOnce(&mut Ui) + 'a>),
     Colour(&'a mut Color32, Color32),
@@ -537,6 +551,20 @@ fn check<'a>(label: &'static str, help: &'static str, on: &'a mut bool) -> Row<'
         label,
         help,
         control: Control::Check(on),
+    }
+}
+
+/// A tick box under another setting, usable only while that one is on.
+fn check_when<'a>(
+    label: &'static str,
+    help: &'static str,
+    on: &'a mut bool,
+    enabled: bool,
+) -> Row<'a> {
+    Row {
+        label,
+        help,
+        control: Control::CheckWhen(on, enabled),
     }
 }
 
@@ -585,10 +613,12 @@ fn draw_group(ui: &mut Ui, group: Group, highlight: &mut Option<Highlight>) {
         let galley = ui.painter().layout_no_wrap(text, font.clone(), colour);
         galley.size().x
     };
-    let others = group
-        .rows
-        .iter()
-        .filter(|r| !matches!(r.control, Control::Check(_) | Control::Banner(_)));
+    let others = group.rows.iter().filter(|r| {
+        !matches!(
+            r.control,
+            Control::Check(_) | Control::CheckWhen(..) | Control::Banner(_)
+        )
+    });
     let labels = others.map(|r| width(ui, r.label)).fold(0.0, f32::max);
     indented(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -601,6 +631,9 @@ fn draw_group(ui: &mut Ui, group: Group, highlight: &mut Option<Highlight>) {
                 match row.control {
                     Control::Check(on) => {
                         widgets::check(ui, on, row.label);
+                    }
+                    Control::CheckWhen(on, enabled) => {
+                        ui.add_enabled_ui(enabled, |ui| widgets::check(ui, on, row.label));
                     }
                     Control::Other(add) => {
                         ui.horizontal(|ui| {
@@ -691,7 +724,7 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
         languages,
         palette: _,
         git,
-        github: _,
+        github,
         suggestions,
         mcp,
         ai: _,
@@ -886,6 +919,7 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
                 ),
             ],
         },
+        github_group(github),
         Group {
             pane: Pane::About,
             title: None,
@@ -954,6 +988,57 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
         ),
     );
     groups
+}
+
+/// Settings › GitHub: the switch, then what it covers.
+fn github_group(github: &mut crate::settings::GitHub) -> Group<'_> {
+    let crate::settings::GitHub {
+        enabled,
+        welcome_badges,
+        panel,
+        refresh_minutes,
+        merge_method: _,
+    } = github;
+    let on = *enabled;
+    Group {
+        pane: Pane::GitHub,
+        title: None,
+        rows: vec![
+            check(
+                "GitHub integration",
+                "Pull requests and issues from GitHub, read with the GitHub CLI (gh). Nothing \
+                 is asked when this is off",
+                enabled,
+            ),
+            check_when(
+                "Badges on the Welcome screen",
+                "Open pull requests and issues next to each project",
+                welcome_badges,
+                on,
+            ),
+            check_when(
+                "Pull Requests panel",
+                "An icon in the left strip of an open project",
+                panel,
+                on,
+            ),
+            row(
+                "Check for changes every",
+                "While the Pull Requests panel is showing",
+                move |ui: &mut Ui| {
+                    ui.add_enabled_ui(on, |ui| {
+                        egui::ComboBox::from_id_salt("github_refresh")
+                            .selected_text(format!("{refresh_minutes} min"))
+                            .show_ui(ui, |ui| {
+                                for m in [1, 2, 5, 15] {
+                                    ui.selectable_value(refresh_minutes, m, format!("{m} min"));
+                                }
+                            });
+                    });
+                },
+            ),
+        ],
+    }
 }
 
 /// The logo, name and version at the top of About (#72).
