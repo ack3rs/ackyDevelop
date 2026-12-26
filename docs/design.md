@@ -237,6 +237,13 @@ of its own; then the timeout.
 
 `settings-version-control.png`. One section, Git.
 
+### Settings › GitHub
+
+`settings-github.png`. The GitHub integration switch, then what it covers, greyed out while
+it's off: the Welcome badges, the Pull Requests panel and how often that checks again. Then
+the GitHub CLI: a coloured dot with whether gh is found and signed in, its path, and that
+ackyDevelop keeps no tokens of its own, with Check again.
+
 ### Settings › About
 
 `settings-about.png`. The app icon with the name in bold and the version in dim beside it.
