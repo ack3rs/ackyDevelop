@@ -393,11 +393,25 @@ impl PullRequests {
                 ui.label(widgets::dim(format!("#{}", pr.number)).small());
                 let menu = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let more = widgets::icon_button(ui, icon::DOTS_THREE_VERTICAL, false, "More");
-                    ui.label(widgets::dim(pulls::age(&pr.updated_at, now)).small());
-                    if pr.is_draft {
-                        ui.label(widgets::dim("draft").small());
-                    }
-                    ui.add(egui::Label::new(pr.title.as_str()).truncate());
+                    // What's left goes to the title, read from the left
+                    // after the number, with "draft" just after it.
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        if pr.is_draft {
+                            let draft = ui.painter().layout_no_wrap(
+                                "draft".to_owned(),
+                                egui::TextStyle::Small.resolve(ui.style()),
+                                c.text_dim,
+                            );
+                            let room = draft.size().x + ui.spacing().item_spacing.x;
+                            ui.scope(|ui| {
+                                ui.set_max_width((ui.available_width() - room).max(0.0));
+                                ui.add(egui::Label::new(pr.title.as_str()).truncate());
+                            });
+                            ui.label(widgets::dim("draft").small());
+                        } else {
+                            ui.add(egui::Label::new(pr.title.as_str()).truncate());
+                        }
+                    });
                     more
                 });
                 let more = menu.inner;
@@ -405,25 +419,36 @@ impl PullRequests {
             });
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                ui.add(egui::Label::new(widgets::dim(&pr.branch).small().monospace()).truncate());
-                let me = self.login.as_deref() == Some(pr.author.as_str());
-                ui.label(widgets::dim(if me { "you" } else { &pr.author }).small());
-                let (glyph, checks, colour) = match pr.checks {
-                    Checks::None => (icon::MINUS, "no checks".to_owned(), c.text_dim),
-                    Checks::Running => (icon::CIRCLE_NOTCH, "checks running".to_owned(), c.yellow),
-                    Checks::Passed => (icon::CHECK, "checks".to_owned(), c.green),
-                    Checks::Failed(n) => (icon::X, format!("{n} failed"), c.red),
-                };
-                status(ui, glyph, &checks, colour);
-                let review = match pr.review {
-                    Review::None => None,
-                    Review::Wanted => Some((icon::DOT_OUTLINE, "review wanted", c.yellow)),
-                    Review::Approved => Some((icon::CHECK, "approved", c.green)),
-                    Review::ChangesRequested => Some((icon::X, "changes requested", c.red)),
-                };
-                if let Some((glyph, text, colour)) = review {
-                    status(ui, glyph, text, colour);
-                }
+                // The age at the far right; the rest reads from the left.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(widgets::dim(pulls::age(&pr.updated_at, now)).small());
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(widgets::dim(&pr.branch).small().monospace())
+                                .truncate(),
+                        );
+                        let me = self.login.as_deref() == Some(pr.author.as_str());
+                        ui.label(widgets::dim(if me { "you" } else { &pr.author }).small());
+                        let (glyph, checks, colour) = match pr.checks {
+                            Checks::None => (icon::MINUS, "no checks".to_owned(), c.text_dim),
+                            Checks::Running => {
+                                (icon::CIRCLE_NOTCH, "checks running".to_owned(), c.yellow)
+                            }
+                            Checks::Passed => (icon::CHECK, "checks".to_owned(), c.green),
+                            Checks::Failed(n) => (icon::X, format!("{n} failed"), c.red),
+                        };
+                        status(ui, glyph, &checks, colour);
+                        let review = match pr.review {
+                            Review::None => None,
+                            Review::Wanted => Some((icon::DOT_OUTLINE, "review wanted", c.yellow)),
+                            Review::Approved => Some((icon::CHECK, "approved", c.green)),
+                            Review::ChangesRequested => Some((icon::X, "changes requested", c.red)),
+                        };
+                        if let Some((glyph, text, colour)) = review {
+                            status(ui, glyph, text, colour);
+                        }
+                    });
+                });
             });
             if selected {
                 ui.horizontal(|ui| {

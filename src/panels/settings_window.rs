@@ -465,6 +465,10 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
                 suggestions::page(ui, state, settings);
                 return;
             }
+            if !searching && state.pane == Pane::GitHub {
+                github::page(ui, state, settings);
+                return;
+            }
             if !searching && state.pane == Pane::About {
                 about_header(ui, state);
             }
@@ -489,9 +493,6 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
             }
             if !searching && state.pane == Pane::Mcp {
                 mcp_connect(ui, state, &mut settings.mcp);
-            }
-            if !searching && state.pane == Pane::GitHub {
-                github::cli_box(ui, &mut state.gh);
             }
             if !searching && state.pane == Pane::About {
                 acknowledgements(ui, &mut state.requests);
@@ -1028,10 +1029,10 @@ fn github_group(github: &mut crate::settings::GitHub) -> Group<'_> {
                 move |ui: &mut Ui| {
                     ui.add_enabled_ui(on, |ui| {
                         egui::ComboBox::from_id_salt("github_refresh")
-                            .selected_text(format!("{refresh_minutes} min"))
+                            .selected_text(github::every(*refresh_minutes))
                             .show_ui(ui, |ui| {
                                 for m in [1, 2, 5, 15] {
-                                    ui.selectable_value(refresh_minutes, m, format!("{m} min"));
+                                    ui.selectable_value(refresh_minutes, m, github::every(m));
                                 }
                             });
                     });
