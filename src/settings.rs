@@ -652,12 +652,24 @@ impl std::fmt::Debug for Mcp {
 }
 
 /// Version control (#15).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Git {
     /// Update Project rebases local commits onto the upstream instead of
     /// merging (off: merge, GoLand's default).
     pub rebase_on_update: bool,
+    /// A push the remote rejects for being behind runs Update Project and
+    /// pushes once more.
+    pub update_on_rejected_push: bool,
+}
+
+impl Default for Git {
+    fn default() -> Self {
+        Self {
+            rebase_on_update: false,
+            update_on_rejected_push: true,
+        }
+    }
 }
 
 /// What the command palette (#9) remembers.
@@ -1296,6 +1308,14 @@ mod tests {
         crate::suggestions::apple::pretend(Some(None));
         assert_eq!(s.missing(), None);
         crate::suggestions::apple::pretend(None);
+    }
+
+    #[test]
+    fn git_settings_default_to_updating_on_rejection() {
+        assert!(Git::default().update_on_rejected_push);
+        let s: Settings = toml::from_str("[git]\nrebase_on_update = true\n").unwrap();
+        assert!(s.git.rebase_on_update);
+        assert!(s.git.update_on_rejected_push);
     }
 
     #[test]

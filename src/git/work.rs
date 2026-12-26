@@ -699,8 +699,17 @@ mod tests {
         for rebase in [false, true] {
             let (_d, top, _r, clone, _o) = with_remote("acky-sync-");
             diverge(&top, &clone, "theirs.txt", "mine.txt");
-            let out = push_synced(&top, "main", false, false, Sync { retry: true, rebase })
-                .unwrap_or_else(|e| panic!("rebase {rebase}: {e}"));
+            let out = push_synced(
+                &top,
+                "main",
+                false,
+                false,
+                Sync {
+                    retry: true,
+                    rebase,
+                },
+            )
+            .unwrap_or_else(|e| panic!("rebase {rebase}: {e}"));
             assert!(out.starts_with(SYNCED), "{out}");
             git_isolated(&clone, &["pull", "-q"]);
             let log = show(&clone, &["log", "--format=%s"]);

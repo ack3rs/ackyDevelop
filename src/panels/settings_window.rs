@@ -871,11 +871,19 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
         Group {
             pane: Pane::VersionControl,
             title: Some("Git"),
-            rows: vec![check(
-                "Rebase when updating",
-                "Update Project rebases your commits onto the upstream instead of merging",
-                &mut git.rebase_on_update,
-            )],
+            rows: vec![
+                check(
+                    "Rebase when updating",
+                    "Update Project rebases your commits onto the upstream instead of merging",
+                    &mut git.rebase_on_update,
+                ),
+                check(
+                    "Update and push again when a push is rejected",
+                    "When someone else pushed first, update the project (as Update Project \
+                     does) and push once more",
+                    &mut git.update_on_rejected_push,
+                ),
+            ],
         },
         Group {
             pane: Pane::About,

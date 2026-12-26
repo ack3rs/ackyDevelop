@@ -3710,7 +3710,10 @@ fn push_offers_an_upstream_and_never_forces_a_rejected_push() {
         h.git_out(&["rev-parse", "--abbrev-ref", "feat@{upstream}"])
             .ends_with("origin/feat")
     );
-    // Someone else pushes to main first: our push is rejected and shown.
+    // Someone else pushes to main first: with syncing turned off, our push
+    // is rejected and shown.
+    h.app.settings.git.update_on_rejected_push = false;
+    h.frame(vec![]);
     g(&dir, &["switch", "-q", "main"]);
     fs::write(clone.join("theirs.txt"), "t\n").unwrap();
     g(&clone, &["add", "."]);
@@ -3731,6 +3734,50 @@ fn push_offers_an_upstream_and_never_forces_a_rejected_push() {
         h.git_out(&["log", "-1", "--format=%s", "origin/main"]),
         "first",
         "not forced"
+    );
+}
+
+#[test]
+fn a_push_behind_the_remote_updates_and_pushes_again() {
+    let (mut h, _remote, clone, _other) = commit_project("push-sync");
+    let dir = h.dir.clone();
+    let g = |d: &std::path::Path, args: &[&str]| crate::git::tests::git_isolated(d, args);
+    let theirs = |name: &str| {
+        g(&clone, &["pull", "-q"]);
+        fs::write(clone.join(name), "t\n").unwrap();
+        g(&clone, &["add", "."]);
+        g(&clone, &["commit", "-qm", name]);
+        g(&clone, &["push", "-q"]);
+    };
+    assert!(h.app.settings.git.update_on_rejected_push, "on by default");
+    h.frame(vec![]);
+    // A plain push.
+    theirs("one.txt");
+    fs::write(dir.join("a.txt"), "mine\n").unwrap();
+    g(&dir, &["commit", "-qam", "Mine"]);
+    h.ws().git.run(crate::git::Action::PushWith {
+        branch: "main".into(),
+        force_with_lease: false,
+        set_upstream: false,
+    });
+    let toast = h.wait_notice();
+    assert_eq!(toast.title, "Updated and pushed main", "{toast:?}");
+    // Commit and Push.
+    theirs("two.txt");
+    fs::write(dir.join("a.txt"), "mine again\n").unwrap();
+    h.ws().notices.said.clear();
+    h.ws().git.run(crate::git::Action::Commit {
+        message: "Mine again".into(),
+        paths: vec![dir.join("a.txt")],
+        amend: false,
+        push: true,
+    });
+    let toast = h.wait_notice();
+    assert_eq!(toast.title, "Committed, updated and pushed", "{toast:?}");
+    // Merged (the default), so the merge commit is on top.
+    assert!(
+        h.git_out(&["log", "--format=%s", "origin/main"])
+            .contains("Mine again")
     );
 }
 

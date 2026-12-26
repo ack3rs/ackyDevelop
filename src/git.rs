@@ -214,6 +214,8 @@ struct State {
     ignored: Option<Vec<PathBuf>>,
     /// A merge, rebase… in progress (#17), as of the last status.
     operation: Option<conflict::Operation>,
+    /// What a rejected push does (from the settings).
+    sync: work::Sync,
 }
 
 type ReadJob = Box<dyn FnOnce(&Path) + Send>;
@@ -414,9 +416,25 @@ fn load_recent(top: &Path, branches: &[Branch]) -> Vec<String> {
 }
 
 /// Do `action`; Ok(git's message) or Err(why it refused).
-fn run(top: &Path, action: &Action, branches: &[Branch]) -> Result<String, String> {
+fn run(
+    top: &Path,
+    action: &Action,
+    branches: &[Branch],
+    sync: work::Sync,
+) -> Result<String, String> {
     let ok = |out: Vec<u8>| text(out);
     let current = branches.iter().find(|b| b.current).map(|b| b.name.clone());
+    // Update Project updates the current branch, so only its push retries.
+    let sync_here = |b: &str| {
+        if current.as_deref() == Some(b) {
+            sync
+        } else {
+            work::Sync {
+                retry: false,
+                ..sync
+            }
+        }
+    };
     match action {
         Action::Checkout(target) => {
             // A remote branch with no local one: make a tracking branch.
@@ -462,7 +480,7 @@ fn run(top: &Path, action: &Action, branches: &[Branch]) -> Result<String, Strin
         Action::Fetch => git(top, &["fetch", "--all", "--prune"]).map(ok),
         Action::Pull(b) => {
             if current.as_deref() == Some(b.as_str()) {
-                git(top, &["pull", "--ff-only"]).map(ok)
+                work::update(top, sync.rebase)
             } else {
                 // Fast-forward another branch from its upstream without
                 // checking it out.
@@ -485,10 +503,11 @@ fn run(top: &Path, action: &Action, branches: &[Branch]) -> Result<String, Strin
             if !*push {
                 return Ok(done);
             }
-            let branch =
-                current.ok_or("Committed, but there's no branch to push (detached HEAD)")?;
+            let branch = current
+                .clone()
+                .ok_or("Committed, but there's no branch to push (detached HEAD)")?;
             let upstream = work::has_upstream(top, &branch);
-            work::push(top, &branch, false, !upstream)
+            work::push_synced(top, &branch, false, !upstream, sync_here(&branch))
                 .map(|p| format!("{done}\n{p}"))
                 .map_err(|e| format!("Committed, but the push failed:\n{e}"))
         }
@@ -496,7 +515,13 @@ fn run(top: &Path, action: &Action, branches: &[Branch]) -> Result<String, Strin
             branch,
             force_with_lease,
             set_upstream,
-        } => work::push(top, branch, *force_with_lease, *set_upstream),
+        } => work::push_synced(
+            top,
+            branch,
+            *force_with_lease,
+            *set_upstream,
+            sync_here(branch),
+        ),
         Action::Update { rebase } => work::update(top, *rebase),
         Action::Resolve { path, content } => {
             conflict::resolve(top, path, content).map(|()| "Resolved".to_owned())
@@ -520,11 +545,7 @@ fn run(top: &Path, action: &Action, branches: &[Branch]) -> Result<String, Strin
             let has_upstream = branches
                 .iter()
                 .any(|x| !x.remote && &x.name == b && x.upstream.is_some());
-            if has_upstream {
-                git(top, &["push", "origin", b]).map(ok)
-            } else {
-                git(top, &["push", "-u", "origin", b]).map(ok)
-            }
+            work::push_synced(top, b, false, !has_upstream, sync_here(b))
         }
     }
 }
@@ -615,7 +636,8 @@ impl Repo {
                     }
                     Job::Run(action) => {
                         let branches = load_branches(&top);
-                        let result = run(&top, &action, &branches);
+                        let sync = shared.lock().map(|s| s.sync).unwrap_or_default();
+                        let result = run(&top, &action, &branches, sync);
                         let (changes, ignored) = work::status_and_ignored(&top).ok().unzip();
                         let operation = conflict::operation(&top);
                         // Afterwards: fresh HEAD, branch, list and bases.
@@ -747,6 +769,13 @@ impl Repo {
         s.busy = Some(action.clone());
         drop(s);
         self.jobs.send(Job::Run(action)).is_ok()
+    }
+
+    /// What a push the remote rejects for being behind should do.
+    pub fn set_sync(&self, sync: work::Sync) {
+        if let Ok(mut s) = self.state.lock() {
+            s.sync = sync;
+        }
     }
 
     /// The action running now.
@@ -1006,5 +1035,99 @@ pub mod tests {
         let repo = Repo::open(dir.path(), || {});
         assert!(!until(|| repo.is_repo()));
         assert_eq!(repo.base(&dir.path().join("x.go")), Base::Untracked);
+    }
+
+    /// A repository on `main` with a bare remote, a clone of it that has
+    /// pushed one more commit, and the repository's own watcher.
+    fn behind_remote(
+        name: &str,
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        tempfile::TempDir,
+        tempfile::TempDir,
+        PathBuf,
+        Repo,
+    ) {
+        let dir = repo(name);
+        let root = dir.path().canonicalize().unwrap();
+        let remote = tempfile::tempdir().unwrap();
+        git_isolated(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
+        let url = remote.path().to_str().unwrap();
+        git_isolated(&root, &["remote", "add", "origin", url]);
+        git_isolated(&root, &["push", "-q", "-u", "origin", "main"]);
+        let other = tempfile::tempdir().unwrap();
+        let clone = other.path().join("clone");
+        git_isolated(other.path(), &["clone", "-q", url, "clone"]);
+        fs::write(clone.join("theirs.txt"), "t\n").unwrap();
+        git_isolated(&clone, &["add", "."]);
+        git_isolated(&clone, &["commit", "-qm", "Theirs"]);
+        git_isolated(&clone, &["push", "-q"]);
+        let repo = Repo::open(&root, || {});
+        (dir, root, remote, other, clone, repo)
+    }
+
+    const SYNC_ON: work::Sync = work::Sync {
+        retry: true,
+        rebase: true,
+    };
+
+    #[test]
+    fn commit_and_push_syncs_when_behind() {
+        let (_d, root, _r, _o, _clone, repo) = behind_remote("acky-commit-sync-");
+        repo.set_sync(SYNC_ON);
+        fs::write(root.join("mine.txt"), "m\n").unwrap();
+        let out = act(
+            &repo,
+            Action::Commit {
+                message: "Mine".into(),
+                paths: vec![root.join("mine.txt")],
+                amend: false,
+                push: true,
+            },
+        )
+        .unwrap();
+        assert!(out.contains(work::SYNCED), "{out}");
+        let log = text(git(&root, &["log", "--format=%s", "origin/main"]).unwrap());
+        assert!(log.contains("Mine") && log.contains("Theirs"), "{log}");
+    }
+
+    #[test]
+    fn pushing_another_branch_never_syncs() {
+        let (_d, root, _r, _o, clone, repo) = behind_remote("acky-other-sync-");
+        repo.set_sync(SYNC_ON);
+        // feat on the remote moves on; our feat has its own commit.
+        git_isolated(&root, &["branch", "feat"]);
+        git_isolated(&root, &["push", "-q", "-u", "origin", "feat"]);
+        git_isolated(&clone, &["fetch", "-q"]);
+        git_isolated(&clone, &["switch", "-q", "feat"]);
+        fs::write(clone.join("f.txt"), "f\n").unwrap();
+        git_isolated(&clone, &["add", "."]);
+        git_isolated(&clone, &["commit", "-qm", "Feat theirs"]);
+        git_isolated(&clone, &["push", "-q"]);
+        git_isolated(&root, &["switch", "-q", "feat"]);
+        fs::write(root.join("g.txt"), "g\n").unwrap();
+        git_isolated(&root, &["add", "."]);
+        git_isolated(&root, &["commit", "-qm", "Feat mine"]);
+        git_isolated(&root, &["switch", "-q", "main"]);
+        let main_before = text(git(&root, &["rev-parse", "main"]).unwrap());
+        let err = act(&repo, Action::Push("feat".into())).unwrap_err();
+        assert!(err.contains("[rejected]"), "{err}");
+        assert_eq!(
+            text(git(&root, &["rev-parse", "main"]).unwrap()),
+            main_before
+        );
+    }
+
+    #[test]
+    fn pull_on_the_current_branch_updates_with_local_commits() {
+        let (_d, root, _r, _o, _clone, repo) = behind_remote("acky-pull-sync-");
+        repo.set_sync(SYNC_ON);
+        fs::write(root.join("mine.txt"), "m\n").unwrap();
+        git_isolated(&root, &["add", "."]);
+        git_isolated(&root, &["commit", "-qm", "Mine"]);
+        act(&repo, Action::Pull("main".into())).unwrap();
+        let log = text(git(&root, &["log", "--format=%s"]).unwrap());
+        assert!(log.contains("Mine") && log.contains("Theirs"), "{log}");
     }
 }

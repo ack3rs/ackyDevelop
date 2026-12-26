@@ -637,6 +637,8 @@ impl Workspace {
         self.commit.stash.reload = true;
         match outcome.result {
             Ok(out) => {
+                // Commit and Push puts the commit's summary first.
+                let synced = out.lines().any(|l| l == crate::git::work::SYNCED);
                 let done = match &outcome.action {
                     Git::Commit {
                         push: false, amend, ..
@@ -651,7 +653,15 @@ impl Workspace {
                     }
                     Git::Commit { push: true, .. } => {
                         self.commit.committed();
-                        "Committed and pushed".to_owned()
+                        if synced {
+                            "Committed, updated and pushed"
+                        } else {
+                            "Committed and pushed"
+                        }
+                        .to_owned()
+                    }
+                    Git::PushWith { branch, .. } | Git::Push(branch) if synced => {
+                        format!("Updated and pushed {branch}")
                     }
                     Git::PushWith { branch, .. } | Git::Push(branch) => format!("Pushed {branch}"),
                     Git::Update { .. } => "Project updated".to_owned(),
@@ -3249,6 +3259,10 @@ impl AckyDevelop {
                     self.project_stats.record_problems(&ws.project.path, counts);
                 }
                 ws.sync_gopls(&ctx, &self.settings.languages);
+                ws.git.set_sync(crate::git::work::Sync {
+                    retry: self.settings.git.update_on_rejected_push,
+                    rebase: self.settings.git.rebase_on_update,
+                });
                 ws.sync_debug();
                 if let Some(link) = ws.editor.link.take() {
                     ws.go(bookmarks::navigate(&ws.project.path, &link), true);
