@@ -550,7 +550,7 @@ pub(super) fn job(parts: &[(&str, f32, Color32)]) -> LayoutJob {
 }
 
 /// Help under a row's name, wrapped.
-fn help_text(ui: &mut Ui, text: impl Into<egui::WidgetText>) {
+pub(super) fn help_text(ui: &mut Ui, text: impl Into<egui::WidgetText>) {
     ui.add(egui::Label::new(text).wrap().selectable(false));
 }
 
@@ -598,6 +598,8 @@ pub(super) fn card<R>(ui: &mut Ui, list: bool, add: impl FnOnce(&mut Ui) -> R) -
 pub(super) struct Rows<'h> {
     first: bool,
     highlight: &'h mut Option<Highlight>,
+    /// How far the words of the rows that follow are set in.
+    indent: f32,
 }
 
 impl<'h> Rows<'h> {
@@ -605,7 +607,13 @@ impl<'h> Rows<'h> {
         Self {
             first: true,
             highlight,
+            indent: 0.0,
         }
+    }
+
+    /// Set the rows that follow in by `by`, as settings under a switch.
+    pub(super) fn indent(&mut self, by: f32) {
+        self.indent = by;
     }
 
     /// One setting: its name and help on the left, the control (in a
@@ -628,10 +636,12 @@ impl<'h> Rows<'h> {
         let help = help.into();
         super::flash_row(ui, label, self.highlight, |ui| {
             ui.add_space(12.0);
-            let full = ui.available_width();
+            let indent = self.indent;
+            let full = ui.available_width() - indent;
             let words = (full - width - ROW_GAP).max(140.0);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(indent);
                 let left = ui
                     .allocate_ui_with_layout(vec2(words, 0.0), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(words);
@@ -700,7 +710,7 @@ pub(super) fn button(ui: &mut Ui, text: &str) -> egui::Response {
 }
 
 /// The design's on/off switch: 40×22, the knob sliding right.
-fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response {
+pub(super) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response {
     let c = theme::c();
     let (rect, mut response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
     if response.clicked() {
