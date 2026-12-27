@@ -1189,4 +1189,5 @@ It needs these secrets (the `Apple-Signing` ones only with `APPLE_SIGNING`):
 
 Installing:
 
+    brew trust ack3rs/tap   # once: Homebrew won't install from an untrusted tap
     brew install --cask ack3rs/tap/ackydevelop
