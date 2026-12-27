@@ -1178,19 +1178,11 @@ impl Settings {
     }
 }
 
-/// The file holds keys and tokens, so only its owner may read it.
+/// The file holds keys and tokens, so only its owner may read it (even one
+/// an earlier version left readable by others). Replaced whole, so a crash
+/// part-way can't lose every setting.
 fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mut out = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(file)?;
-    // One made by an earlier version may be readable by others.
-    out.set_permissions(fs::Permissions::from_mode(0o600))?;
-    out.write_all(text.as_bytes())
+    crate::safe_write::replace(file, text.as_bytes(), crate::safe_write::Access::Private)
 }
 
 fn default_theme() -> &'static Theme {
@@ -1290,6 +1282,40 @@ mod hex {
 
 #[cfg(test)]
 mod tests {
+
+    /// #39: settings are replaced whole (a crash part-way can't lose every
+    /// key), stay owner-only, and a settings.toml kept in a dotfiles repo
+    /// and linked in stays a link.
+    #[test]
+    fn saving_settings_replaces_the_file_whole_and_keeps_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles-settings.toml");
+        let link = dir.path().join("settings.toml");
+        fs::write(&real, "# old\n").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o644)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let mut reader = fs::File::open(&real).unwrap();
+
+        let mut settings = Settings::default();
+        settings.editor.tab_width = 7;
+        settings.save_to(&link);
+
+        let mut seen = String::new();
+        std::io::Read::read_to_string(&mut reader, &mut seen).unwrap();
+        assert_eq!(seen, "# old\n");
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(Settings::load_from(&link).editor.tab_width, 7);
+        assert_eq!(
+            fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
 
     #[test]
     fn a_broken_settings_file_is_said_in_activity() {

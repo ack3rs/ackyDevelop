@@ -57,9 +57,7 @@ pub fn cache_path(root: &Path, name: &str) -> PathBuf {
 /// Write `text` to `path` atomically (temp file, then rename), so a crash
 /// never leaves a half-written file.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, text)?;
-    fs::rename(tmp, path)
+    crate::safe_write::replace(path, text.as_bytes(), crate::safe_write::Access::Keep)
 }
 
 /// Names that look like they hold a secret: `api_key`, `GITHUB_TOKEN`,
