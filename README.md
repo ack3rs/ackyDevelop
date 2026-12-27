@@ -30,7 +30,7 @@ Run without the final `-- .` to start on the Welcome screen. For the full featur
     libxkbcommon-x11-0 libegl1-mesa-dev libgl1-mesa-dri libfontconfig1-dev
   ```
 
-The [Build workflow](https://github.com/ack3rs/ackyDevelop/actions/workflows/build.yml) builds the macOS app for Apple silicon. Intel Macs aren't supported; Linux packages come later (the editor already builds on Linux from source). Each run provides platform archives and SHA-256 checksums. The macOS CI packages are ad-hoc signed. Releases are signed and notarised by Apple: see [GitHub Releases](https://github.com/ack3rs/ackyDevelop/releases), or install with Homebrew:
+The [Build workflow](https://github.com/ack3rs/ackyDevelop/actions/workflows/build.yml) builds the macOS app for Apple silicon. Intel Macs aren't supported; Linux packages come later (the editor already builds on Linux from source). Each run provides platform archives and SHA-256 checksums. The macOS CI packages are ad-hoc signed. Releases aren't notarised by Apple yet (that's switched on once Apple's agreements are sorted): see [GitHub Releases](https://github.com/ack3rs/ackyDevelop/releases), or install with Homebrew, which lets the app open:
 
 ```sh
 brew install --cask ack3rs/tap/ackydevelop

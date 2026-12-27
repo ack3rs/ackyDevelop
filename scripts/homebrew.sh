@@ -1,10 +1,19 @@
 #!/usr/bin/env bash
-# homebrew.sh cask|formula vX.Y.Z SHA256SUMS: the Homebrew Cask (macOS app)
-# or Formula (Linux) for a release, written to standard output. Used by
-# .github/workflows/release.yml to update ack3rs/homebrew-tap.
+# homebrew.sh cask|formula vX.Y.Z SHA256SUMS [signed|unsigned]: the Homebrew
+# Cask (macOS app) or Formula (Linux) for a release, written to standard
+# output. Used by .github/workflows/release.yml to update ack3rs/homebrew-tap.
+# An unsigned cask (the app ad-hoc signed, not notarised) takes the
+# quarantine flag off the app after installing it, so Gatekeeper lets it open.
 set -euo pipefail
 
-kind="$1" tag="$2" sums="$3"
+kind="$1" tag="$2" sums="$3" signing="${4:-signed}"
+case "$signing" in
+signed | unsigned) ;;
+*)
+  echo "homebrew.sh: fourth argument is signed or unsigned" >&2
+  exit 1
+  ;;
+esac
 version="${tag#v}"
 repo="https://github.com/ack3rs/ackyDevelop"
 desc="Native code editor for Go, HTML and HTMX, with Git and a terminal"
@@ -36,6 +45,23 @@ cask "ackydevelop" do
   depends_on macos: ">= :big_sur"
 
   app "ackyDevelop.app"
+RUBY
+  if [[ "$signing" == unsigned ]]; then
+    cat <<'RUBY'
+
+  # Not notarised by Apple yet: without this, Gatekeeper won't open it.
+  postflight do
+    system_command "/usr/bin/xattr",
+                   args: ["-dr", "com.apple.quarantine", "#{appdir}/ackyDevelop.app"]
+  end
+
+  caveats <<~EOS
+    This build of ackyDevelop isn't notarised by Apple yet, so the cask
+    took macOS's quarantine flag off it to let it open.
+  EOS
+RUBY
+  fi
+  cat <<RUBY
 
   zap trash: [
     "~/Library/Application Support/ackyDevelop",
