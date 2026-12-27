@@ -282,6 +282,7 @@ jobs:
   homebrew:
     name: Homebrew tap
     needs: publish
+    environment: Apple-Signing
     # Without this, the skipped sign (or unsigned) job further back skips it.
     if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && !failure()
     runs-on: ubuntu-24.04
