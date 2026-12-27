@@ -3252,6 +3252,100 @@ fn clicking_a_branch_opens_its_options_without_checking_out() {
     assert!(!h.ws().branch_popup.open);
 }
 
+/// Where egui takes the pointer for the button labelled `label`: its rect
+/// as far as it shows. A row half scrolled out of a list answers only in the
+/// part that shows; one scrolled away entirely, nowhere.
+fn visible_rect(h: &Harness, label: &str) -> Option<egui::Rect> {
+    let node = h.button(label).unwrap_or_else(|| panic!("no {label}"));
+    let b = h.nodes.iter().find(|(id, _)| *id == node)?.1.bounds()?;
+    h.ctx.viewport(|vp| {
+        let widgets = &vp.prev_pass.widgets;
+        widgets
+            .layer_ids()
+            .flat_map(|layer| widgets.get_layer(layer))
+            .filter(|w| w.sense.senses_click())
+            .find(|w| {
+                (f64::from(w.rect.min.x) - b.x0).abs() < 0.5
+                    && (f64::from(w.rect.min.y) - b.y0).abs() < 0.5
+                    && (f64::from(w.rect.max.y) - b.y1).abs() < 0.5
+            })
+            .map(|w| w.interact_rect)
+            .filter(|r| r.is_positive())
+    })
+}
+
+/// The v1.0.3 release build: a branch row cut off by the bottom of the
+/// list was hovered in its middle, outside the part that shows, so its
+/// options never opened. Whether a row was cut, and by how much, came from
+/// the popup's size, which varied with the machine and the project's path.
+#[test]
+fn hovering_a_row_cut_off_by_the_list_edge_opens_its_options() {
+    let mut h = branch_project("br-cut");
+    let dir = h.dir.clone();
+    for i in 0..30 {
+        crate::git::tests::git_isolated(&dir, &["branch", &format!("topic/t{i:02}")]);
+    }
+    open_branch_popup(&mut h);
+    let rows: Vec<String> = (0..30).map(|i| format!("topic/t{i:02}")).collect();
+    let bounds = |h: &Harness, label: &str| {
+        let node = h.button(label).unwrap();
+        h.nodes
+            .iter()
+            .find(|(id, _)| *id == node)
+            .unwrap()
+            .1
+            .bounds()
+            .unwrap()
+    };
+    // The first row wholly below the list's bottom edge, and that edge:
+    // where the rows beside it (same left edge) stop showing.
+    let target = rows
+        .iter()
+        .find(|r| visible_rect(&h, r).is_none())
+        .expect("the list scrolls")
+        .clone();
+    let left = bounds(&h, &target).x0;
+    let edge = h
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.bounds().is_some_and(|b| b.x0 == left))
+        .filter_map(|(_, n)| visible_rect(&h, n.label()?))
+        .map(|v| f64::from(v.max.y))
+        .fold(0.0, f64::max);
+    // Scroll it up until a sliver shows: the pointer rests on an action,
+    // which a hover doesn't open.
+    let by = (bounds(&h, &target).y0 - edge + 6.0) as f32;
+    h.frame(vec![
+        Event::PointerMoved(button_centre(&h, "Update Project…")),
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -by),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+            source: egui::MouseWheelSource::Trackpad,
+        },
+    ]);
+    let mut last = None;
+    while last != Some(bounds(&h, &target).y0) {
+        last = Some(bounds(&h, &target).y0);
+        h.settle();
+    }
+    let b = bounds(&h, &target);
+    let shown = visible_rect(&h, &target).expect("a sliver shows");
+    assert!(
+        f64::from(shown.height()) < (b.y1 - b.y0) / 2.0,
+        "less than half of {target} shows: {shown:?} of {b:?}"
+    );
+    assert_eq!(h.ws().branch_popup.submenu_for_test(), None);
+
+    h.frame(vec![Event::PointerMoved(button_centre(&h, &target))]);
+    h.wait(0.4);
+    assert_eq!(
+        h.ws().branch_popup.submenu_for_test(),
+        Some(target.as_str())
+    );
+}
+
 #[test]
 fn hovering_a_branch_opens_its_options() {
     let mut h = branch_project("br-hover");
@@ -3265,18 +3359,13 @@ fn hovering_a_branch_opens_its_options() {
     assert_eq!(h.ws().git.branch().as_deref(), Some("main"), "no checkout");
 }
 
-/// The centre of a button on screen.
+/// Where to put the pointer to hover the button labelled `label`: the
+/// middle of the part that shows. A row half scrolled out of a list answers
+/// only there, so its own middle can miss it (the v1.0.3 release build).
 fn button_centre(h: &Harness, label: &str) -> egui::Pos2 {
-    let node = h.button(label).unwrap_or_else(|| panic!("no {label}"));
-    let b = h
-        .nodes
-        .iter()
-        .find(|(id, _)| *id == node)
-        .unwrap()
-        .1
-        .bounds()
-        .unwrap();
-    egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+    visible_rect(h, label)
+        .unwrap_or_else(|| panic!("{label} is scrolled out of sight"))
+        .center()
 }
 
 #[test]
