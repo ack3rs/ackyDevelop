@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! .acky/
-//!   .gitignore        ignores cache/ (written once, yours to edit)
+//!   .gitignore        ignores cache/ and itself (written once, yours to edit)
 //!   cache/            per-machine data that can be rebuilt, e.g. the
 //!     bookmarks.toml  bookmark/TODO/link index (#21)
 //!     session.toml    open tabs, positions and panels (#50)
@@ -25,19 +25,32 @@ use std::path::{Path, PathBuf};
 
 pub const DIR: &str = ".acky";
 
+/// Ignores itself too, so opening a project gives git nothing new: the
+/// folder only shows up once it holds a file to share (#67).
 const GITIGNORE: &str = "\
+# ackyDevelop project folder. Files here describe this project.
+# cache/ is rebuilt automatically and is specific to this machine.
+cache/
+# This file too: nothing here needs committing until a shared file is.
+.gitignore
+";
+
+/// What versions before #67 wrote, which listed itself as new in git.
+const OLD_GITIGNORE: &str = "\
 # ackyDevelop project folder. Files here describe this project.
 # cache/ is rebuilt automatically and is specific to this machine.
 cache/
 ";
 
-/// `root/.acky`, created (with its `.gitignore`) if missing.
+/// `root/.acky`, created (with its `.gitignore`) if missing. A .gitignore
+/// an earlier version wrote is brought up to date; an edited one is yours.
 pub fn ensure(root: &Path) -> io::Result<PathBuf> {
     let dir = root.join(DIR);
     fs::create_dir_all(&dir)?;
     let ignore = dir.join(".gitignore");
-    if !ignore.exists() {
-        fs::write(ignore, GITIGNORE)?;
+    let old = fs::read_to_string(&ignore).ok();
+    if old.is_none() || old.as_deref() == Some(OLD_GITIGNORE) {
+        write_atomic(&ignore, GITIGNORE)?;
     }
     Ok(dir)
 }
@@ -192,5 +205,53 @@ mod tests {
         write_atomic(&file, "a = 1\n").unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "a = 1\n");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What git lists as changed in `root`, relative to it.
+    fn changed(root: &Path) -> Vec<String> {
+        let top = root.canonicalize().unwrap();
+        let (changes, _) = crate::git::work::status_and_ignored(&top).unwrap();
+        changes
+            .iter()
+            .map(|c| c.path.strip_prefix(&top).unwrap().display().to_string())
+            .collect()
+    }
+
+    /// #67: opening a project mustn't give git something new to commit (the
+    /// tree lit .acky up, and Commit listed .acky/.gitignore).
+    #[test]
+    fn opening_a_project_leaves_git_with_nothing_new() {
+        let repo = crate::git::tests::repo("acky-clean");
+        let root = repo.path();
+        write_atomic(&cache_file(root, "session.toml").unwrap(), "a = 1\n").unwrap();
+        assert_eq!(changed(root), Vec::<String>::new());
+    }
+
+    /// A file meant to be shared still shows as new, to be committed.
+    #[test]
+    fn a_shared_file_in_the_project_folder_shows_as_new() {
+        let repo = crate::git::tests::repo("acky-shared");
+        let root = repo.path();
+        let dir = ensure(root).unwrap();
+        write_shared(&dir.join("plugins.toml"), "theme = \"x\"\n").unwrap();
+        assert_eq!(changed(root), [".acky/plugins.toml"]);
+    }
+
+    /// A project opened by an earlier version has the old .gitignore, which
+    /// listed itself as new: brought up to date, unless it was edited.
+    #[test]
+    fn the_old_gitignore_is_brought_up_to_date() {
+        let repo = crate::git::tests::repo("acky-old");
+        let root = repo.path();
+        fs::create_dir_all(root.join(DIR)).unwrap();
+        fs::write(
+            root.join(".acky/.gitignore"),
+            "# ackyDevelop project folder. Files here describe this project.\n\
+             # cache/ is rebuilt automatically and is specific to this machine.\n\
+             cache/\n",
+        )
+        .unwrap();
+        ensure(root).unwrap();
+        assert_eq!(changed(root), Vec::<String>::new());
     }
 }
