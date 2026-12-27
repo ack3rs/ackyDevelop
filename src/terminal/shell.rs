@@ -141,6 +141,8 @@ mod tests {
                     env: vec![
                         ("HOME".into(), at.clone()),
                         ("XDG_CONFIG_HOME".into(), format!("{at}/.config")),
+                        // One of the user's own, as ACKY_SITE might be (#54).
+                        ("ACKY_USERS_OWN".into(), "theirs".into()),
                     ],
                     cols: 100,
                     rows: 20,
@@ -198,11 +200,18 @@ mod tests {
         s.until("its folder", |s| {
             s.reported().and_then(|p| p.canonicalize().ok()) == Some(dir.clone())
         });
-        // The user's files ran, and nothing of ours is passed on. (Counted,
-        // not shown: a failure prints the screen.)
+        // The user's files ran, and nothing of ours is passed on: neither the
+        // names we set aside the user's values in, nor anything pointing at
+        // our scripts (ZDOTDIR, PROMPT_COMMAND, XDG_DATA_DIRS). Only ours:
+        // the user's own environment is theirs (#54). (Counted, not shown: a
+        // failure prints the screen.)
         s.run("echo rc-$MINE", "rc-yes");
-        let leaks = "^ACKY_|^PROMPT_COMMAND|^ZDOTDIR|^XDG_DATA_DIRS.*shell";
+        let scripts = super::folder().unwrap();
+        let ours = scripts.file_name().unwrap().to_str().unwrap();
+        let leaks = format!("^ACKY_ZDOTDIR=|^ACKY_XDG_DATA_DIRS=|{ours}");
         s.run(&format!("env | grep -cE '{leaks}'"), "0");
+        // The user's own ACKY_ variables reach the shell as they were.
+        s.run("echo own-$ACKY_USERS_OWN", "own-theirs");
         // Programs run with sudo know the terminal; its options are left alone.
         s.run("sudo vim", "kept-vim");
         s.run("sudo -v", "plain-v");
