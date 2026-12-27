@@ -33,6 +33,7 @@ Run without the final `-- .` to start on the Welcome screen. For the full featur
 Each release (`make release`) builds the macOS app for Apple silicon in GitHub Actions. Intel Macs aren't supported; Linux packages come later (the editor already builds on Linux from source). Releases come with SHA-256 checksums. Releases aren't notarised by Apple yet (that's switched on once Apple's agreements are sorted): see [GitHub Releases](https://github.com/ack3rs/ackyDevelop/releases), or install with Homebrew, which lets the app open:
 
 ```sh
+brew trust ack3rs/tap   # Homebrew asks you to trust a tap before installing from it
 brew install --cask ack3rs/tap/ackydevelop
 ```
 
