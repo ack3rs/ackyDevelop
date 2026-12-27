@@ -739,8 +739,12 @@ Ghostty's terminfo, `COLORTERM=truecolor`, `TERM_PROGRAM=ackyDevelop`.
 Each project gets a `.acky/` folder at its root, created on first need
 (`src/project_dir.rs`), like `.idea/` or `.vscode/`. Shared project files
 (`plugins.toml`) live directly in it; anything that can be rebuilt goes in
-`.acky/cache/`, which `.acky/.gitignore` (written once, never overwritten)
-keeps out of git. Writes are atomic (temp file + rename). Project scans
+`.acky/cache/`, which `.acky/.gitignore` keeps out of git. That file
+ignores itself too, so opening a project gives git nothing new; `.acky/`
+only shows up once it holds a shared file (#67). It's written once and
+never overwritten, except that the one earlier versions wrote (which
+didn't ignore itself) is brought up to date if unedited. Writes are atomic
+(temp file + rename). Project scans
 skip dot-folders, so `.acky/` is never indexed.
 
 **Keys never go in `.acky/`** (Ackers, 2026-12-14). API keys, tokens and
