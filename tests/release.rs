@@ -86,9 +86,42 @@ fn project(name: &str) -> (PathBuf, PathBuf) {
     (work, origin)
 }
 
-fn release(work: &Path, part: Option<&str>) -> Output {
-    let env: Vec<(&str, &str)> = part.map(|p| ("PART", p)).into_iter().collect();
+/// A stand-in for the GitHub CLI: `pr create` prints a URL; `pr merge`
+/// merges the release branch into origin's master (fast-forward, as GitHub's
+/// merge would leave the same files) and deletes it, unless REFUSE_MERGE.
+const FAKE_GH: &str = r#"#!/usr/bin/env bash
+set -euo pipefail
+case "$1 $2" in
+"pr create") echo "https://github.example/pull/1" ;;
+"pr merge")
+  [[ -z "${REFUSE_MERGE:-}" ]] || { echo "merging is blocked" >&2; exit 1; }
+  branch="$(git rev-parse --abbrev-ref HEAD)"
+  git push --quiet origin "$branch:master"
+  git push --quiet origin --delete "$branch"
+  ;;
+*) echo "fake gh: $*" >&2; exit 1 ;;
+esac
+"#;
+
+fn release_with(work: &Path, part: Option<&str>, refuse_merge: bool) -> Output {
+    let gh = work.parent().unwrap().join("gh");
+    if !gh.exists() {
+        std::fs::write(&gh, FAKE_GH).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut env: Vec<(&str, &str)> = vec![("RELEASE_GH", gh.to_str().unwrap())];
+    if let Some(p) = part {
+        env.push(("PART", p));
+    }
+    if refuse_merge {
+        env.push(("REFUSE_MERGE", "1"));
+    }
     run(work, "bash", &["scripts/release.sh"], &env)
+}
+
+fn release(work: &Path, part: Option<&str>) -> Output {
+    release_with(work, part, false)
 }
 
 fn version(work: &Path) -> (String, String) {
@@ -108,7 +141,7 @@ fn version(work: &Path) -> (String, String) {
 }
 
 #[test]
-fn a_release_bumps_the_version_tags_and_pushes() {
+fn a_release_goes_through_a_pull_request_then_tags() {
     let (work, origin) = project("bump");
     let out = release(&work, None);
     assert!(
@@ -125,6 +158,15 @@ fn a_release_bumps_the_version_tags_and_pushes() {
     assert!(tagged.contains("version = \"0.4.3\""));
     let pushed = ok(&origin, "git", &["log", "-1", "--format=%s", "master"]);
     assert_eq!(pushed.trim(), "Release v0.4.3");
+    // The tag is on master as merged; the release branch is gone.
+    let tagged_at = ok(&origin, "git", &["rev-list", "-n", "1", "v0.4.3"]);
+    let master = ok(&origin, "git", &["rev-parse", "master"]);
+    assert_eq!(tagged_at, master);
+    assert_eq!(ok(&origin, "git", &["branch", "--list", "release/*"]), "");
+    assert_eq!(
+        ok(&work, "git", &["branch", "--show-current"]).trim(),
+        "master"
+    );
 
     let out = release(&work, Some("minor"));
     assert!(
@@ -182,6 +224,26 @@ fn a_release_refuses_before_changing_anything() {
 }
 
 #[test]
+fn an_unmerged_release_is_never_tagged() {
+    let (work, origin) = project("unmerged");
+    let out = release_with(&work, None, true);
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("Merge it on GitHub"), "{said}");
+    assert_eq!(ok(&origin, "git", &["tag"]), "", "no tag without the merge");
+    let master = ok(&origin, "git", &["log", "-1", "--format=%s", "master"]);
+    assert_eq!(master.trim(), "0.4.2", "master untouched");
+    assert_eq!(
+        ok(&work, "git", &["branch", "--show-current"]).trim(),
+        "master"
+    );
+    // Its branch is still there, so running it again says so.
+    let out = release(&work, None);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("release/v0.4.3"));
+}
+
+#[test]
 fn building_never_releases() {
     // Only `make release` may bump, tag or push.
     let makefile = std::fs::read_to_string(Path::new(ROOT).join("Makefile")).unwrap();
@@ -210,17 +272,26 @@ const SUMS: &str = "\
 ";
 
 fn homebrew(kind: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("acky-brew-{}-{kind}", std::process::id()));
+    homebrew_with(kind, &[])
+}
+
+fn homebrew_with(kind: &str, extra: &[&str]) -> String {
+    let dir = std::env::temp_dir().join(format!(
+        "acky-brew-{}-{kind}{}",
+        std::process::id(),
+        extra.join("-")
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("SHA256SUMS"), SUMS).unwrap();
     let script = Path::new(ROOT).join("scripts/homebrew.sh");
     let sums = dir.join("SHA256SUMS");
-    let args = [
+    let mut args = vec![
         script.to_str().unwrap(),
         kind,
         "v1.2.3",
         sums.to_str().unwrap(),
     ];
+    args.extend_from_slice(extra);
     let text = ok(&dir, "bash", &args);
     let file = dir.join(format!("{kind}.rb"));
     std::fs::write(&file, &text).unwrap();
@@ -242,6 +313,21 @@ fn the_cask_installs_the_signed_app_on_apple_silicon_only() {
         "depends_on arch: :arm64",
         "app \"ackyDevelop.app\"",
         "~/Library/Application Support/ackyDevelop",
+    ] {
+        assert!(cask.contains(needed), "{needed}\n{cask}");
+    }
+}
+
+#[test]
+fn an_unsigned_cask_lets_the_app_open() {
+    // Signed: Gatekeeper is happy, so the quarantine flag stays.
+    assert!(!homebrew("cask").contains("quarantine"));
+    let cask = homebrew_with("cask", &["unsigned"]);
+    for needed in [
+        "postflight do",
+        "\"-dr\", \"com.apple.quarantine\", \"#{appdir}/ackyDevelop.app\"",
+        "caveats",
+        "app \"ackyDevelop.app\"",
     ] {
         assert!(cask.contains(needed), "{needed}\n{cask}");
     }
