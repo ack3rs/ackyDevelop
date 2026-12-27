@@ -283,8 +283,9 @@ right-hand strip.
 
 ### Platforms and installing
 
-- macOS on Apple silicon (not Intel Macs), signed and notarised by Apple 🔜 #7
-- Homebrew Cask 🔜 #7
+- macOS on Apple silicon (not Intel Macs); signed and notarised by Apple 🔜 #7 (not notarised
+  for now)
+- Homebrew Cask: `brew install --cask ack3rs/tap/ackydevelop`
 - Linux packages on x86_64 and arm64, later
 - No Windows version
 - Uses tools you install yourself: git; gopls (Go errors and definitions);
