@@ -190,6 +190,26 @@ Every page of Settings has the same layout:
 - **Title:** "Settings › Page" in bold. While searching, "Settings › “words”".
 - **Sections,** as in principles 2 to 5. A page with one section doesn't name it.
 
+#### Settings cards (signed off 2026-12-27, do not change)
+
+Ackers signed off Settings › GitHub's look on 2026-12-27 as the style for every page of
+Settings, now and in future. A new page, setting or section uses it as it is; it isn't
+restyled to suit one page. The numbers are locked by `card_style_is_locked` in
+`src/panels/settings_window/suggestions.rs`.
+
+- **Card:** the group shade, 10 corners, no outline, 18 in from each side.
+- **Row:** 12 above and below. The name at full brightness, its help in the help shade
+  under it. The control flush right, centred on the words, 24 clear of them. A hairline
+  between rows, none above the first.
+- **On or off:** the 40 × 22 switch, never a tick box.
+- **Under a switch:** set in 22 and greyed out while it's off.
+- **Caption:** a section's name above its card in dim, small capitals, letters spaced 1.
+- **Wide content** (a list, a notice): across the card under the row's words
+  (`row_below`), never squeezed into the control column.
+- **How:** `check`, `check_when`, `row` and `row_below` in `groups()`; a page drawn by
+  hand uses `card`, `caption`, `Rows` and `toggle`, as Settings › GitHub does. The Plugin
+  Editor (Settings › Plugins) keeps its own layout.
+
 ### Settings › Appearance
 
 [Screenshot](screenshots/settings-appearance.png). The theme card contains management actions, file help, warnings and a live Go preview. The Colours card groups Interface and Code and status swatches with hex values and visible help. Reset to Default offers Undo. The Fonts card uses a wide description column, aligned font dropdowns and size steppers, and samples to the right of a divider. Its rows stack on narrow screens. The Spacing card shows the chosen values alongside live samples. The page scrolls vertically.
