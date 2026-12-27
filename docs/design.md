@@ -36,10 +36,8 @@ go from 0 (the theme's text colour) to 1 (its background).
 | `control_height` | 26 | Buttons, dropdowns and fields |
 | `control_fill` | 0.89 | Button and dropdown background |
 | `control_hover` | 0.83 | The same under the pointer |
-| `control_edge` | 0.7 | Outline of dropdowns, tick boxes and fields |
+| `control_edge` | 0.7 | Outline of dropdowns and fields |
 | `control_radius` | 7 | Their corners: rounded, as on the Projects page design |
-| `check_size` | 14 | Tick boxes |
-| `check_radius` | 3 | Their corners: square enough not to look like radio buttons |
 
 ### Pages of settings
 
@@ -51,10 +49,6 @@ go from 0 (the theme's text colour) to 1 (its background).
 | `page_margin` | 24 | Space each side of a page |
 | `title_gap` | 14 | Under the page's title |
 | `section_gap` | 16 | Above a section's name |
-| `section_indent` | 20 | Rows, from the section's name |
-| `row_gap` | 14 | Between one setting and the next |
-| `help_gap` | 4 | Between a setting and its help |
-| `help_width` | 480 | Help wraps at this |
 | `label_gap` | 10 | Between a label and its control |
 | `about_logo` | 96 | The logo on About |
 
@@ -87,17 +81,20 @@ go from 0 (the theme's text colour) to 1 (its background).
    | Help | The sentence under a setting. The darkest |
 
    Code and the terminal keep the theme's full text colour.
-2. **Space groups things, not boxes.** A section is a dim name with a thin line to the
-   right edge, and its rows set in beneath it. No box round them and no line between
-   them. A box is for something that interrupts (a warning, a question) or a thing you
-   can add and delete (a plugin).
-3. **Controls sit beside their label.** "Label:" then the control, lined up down the
-   section. Help goes underneath, never to the side.
-4. **On or off is a tick box,** with its label to the right. Clicking the label works.
-5. **Buttons are filled and have no outline.** Dropdowns, fields and tick boxes have one,
-   because they hold a value.
+2. **Settings sit in cards.** A section is a rounded card a shade lighter than the page,
+   with no outline, and a thin line between its rows. A section's name is a dim caption
+   in small, spaced capitals above its card. Settings that need another one on are set in
+   under it and greyed out while it's off.
+3. **Words on the left, the control on the right.** A row's name, with its help
+   underneath, never to the side; its control flush with the card's right edge, centred
+   on the words.
+4. **On or off is a switch,** at the right of its row, the knob sliding right and filling
+   with the accent when on.
+5. **Buttons are filled and have no outline.** Dropdowns and fields have one, because
+   they hold a value.
 6. **The accent colour means selected or on:** a selected row or tab is filled with a
-   tint of it, and a tick is drawn in it. Nothing is accent-coloured for decoration.
+   tint of it, and a switch that's on is filled with it. Nothing is accent-coloured for
+   decoration.
 7. **One shade for content, a darker one for the frame.** Panels touch, with a thin
    line between them. Only the block's outer corners are round.
 8. **Icons for what's always there,** with a tooltip. Words for everything else.
@@ -199,7 +196,7 @@ Every page of Settings has the same layout:
 
 ### Settings › Editor
 
-`settings-editor.png`. Line height and tab width, then tick boxes.
+`settings-editor.png`. Line height and tab width, then switches.
 
 ### Settings › Terminal
 
@@ -246,15 +243,17 @@ ackyDevelop keeps no tokens of its own, with Check again.
 
 ### Settings › About
 
-`settings-about.png`. The app icon with the name in bold and the version in dim beside it.
+`settings-about.png`. A card with the app icon, the name and the version in dim beside it.
 Then where settings and keys are kept. Then every open-source project built in, one line
 each: its name, which opens its page, and its licence in the second column.
 
 ## Adding to it
 
-- **A setting:** `check(…)` for on or off, `row(…)` for anything else, in `groups()` in
-  `src/panels/settings_window.rs`. The layout follows from that.
-- **A title, or help:** `theme::title`, `theme::help`. **A section:** `widgets::section`.
+- **A setting:** `check(…)` for on or off (a switch), `check_when(…)` for one that needs
+  the setting above it on, `row(…)` for anything else, in `groups()` in
+  `src/panels/settings_window.rs`. The card follows from that.
+- **A page drawn by hand:** `card`, `caption`, `Rows` and `toggle` from
+  `src/panels/settings_window/suggestions.rs`, as Settings › GitHub does.
 - **A number:** a row in a table above and a line in `src/design.rs`. A test checks that
   the two match.
 - **A page:** a section here, and a picture in `tests/gallery.rs`.

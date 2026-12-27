@@ -616,6 +616,26 @@ impl<'h> Rows<'h> {
         self.indent = by;
     }
 
+    /// A row across the whole card, with no name column: a notice, a list.
+    pub(super) fn block(&mut self, ui: &mut Ui, label: &str, draw: impl FnOnce(&mut Ui)) {
+        self.hairline(ui);
+        super::flash_row(ui, label, self.highlight, |ui| {
+            ui.add_space(12.0);
+            draw(ui);
+            ui.add_space(12.0);
+        });
+    }
+
+    fn hairline(&mut self, ui: &mut Ui) {
+        if !self.first {
+            let x = ui.max_rect().x_range();
+            let y = ui.cursor().top();
+            ui.painter()
+                .hline(x, y, Stroke::new(1.0, theme::c().hairline));
+        }
+        self.first = false;
+    }
+
     /// One setting: its name and help on the left, the control (in a
     /// `width`-wide column) on the right, centred on the words.
     pub(super) fn row(
@@ -626,13 +646,7 @@ impl<'h> Rows<'h> {
         width: f32,
         control: impl FnOnce(&mut Ui),
     ) {
-        if !self.first {
-            let x = ui.max_rect().x_range();
-            let y = ui.cursor().top();
-            ui.painter()
-                .hline(x, y, Stroke::new(1.0, theme::c().hairline));
-        }
-        self.first = false;
+        self.hairline(ui);
         let help = help.into();
         super::flash_row(ui, label, self.highlight, |ui| {
             ui.add_space(12.0);
@@ -674,6 +688,33 @@ impl<'h> Rows<'h> {
             });
             ui.add_space(12.0);
         });
+    }
+}
+
+/// The width last measured for the control keyed `id`, for its row's
+/// control column; `fallback` before it has been drawn.
+pub(super) fn measured(ui: &Ui, id: egui::Id, fallback: f32) -> f32 {
+    ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(fallback)
+}
+
+/// Draws `add` left to right, its right edge on the row's right edge.
+/// Its width is measured on the first frame (drawn unseen) and kept under
+/// `id`, so controls of any width line up on the right as the switches do.
+pub(super) fn flush_right(ui: &mut Ui, id: egui::Id, add: impl FnOnce(&mut Ui)) {
+    let known = ui.data(|d| d.get_temp::<f32>(id));
+    let area = ui.available_rect_before_wrap();
+    let width = known.unwrap_or(area.width()).min(area.width());
+    let rect = egui::Rect::from_min_max(egui::pos2(area.right() - width, area.top()), area.max);
+    let mut builder = egui::UiBuilder::new()
+        .max_rect(rect)
+        .layout(Layout::left_to_right(Align::Center));
+    if known.is_none() {
+        builder = builder.sizing_pass().invisible();
+    }
+    let used = ui.scope_builder(builder, add).response.rect.width();
+    if known.is_none_or(|w| (w - used).abs() > 0.5) {
+        ui.data_mut(|d| d.insert_temp(id, used));
+        ui.ctx().request_repaint();
     }
 }
 
