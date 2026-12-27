@@ -1209,25 +1209,28 @@ fn command_f_in_the_terminal_searches_its_scrollback() {
         h.ws().terminal.has_focus(&ctx),
         "the bar's field counts as the terminal, so ⌘G and ⌘W stay there"
     );
-    // Something to find: the shell prints it.
-    h.ws().terminal.tabs[0]
-        .session
-        .as_mut()
-        .unwrap()
-        .write(b"echo found-$((40+2))\r");
-    let count = |h: &mut Harness| {
-        h.ws().terminal.tabs[0]
-            .session
-            .as_ref()
-            .unwrap()
-            .find_count()
-    };
+    // Something to find: the shell prints it. Typed only at the prompt:
+    // zsh throws away what arrives just before it reads its line, as the
+    // shell tests found (#47).
+    fn session(h: &mut Harness) -> &mut crate::terminal::session::Session {
+        h.ws().terminal.tabs[0].session.as_mut().unwrap()
+    }
+    h.until("the shell's prompt", |h| session(h).at_prompt());
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    session(&mut h).write(b"echo found-$((40+2))\r");
     h.type_text("found-42");
     let start = std::time::Instant::now();
-    while count(&mut h).0 == 0 && start.elapsed() < std::time::Duration::from_secs(5) {
+    while session(&mut h).find_count().0 == 0 {
+        // On a failure, what the shell showed says why.
+        let screen = session(&mut h).screen_lines();
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(15),
+            "found-42 never came: {screen:#?}"
+        );
         std::thread::sleep(std::time::Duration::from_millis(20));
         h.frame(vec![]);
     }
+    let count = |h: &mut Harness| session(h).find_count();
     assert_eq!(
         count(&mut h).0,
         1,
@@ -3205,8 +3208,30 @@ fn checking_out_from_the_popup_reloads_clean_tabs_and_guards_edited_ones() {
 /// The branch popup, open on `branch_project`'s branches.
 fn open_branch_popup(h: &mut Harness) {
     h.app.handle(&h.ctx.clone(), Action::Branches(None));
-    h.until("the branch list", |h| h.ws().git.branches().is_some());
-    h.settle();
+    wait_for_branch_rows(h);
+}
+
+/// Until the opened branch popup shows its branches: drawn, not only
+/// listed. A new popup is measured, unseen, for a frame, so how many frames
+/// that takes depends on when the list came in (#47).
+fn wait_for_branch_rows(h: &mut Harness) {
+    h.until("the branches on screen", |h| h.button("main").is_some());
+}
+
+/// #47: when git lists the branches before the popup's first frame, the
+/// rows are drawn a frame later than when the list comes in after it, so
+/// a fixed number of frames was sometimes one short ("no feat/x").
+#[test]
+fn the_branch_rows_are_on_screen_however_quickly_git_answers() {
+    let mut h = branch_project("br-quick-git");
+    h.app.handle(&h.ctx.clone(), Action::Branches(None));
+    let start = std::time::Instant::now();
+    while h.ws().git.branches().is_none() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(30));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    wait_for_branch_rows(&mut h);
+    assert!(h.button("feat/x").is_some(), "feat/x is drawn");
 }
 
 #[test]
