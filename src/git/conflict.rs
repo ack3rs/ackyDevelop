@@ -208,7 +208,8 @@ pub fn conflicted(top: &Path) -> Vec<PathBuf> {
 
 /// Save the resolved text and mark the file resolved.
 pub fn resolve(top: &Path, path: &Path, content: &str) -> Result<(), String> {
-    std::fs::write(path, content).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    crate::safe_write::replace(path, content.as_bytes(), crate::safe_write::Access::Keep)
+        .map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
     let rel = path
         .strip_prefix(top)
         .map_err(|_| "The file is outside the repository".to_owned())?;

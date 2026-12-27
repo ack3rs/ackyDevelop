@@ -533,7 +533,7 @@ impl Doc {
         let path = path
             .or_else(|| self.path.clone())
             .ok_or(SaveError::NoPath)?;
-        fs::write(&path, &self.text)
+        crate::safe_write::replace(&path, self.text.as_bytes(), crate::safe_write::Access::Keep)
             .map_err(|e| SaveError::Io(format!("Could not save {}: {e}", path.display())))?;
         self.saved = self.text.clone();
         self.core.mark_saved();
@@ -2207,6 +2207,31 @@ mod tests {
         assert_eq!(state.docs[0].external, None);
         assert!(!state.check_disk(), "nothing new the second time");
         fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    /// #39: saving replaces the file whole, so a crash part-way can't leave
+    /// it empty. Something that opened it before the save still reads the
+    /// old text, which writing into the file would change under it.
+    #[test]
+    fn saving_replaces_the_file_whole_instead_of_writing_into_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("main.go");
+        fs::write(&file, "package main\n").unwrap();
+        let mut reader = fs::File::open(&file).unwrap();
+
+        let mut state = EditorState::default();
+        state.open(&file);
+        state.docs[0].text.push_str("func main() {}\n");
+        assert_eq!(state.save_active(), None);
+
+        let mut seen = String::new();
+        std::io::Read::read_to_string(&mut reader, &mut seen).unwrap();
+        assert_eq!(seen, "package main\n");
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "package main\nfunc main() {}\n"
+        );
+        assert!(!state.any_dirty());
     }
 
     #[test]
