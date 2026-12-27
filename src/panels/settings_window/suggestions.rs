@@ -536,6 +536,20 @@ pub(super) const HELP_SIZE: f32 = -1.0;
 /// The space between a row's words and its control.
 const ROW_GAP: f32 = 24.0;
 
+// The Settings card style, signed off 2026-12-27 and locked by
+// `card_style_is_locked`: every Settings page draws its rows with these.
+// See docs/design.md, "Settings cards".
+/// A card's corners.
+pub(super) const CARD_RADIUS: u8 = 10;
+/// Inside a card of rows: across, down.
+pub(super) const CARD_MARGIN: (i8, i8) = (18, 6);
+/// Above and below each row's words.
+pub(super) const ROW_PAD: f32 = 12.0;
+/// The on/off switch.
+pub(super) const SWITCH: egui::Vec2 = vec2(40.0, 22.0);
+/// Between the letters of a caption.
+pub(super) const CAPTION_SPACING: f32 = 1.0;
+
 /// The page's text: the interface font, `delta` points from its size.
 pub(super) fn text_font(delta: f32) -> FontId {
     theme::interface_font(delta)
@@ -564,7 +578,7 @@ pub(super) fn help_rich(text: &str) -> RichText {
 pub(super) fn caption_job(text: &str, colour: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
     let mut format = TextFormat::simple(text_font(HELP_SIZE), colour);
-    format.extra_letter_spacing = 1.0;
+    format.extra_letter_spacing = CAPTION_SPACING;
     job.append(text, 0.0, format);
     job
 }
@@ -580,11 +594,11 @@ pub(super) fn card<R>(ui: &mut Ui, list: bool, add: impl FnOnce(&mut Ui) -> R) -
     let margin = if list {
         Margin::same(8)
     } else {
-        Margin::symmetric(18, 6)
+        Margin::symmetric(CARD_MARGIN.0, CARD_MARGIN.1)
     };
     Frame::new()
         .fill(theme::c().group_bg)
-        .corner_radius(10)
+        .corner_radius(CARD_RADIUS)
         .inner_margin(margin)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -620,9 +634,9 @@ impl<'h> Rows<'h> {
     pub(super) fn block(&mut self, ui: &mut Ui, label: &str, draw: impl FnOnce(&mut Ui)) {
         self.hairline(ui);
         super::flash_row(ui, label, self.highlight, |ui| {
-            ui.add_space(12.0);
+            ui.add_space(ROW_PAD);
             draw(ui);
-            ui.add_space(12.0);
+            ui.add_space(ROW_PAD);
         });
     }
 
@@ -649,7 +663,7 @@ impl<'h> Rows<'h> {
         self.hairline(ui);
         let help = help.into();
         super::flash_row(ui, label, self.highlight, |ui| {
-            ui.add_space(12.0);
+            ui.add_space(ROW_PAD);
             let indent = self.indent;
             let full = ui.available_width() - indent;
             let words = (full - width - ROW_GAP).max(140.0);
@@ -686,7 +700,7 @@ impl<'h> Rows<'h> {
                     },
                 );
             });
-            ui.add_space(12.0);
+            ui.add_space(ROW_PAD);
         });
     }
 }
@@ -753,7 +767,7 @@ pub(super) fn button(ui: &mut Ui, text: &str) -> egui::Response {
 /// The design's on/off switch: 40×22, the knob sliding right.
 pub(super) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response {
     let c = theme::c();
-    let (rect, mut response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(SWITCH, Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
@@ -762,11 +776,12 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response 
     let painter = ui.painter();
     painter.rect_filled(
         rect,
-        CornerRadius::same(11),
+        CornerRadius::same((SWITCH.y / 2.0) as u8),
         c.control.lerp_to_gamma(c.accent, t),
     );
-    let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
-    painter.circle_filled(egui::pos2(x, rect.center().y), 9.0, c.text);
+    let r = SWITCH.y / 2.0;
+    let x = egui::lerp(rect.left() + r..=rect.right() - r, t);
+    painter.circle_filled(egui::pos2(x, rect.center().y), r - 2.0, c.text);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, label));
     response
 }
@@ -1877,4 +1892,25 @@ fn apple_status(ui: &mut Ui) {
         None => ui.label(RichText::new("● Ready · on this Mac").color(c.green)),
         Some(fix) => ui.label(RichText::new(format!("● {fix}")).color(c.orange)),
     };
+}
+
+#[cfg(test)]
+mod card_style_tests {
+    use super::*;
+
+    /// Settings › GitHub's look, signed off on 2026-12-27 for every
+    /// Settings page. Don't change these to make a page fit: change the
+    /// page. See docs/design.md, "Settings cards".
+    #[test]
+    fn card_style_is_locked() {
+        assert_eq!(CARD_RADIUS, 10);
+        assert_eq!(CARD_MARGIN, (18, 6));
+        assert_eq!(ROW_PAD, 12.0);
+        assert_eq!(ROW_GAP, 24.0);
+        assert_eq!(SWITCH, vec2(40.0, 22.0));
+        assert_eq!(CAPTION_SPACING, 1.0);
+        assert_eq!(LABEL_SIZE, 1.0);
+        assert_eq!(HELP_SIZE, -1.0);
+        assert_eq!(super::super::github::SUB_INDENT, 22.0);
+    }
 }
