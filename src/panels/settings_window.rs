@@ -529,6 +529,8 @@ enum Control<'a> {
     Colour(&'a mut Color32, Color32),
     /// A line across the group, without a label: where code goes.
     Banner(String),
+    /// Too wide to sit beside the words: drawn across the card under them.
+    Below(Box<dyn FnOnce(&mut Ui) + 'a>),
 }
 
 impl Row<'_> {
@@ -555,6 +557,19 @@ fn check<'a>(label: &'static str, help: &'static str, on: &'a mut bool) -> Row<'
     }
 }
 
+/// A setting whose content goes under its words, across the card.
+fn row_below<'a>(
+    label: &'static str,
+    help: &'static str,
+    content: impl FnOnce(&mut Ui) + 'a,
+) -> Row<'a> {
+    Row {
+        label,
+        help,
+        control: Control::Below(Box::new(content)),
+    }
+}
+
 /// A tick box under another setting, usable only while that one is on.
 fn check_when<'a>(
     label: &'static str,
@@ -575,81 +590,78 @@ struct Group<'a> {
     rows: Vec<Row<'a>>,
 }
 
-/// What's under a section's name, set in from it.
-fn indented<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        ui.add_space(design::SECTION_INDENT);
-        ui.vertical(|ui| {
-            *ui.spacing_mut() = ui.ctx().global_style().spacing.clone();
-            add(ui)
-        })
-        .inner
-    })
-    .inner
-}
-
-/// Help under a setting, wrapped to a comfortable width.
-fn help(ui: &mut Ui, text: &str) {
-    ui.scope(|ui| {
-        ui.set_max_width(ui.available_width().min(design::HELP_WIDTH));
-        ui.label(theme::help(text));
-    });
-}
-
+/// A group as a card, as Settings › GitHub was drawn: each row's name and
+/// help on the left, its control flush right, a hairline between rows, and
+/// settings that need another one on set in under it.
 fn draw_group(ui: &mut Ui, group: Group, highlight: &mut Option<Highlight>) {
+    use suggestions::{Rows, caption, card, flush_right, help_rich, measured, toggle};
     if group.pane == Pane::Appearance {
         appearance::search_group(ui, group, highlight);
         return;
     }
-    if let Some(title) = group.title {
-        widgets::section(ui, title);
-        ui.add_space(design::ROW_GAP - 4.0);
+    match group.title {
+        Some(title) => caption(ui, &title.to_uppercase()),
+        // Space from whatever is above, unless this is the first thing.
+        None if ui.min_rect().height() > 1.0 => ui.add_space(SECTION_SPACE),
+        None => {}
     }
-    // Controls line up after the longest label.
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let width = |ui: &Ui, label: &str| {
-        let text = format!("{label}:");
-        let colour = theme::c().label;
-        let galley = ui.painter().layout_no_wrap(text, font.clone(), colour);
-        galley.size().x
-    };
-    let others = group.rows.iter().filter(|r| {
-        !matches!(
-            r.control,
-            Control::Check(_) | Control::CheckWhen(..) | Control::Banner(_)
-        )
-    });
-    let labels = others.map(|r| width(ui, r.label)).fold(0.0, f32::max);
-    indented(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 0.0;
-        for (i, row) in group.rows.into_iter().enumerate() {
-            if i > 0 {
-                ui.add_space(design::ROW_GAP);
-            }
-            flash_row(ui, row.label, highlight, |ui| {
-                match row.control {
-                    Control::Check(on) => {
-                        widgets::check(ui, on, row.label);
-                    }
-                    Control::CheckWhen(on, enabled) => {
-                        ui.add_enabled_ui(enabled, |ui| widgets::check(ui, on, row.label));
-                    }
-                    Control::Other(add) => {
-                        ui.horizontal(|ui| {
-                            ui.set_min_height(design::CONTROL_HEIGHT);
-                            let left = ui.cursor().left();
-                            ui.label(format!("{}:", row.label));
-                            let used = ui.cursor().left() - left - ui.spacing().item_spacing.x;
-                            ui.add_space(
-                                labels - used + design::LABEL_GAP - ui.spacing().item_spacing.x,
-                            );
+    let pane = group.pane.title();
+    card(ui, false, |ui| {
+        let mut rows = Rows::new(highlight);
+        for row in group.rows {
+            let label = row.label;
+            let help = help_rich(row.help);
+            rows.indent(0.0);
+            match row.control {
+                Control::Check(on) => {
+                    rows.row(ui, label, help, TOGGLE_WIDTH, |ui| {
+                        toggle(ui, on, label);
+                    });
+                }
+                Control::CheckWhen(on, enabled) => {
+                    rows.indent(github::SUB_INDENT);
+                    ui.add_enabled_ui(enabled, |ui| {
+                        rows.row(ui, label, help, TOGGLE_WIDTH, |ui| {
+                            toggle(ui, on, label);
+                        });
+                    });
+                }
+                Control::Other(add) => {
+                    let id = egui::Id::unique(("settings_control", pane, label));
+                    let most = (ui.available_width() * 0.55).max(TOGGLE_WIDTH);
+                    let width = measured(ui, id, 220.0).clamp(TOGGLE_WIDTH, most);
+                    rows.row(ui, label, help, width, |ui| {
+                        flush_right(ui, id, |ui| {
                             widgets::outlined(ui);
+                            suggestions::field_style(ui);
                             add(ui);
                         });
-                    }
-                    Control::Banner(text) => {
+                    });
+                }
+                Control::Colour(colour, default) => {
+                    rows.row(ui, label, help, 120.0, |ui| {
+                        ui.label(widgets::dim(appearance::hex(*colour)));
+                        appearance::swatch(ui, label, colour, default);
+                    });
+                }
+                Control::Below(add) => {
+                    rows.block(ui, label, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(label)
+                                    .font(suggestions::text_font(suggestions::LABEL_SIZE))
+                                    .color(theme::c().text),
+                            )
+                            .selectable(false),
+                        );
+                        suggestions::help_text(ui, help);
+                        ui.add_space(6.0);
+                        add(ui);
+                    });
+                }
+                Control::Banner(text) => {
+                    rows.block(ui, label, |ui| {
                         let c = theme::c();
                         Frame::new()
                             .fill(c.orange.gamma_multiply(0.12))
@@ -661,24 +673,17 @@ fn draw_group(ui: &mut Ui, group: Group, highlight: &mut Option<Highlight>) {
                                     ui.label(RichText::new(text).color(c.orange));
                                 });
                             });
-                    }
-                    Control::Colour(colour, default) => {
-                        ui.horizontal(|ui| {
-                            ui.label(row.label);
-                            appearance::swatch(ui, row.label, colour, default);
-                            ui.label(widgets::dim(appearance::hex(*colour)));
-                        });
-                    }
+                    });
                 }
-                if !row.help.is_empty() {
-                    ui.add_space(design::HELP_GAP);
-                    help(ui, row.help);
-                }
-            });
+            }
         }
     });
-    ui.add_space(design::SECTION_GAP);
 }
+
+/// The switch column of a card row.
+const TOGGLE_WIDTH: f32 = 40.0;
+/// Between cards with no caption over them.
+const SECTION_SPACE: f32 = 18.0;
 
 fn flash_row(
     ui: &mut Ui,
@@ -954,15 +959,19 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
             pane: Pane::About,
             title: Some("Never sent to AI"),
             rows: vec![
-                row(
+                row_below(
                     "Always kept back",
                     "Files never given to an AI provider or an MCP client, whatever else is \
                      set: env files, keys, credentials and Terraform state. In other files, \
                      lines that look like secrets are hidden before code is sent",
                     |ui: &mut Ui| {
                         ui.add(
-                            egui::Label::new(widgets::dim(crate::suggestions::NEVER_SEND.join("  ")))
-                                .wrap(),
+                            egui::Label::new(
+                                RichText::new(crate::suggestions::NEVER_SEND.join("  "))
+                                    .monospace()
+                                    .color(theme::c().text_dim),
+                            )
+                            .wrap(),
                         );
                     },
                 ),
@@ -1042,41 +1051,59 @@ fn github_group(github: &mut crate::settings::GitHub) -> Group<'_> {
     }
 }
 
-/// The logo, name and version at the top of About (#72).
+/// The logo, name and version at the top of About (#72), in a card.
 fn about_header(ui: &mut Ui, state: &mut SettingsUi) {
+    use suggestions::{LABEL_SIZE, card, help_rich, text_font};
     let logo = state
         .logo
         .get_or_insert_with(|| crate::icon::app_texture(ui.ctx()));
     let side = design::ABOUT_LOGO;
-    ui.horizontal(|ui| {
-        ui.add(egui::Image::new((logo.id(), vec2(side, side))).alt_text("ackyDevelop logo"));
-        ui.add_space(design::LABEL_GAP);
-        ui.vertical(|ui| {
-            let text = ui.text_style_height(&egui::TextStyle::Heading)
-                + ui.spacing().item_spacing.y
-                + ui.text_style_height(&egui::TextStyle::Body);
-            ui.add_space((side - text) / 2.0);
-            ui.label(theme::title("ackyDevelop"));
-            ui.label(widgets::dim(concat!("Version ", env!("CARGO_PKG_VERSION"))));
+    card(ui, false, |ui| {
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            ui.add(egui::Image::new((logo.id(), vec2(side, side))).alt_text("ackyDevelop logo"));
+            ui.add_space(design::LABEL_GAP);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                let text = ui.text_style_height(&egui::TextStyle::Heading)
+                    + 4.0
+                    + ui.text_style_height(&egui::TextStyle::Body);
+                ui.add_space(((side - text) / 2.0).max(0.0));
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("ackyDevelop")
+                            .font(text_font(LABEL_SIZE + 4.0))
+                            .color(theme::c().text),
+                    )
+                    .selectable(false),
+                );
+                ui.add(egui::Label::new(help_rich(concat!(
+                    "Version ",
+                    env!("CARGO_PKG_VERSION")
+                ))));
+            });
         });
+        ui.add_space(14.0);
     });
-    ui.add_space(design::SECTION_GAP);
 }
 
 /// Every open-source project built in, with its licence (#73). A name
 /// opens the project's page.
 fn acknowledgements(ui: &mut Ui, requests: &mut Vec<Request>) {
+    use suggestions::{caption, card, help_rich, help_text};
     static ALL: std::sync::LazyLock<Vec<crate::acknowledgements::Project>> =
         std::sync::LazyLock::new(crate::acknowledgements::all);
-    widgets::section(ui, "Open source");
-    ui.add_space(design::HELP_GAP);
-    indented(ui, |ui| {
-        help(
+    caption(ui, "OPEN SOURCE");
+    card(ui, false, |ui| {
+        ui.add_space(12.0);
+        help_text(
             ui,
-            "ackyDevelop is built with these projects. Thank you to everyone who works on them. \
-             Click a name to open its page.",
+            help_rich(
+                "ackyDevelop is built with these projects. Thank you to everyone who works on \
+                 them. Click a name to open its page.",
+            ),
         );
-        ui.add_space(design::HELP_GAP);
+        ui.add_space(8.0);
         let column = ui.available_width() * 0.5;
         for project in ALL.iter() {
             let size = vec2(ui.available_width(), design::CONTROL_HEIGHT);
@@ -1116,11 +1143,15 @@ fn acknowledgements(ui: &mut Ui, requests: &mut Vec<Request>) {
                     .on_hover_text(project.licence);
             });
         }
+        ui.add_space(12.0);
     });
+    ui.add_space(24.0);
 }
 
-/// How to connect a client to the MCP server (#34), under its switch.
+/// How to connect a client to the MCP server (#34), under its switch: a
+/// captioned card for each way in.
 fn mcp_connect(ui: &mut Ui, state: &mut SettingsUi, mcp: &mut crate::settings::Mcp) {
+    use suggestions::{button, caption, card, field_style, help_rich, help_text};
     let copy = |ui: &mut Ui, text: &str, what: &str| {
         let button = ui
             .button(icon::COPY)
@@ -1134,21 +1165,30 @@ fn mcp_connect(ui: &mut Ui, state: &mut SettingsUi, mcp: &mut crate::settings::M
     };
     let line = |ui: &mut Ui, text: &str, what: &str| {
         ui.horizontal(|ui| {
+            field_style(ui);
             copy(ui, text, what);
             ui.add(egui::Label::new(RichText::new(text).monospace()).wrap());
         });
     };
-    let Some(http) = state.mcp.clone() else {
-        indented(ui, |ui| {
-            help(ui, "Turn it on to see how to connect a client.")
+    let help = |ui: &mut Ui, text: &str| help_text(ui, help_rich(text));
+    // The words of a card, with room above and below.
+    let body = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
+        card(ui, false, |ui| {
+            ui.add_space(12.0);
+            ui.spacing_mut().item_spacing.y = 8.0;
+            add(ui);
+            ui.add_space(12.0);
         });
+    };
+    let Some(http) = state.mcp.clone() else {
+        ui.add_space(12.0);
+        help(ui, "Turn it on to see how to connect a client.");
         return;
     };
     let app = std::env::current_exe().unwrap_or_else(|_| "ackydevelop".into());
     let command = format!("\"{}\" --mcp", app.display());
-    widgets::section(ui, "Connect with a command");
-    ui.add_space(design::HELP_GAP);
-    indented(ui, |ui| {
+    caption(ui, "CONNECT WITH A COMMAND");
+    body(ui, &mut |ui| {
         help(
             ui,
             "For clients that start a command. This adds it to Claude Code:",
@@ -1161,11 +1201,9 @@ fn mcp_connect(ui: &mut Ui, state: &mut SettingsUi, mcp: &mut crate::settings::M
         help(ui, "For any other client, the command on its own:");
         line(ui, &command, "command");
     });
-    ui.add_space(design::SECTION_GAP);
-    widgets::section(ui, "Connect with a URL");
-    ui.add_space(design::HELP_GAP);
-    indented(ui, |ui| {
-        match http {
+    caption(ui, "CONNECT WITH A URL");
+    body(ui, &mut |ui| {
+        match &http {
             Ok(at) => {
                 help(ui, "Send the token as: Authorization: Bearer <token>");
                 let project = match &state.mcp_project {
@@ -1177,6 +1215,7 @@ fn mcp_connect(ui: &mut Ui, state: &mut SettingsUi, mcp: &mut crate::settings::M
                     help(ui, "Put the project's folder name after ?project=");
                 }
                 ui.horizontal(|ui| {
+                    field_style(ui);
                     copy(ui, &mcp.token, "token");
                     let shown = if state.show_token {
                         mcp.token.clone()
@@ -1185,10 +1224,10 @@ fn mcp_connect(ui: &mut Ui, state: &mut SettingsUi, mcp: &mut crate::settings::M
                     };
                     ui.label(RichText::new(shown).monospace());
                     let show = if state.show_token { "Hide" } else { "Show" };
-                    if ui.button(show).clicked() {
+                    if button(ui, show).clicked() {
                         state.show_token = !state.show_token;
                     }
-                    let new = ui.button("New token");
+                    let new = button(ui, "New token");
                     if new
                         .on_hover_text("Clients with the old one can't connect any more")
                         .clicked()
@@ -1199,7 +1238,7 @@ fn mcp_connect(ui: &mut Ui, state: &mut SettingsUi, mcp: &mut crate::settings::M
                 });
             }
             Err(why) => {
-                ui.label(RichText::new(why).color(theme::c().orange));
+                ui.label(RichText::new(why.as_str()).color(theme::c().orange));
             }
         }
         help(
@@ -1210,17 +1249,17 @@ fn mcp_connect(ui: &mut Ui, state: &mut SettingsUi, mcp: &mut crate::settings::M
             ),
         );
     });
-    ui.add_space(design::SECTION_GAP);
-    widgets::section(ui, "What a client sees");
-    ui.add_space(design::HELP_GAP);
-    indented(ui, |ui| {
+    caption(ui, "WHAT A CLIENT SEES");
+    body(ui, &mut |ui| {
         help(
             ui,
-            "Never given to a client: .env files, private keys, credential files, and lines that look \
-         like they set a secret. ackyDevelop can't recognise every secret, so treat the rest of \
-         the project, and what allowed commands print, as visible to the client and its model.",
+            "Never given to a client: .env files, private keys, credential files, and lines that \
+             look like they set a secret. ackyDevelop can't recognise every secret, so treat the \
+             rest of the project, and what allowed commands print, as visible to the client and \
+             its model.",
         )
     });
+    ui.add_space(24.0);
 }
 
 /// "12,345 tokens (12,000 in, 345 out) · 80 requests · since 2026-12-14".

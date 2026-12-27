@@ -1,7 +1,7 @@
 //! Small shared widgets: icon buttons, pill tabs, project badges.
 
 use crate::{design, theme};
-use egui::{Align2, Color32, CornerRadius, FontId, Response, Sense, Stroke, StrokeKind, Ui, vec2};
+use egui::{Align2, Color32, CornerRadius, FontId, Response, Sense, Stroke, Ui, vec2};
 
 /// A square icon button. `active` draws the filled square behind it.
 pub fn icon_button(ui: &mut Ui, icon: &str, active: bool, tip: &str) -> Response {
@@ -272,55 +272,6 @@ pub fn dim(text: impl Into<String>) -> egui::RichText {
     egui::RichText::new(text.into()).color(theme::c().text_dim)
 }
 
-/// A tick box with its label, which can be clicked too.
-pub fn check(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
-    let c = theme::c();
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let gap = 7.0;
-    let width = ui.available_width() - design::CHECK_SIZE - gap;
-    let galley = ui
-        .painter()
-        .layout(label.to_owned(), font, c.label, width.max(60.0));
-    let height = galley.size().y.max(design::CHECK_SIZE);
-    let size = vec2(design::CHECK_SIZE + gap + galley.size().x, height);
-    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
-    if response.clicked() {
-        *on = !*on;
-        response.mark_changed();
-    }
-    let first_line = galley.rows.first().map_or(height, |r| r.height());
-    let middle = rect.top() + first_line.max(design::CHECK_SIZE) / 2.0;
-    let square = egui::Rect::from_center_size(
-        egui::pos2(rect.left() + design::CHECK_SIZE / 2.0, middle),
-        egui::Vec2::splat(design::CHECK_SIZE),
-    );
-    let painter = ui.painter();
-    let edge = if response.hovered() || response.has_focus() {
-        c.accent
-    } else {
-        c.control_edge
-    };
-    painter.rect(
-        square,
-        CornerRadius::same(design::CHECK_RADIUS as u8),
-        c.control,
-        Stroke::new(1.0, edge),
-        StrokeKind::Inside,
-    );
-    if *on {
-        let at = |x: f32, y: f32| square.min + square.size() * vec2(x, y);
-        painter.add(egui::Shape::line(
-            vec![at(0.24, 0.52), at(0.43, 0.72), at(0.77, 0.28)],
-            Stroke::new(2.0, c.accent),
-        ));
-    }
-    let text = egui::pos2(square.right() + gap, rect.top());
-    painter.galley(text, galley, c.label);
-    let enabled = ui.is_enabled();
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *on, label));
-    response
-}
-
 /// egui's tick box, looking like [`check`]. For rows in lists.
 pub fn checkbox(ui: &mut Ui, tick: egui::Checkbox) -> Response {
     ui.scope(|ui| {
@@ -349,20 +300,6 @@ pub fn outlined(ui: &mut Ui) {
 pub fn plain(ui: &mut Ui) {
     let widgets = ui.ctx().global_style().visuals.widgets.clone();
     ui.visuals_mut().widgets = widgets;
-}
-
-/// A section's name with a rule to the edge of the page.
-pub fn section(ui: &mut Ui, name: &str) {
-    let right = ui.max_rect().right();
-    let drawn = ui.label(dim(name)).rect;
-    let y = drawn.center().y;
-    if right > drawn.right() + 8.0 {
-        ui.painter().hline(
-            drawn.right() + 8.0..=right,
-            y,
-            Stroke::new(1.0, theme::c().hairline),
-        );
-    }
 }
 
 /// A sidebar row with a coloured icon square, as in macOS System Settings.

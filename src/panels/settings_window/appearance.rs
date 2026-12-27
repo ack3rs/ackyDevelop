@@ -163,13 +163,24 @@ pub(super) fn groups(t: &mut Theme, default: Palette) -> Vec<Group<'_>> {
     ]
 }
 
+/// A card as on the other pages: a shade lighter than the page, rounded,
+/// with no outline.
 fn card() -> Frame {
-    let c = theme::c();
     Frame::new()
-        .fill(c.group_bg)
-        .stroke(Stroke::new(1.0, c.hairline))
-        .corner_radius(12)
-        .inner_margin(Margin::same(14))
+        .fill(theme::c().group_bg)
+        .corner_radius(10)
+        .inner_margin(Margin::symmetric(18, 14))
+}
+
+/// A section's name above its card: dim, small, spaced capitals.
+fn caption(ui: &mut Ui, name: &str) {
+    ui.add(
+        Label::new(super::suggestions::caption_job(
+            &name.to_uppercase(),
+            theme::c().text_dim,
+        ))
+        .selectable(false),
+    );
 }
 
 pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
@@ -234,9 +245,12 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
     {
         state.colour_undo = None;
     }
-    ui.horizontal_wrapped(|ui| {
-        ui.label(theme::title("Colours"));
-        ui.label(theme::help("Click a swatch to change it"));
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        caption(ui, "Colours");
+        ui.label(super::suggestions::help_rich(
+            "· Click a swatch to change it",
+        ));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
                 .add_enabled(
@@ -273,18 +287,25 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
         });
     });
     for group in groups {
-        ui.add_space(12.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(theme::title(group.title.unwrap_or_default()));
+        ui.add_space(22.0);
+        ui.horizontal(|ui| {
+            caption(ui, group.title.unwrap_or_default());
             if group.title == Some("Fonts") {
-                ui.label(theme::help("⌘+ and ⌘− change the editor size only"));
+                ui.label(super::suggestions::help_rich(
+                    "· ⌘+ and ⌘− change the editor size only",
+                ));
             }
         });
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             for (index, row) in group.rows.into_iter().enumerate() {
                 if index > 0 {
-                    ui.separator();
+                    ui.add_space(10.0);
+                    let x = ui.max_rect().x_range();
+                    let y = ui.cursor().top();
+                    ui.painter()
+                        .hline(x, y, Stroke::new(1.0, theme::c().hairline));
+                    ui.add_space(10.0);
                 }
                 control_row(ui, row, &mut state.highlight, group.title == Some("Fonts"));
             }
@@ -298,7 +319,7 @@ pub(super) fn search_group(ui: &mut Ui, group: Group, highlight: &mut Option<Hig
             card().show(ui, |ui| colour_group(ui, group, highlight));
         }
         _ => {
-            ui.label(theme::title(group.title.unwrap_or_default()));
+            caption(ui, group.title.unwrap_or_default());
             card().show(ui, |ui| {
                 for row in group.rows {
                     control_row(ui, row, highlight, group.title == Some("Fonts"));
@@ -355,7 +376,7 @@ fn control_row(ui: &mut Ui, row: Row, highlight: &mut Option<Highlight>, is_font
 }
 
 fn theme_controls(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
-    ui.label(theme::help("THEME").strong());
+    caption(ui, "Theme");
     if let Some(name) = &mut state.rename {
         let mut submit = false;
         let mut cancel = false;
@@ -556,7 +577,7 @@ fn preview(ui: &mut Ui, p: &Palette) {
 }
 
 fn colour_group(ui: &mut Ui, group: Group, highlight: &mut Option<Highlight>) {
-    ui.label(theme::help(group.title.unwrap_or_default().to_uppercase()).strong());
+    caption(ui, group.title.unwrap_or_default());
     for row in group.rows {
         ui.add_space(6.0);
         flash_row(ui, row.label, highlight, |ui| {

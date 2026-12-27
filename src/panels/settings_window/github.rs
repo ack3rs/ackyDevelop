@@ -149,7 +149,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut super::SettingsUi, settings: &mut Se
 }
 
 /// How far the settings under the switch are set in.
-const SUB_INDENT: f32 = 22.0;
+pub(super) const SUB_INDENT: f32 = 22.0;
 
 /// "1 minute", "5 minutes".
 pub(super) fn every(minutes: u32) -> String {
