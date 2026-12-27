@@ -1133,7 +1133,8 @@ the Git-ignored `_ai/` directory at the repository root.
     make release      # publish a new version (see below)
 
 `make help` lists everything. A local `make app` is ad-hoc signed, so it runs
-only on the Mac that built it; the released app is signed and notarised.
+only on the Mac that built it. Released apps are ad-hoc signed too until
+Apple's agreements are sorted (see step 2 below).
 
 ### Releasing a version (#2)
 
@@ -1147,22 +1148,28 @@ branch other than `master`, with uncommitted changes, when `master` isn't the
 same as GitHub's, or when the tag exists. Building (`make app`, `make dist`,
 `make install`) never bumps, tags or pushes.
 
-The tag starts the [Release workflow](../.github/workflows/release.yml):
+`make release` is the only way anything is built, released or sent to
+Homebrew: GitHub Actions runs nothing on a push or a pull request, and the
+workflows can't be started by hand. The tag starts the
+[Release workflow](../.github/workflows/release.yml):
 
 1. **Checks:** the Build workflow: `make check` and the packages on macOS
    on Apple silicon. Intel Macs aren't supported; Linux packages come later.
-2. **macOS:** CI signs the app with the Developer ID (hardened runtime);
-   the certificate is used only there, never in the Makefile. Apple
-   notarises it, and CI staples the ticket and checks it with Gatekeeper.
+2. **macOS:** with the repository variable `APPLE_SIGNING` set to `true`,
+   CI signs the app with the Developer ID (hardened runtime); the
+   certificate is used only there, never in the Makefile. Apple notarises
+   it, and CI staples the ticket and checks it with Gatekeeper. Without it
+   (for now, while Apple's agreements wait), the ad-hoc signed app from
+   step 1 is released as it is, and the cask takes the quarantine flag off
+   so it opens. To sign again: `gh variable set APPLE_SIGNING --body true`.
 3. **Release:** the Mac zip, with `SHA256SUMS`,
    are published as a GitHub release.
 4. **Homebrew:** `ack3rs/homebrew-tap` gets `Casks/ackydevelop.rb`, from
    `scripts/homebrew.sh`. (It also writes the Linux Formula, for later.)
 
-Running the Release workflow by hand (Actions › Release › Run workflow) does
-steps 1 and 2 only: a dry run of signing and notarising that publishes nothing.
+Follow a release with `gh run watch`.
 
-It needs these secrets:
+It needs these secrets (the `Apple-Signing` ones only with `APPLE_SIGNING`):
 
 | Where | Secret | What |
 |---|---|---|
@@ -1176,7 +1183,6 @@ It needs these secrets:
 | | `APPLE_ID`, `APPLE_APP_PASSWORD` | Instead of the key: an Apple Account email and an app-specific password (less reliable) |
 | Repository | `HOMEBREW_TAP_TOKEN` | A fine-grained token with Contents: read and write on `ack3rs/homebrew-tap`. Without it the tap is skipped, with a warning |
 
-Installing, once the repository is public (Homebrew can't download from a
-private one):
+Installing:
 
     brew install --cask ack3rs/tap/ackydevelop

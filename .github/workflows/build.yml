@@ -1,12 +1,9 @@
 name: Build
 
+# Only ever run by the Release workflow, for a tag from `make release`: it
+# runs these checks and uses their packages. Nothing builds on a push or a
+# pull request.
 on:
-  push:
-    branches: [master]
-  pull_request:
-    branches: [master]
-  workflow_dispatch:
-  # The Release workflow runs these checks and uses their packages.
   workflow_call:
 
 permissions:
