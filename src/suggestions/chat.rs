@@ -4,7 +4,22 @@ use crate::settings::Remote;
 use serde_json::{Value, json};
 
 pub fn endpoint(value: &str) -> Result<reqwest::Url, String> {
-    let mut url =
+    let mut url = checked(value)?;
+    let base = url.path().trim_end_matches('/');
+    let path = if base.ends_with("/chat/completions") {
+        base.to_owned()
+    } else {
+        format!("{base}/chat/completions")
+    };
+    url.set_path(&path);
+    Ok(url)
+}
+
+/// An endpoint the key and code may go to: HTTPS, or plain HTTP only to a
+/// server on this Mac (#42), and no credentials or fragment in the URL.
+/// Shared by chat and FIM endpoints.
+pub fn checked(value: &str) -> Result<reqwest::Url, String> {
+    let url =
         reqwest::Url::parse(value.trim()).map_err(|_| "Enter a valid endpoint URL".to_owned())?;
     if !matches!(url.scheme(), "https" | "http")
         || url.host_str().is_none()
@@ -16,13 +31,11 @@ pub fn endpoint(value: &str) -> Result<reqwest::Url, String> {
             "Use an HTTP or HTTPS endpoint without embedded credentials or a fragment".into(),
         );
     }
-    let base = url.path().trim_end_matches('/');
-    let path = if base.ends_with("/chat/completions") {
-        base.to_owned()
-    } else {
-        format!("{base}/chat/completions")
-    };
-    url.set_path(&path);
+    if url.scheme() == "http" && !crate::settings::on_this_mac(&url) {
+        return Err("Use https:// for a server on another computer: \
+             http sends your API key and code unencrypted"
+            .into());
+    }
     Ok(url)
 }
 
