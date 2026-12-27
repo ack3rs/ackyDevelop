@@ -1142,10 +1142,14 @@ Apple's agreements are sorted (see step 2 below).
     make release PART=minor   # 0.1.0 → 0.2.0
     make release PART=major   # 0.1.0 → 1.0.0
 
-It bumps the version in `Cargo.toml` and `Cargo.lock`, commits "Release
-vX.Y.Z", tags it and pushes both. It refuses, before changing anything, on a
-branch other than `master`, with uncommitted changes, when `master` isn't the
-same as GitHub's, or when the tag exists. Building (`make app`, `make dist`,
+`master` takes changes only through pull requests, so it bumps the version in
+`Cargo.toml` and `Cargo.lock` on a branch `release/vX.Y.Z`, commits "Release
+vX.Y.Z", opens a pull request and merges it as you (with `gh`), then tags the
+merged commit and pushes the tag. If the merge doesn't go through, the pull
+request is left open and nothing is tagged: merge it on GitHub, then tag it as
+the message says. It refuses, before changing anything, on a branch other than
+`master`, with uncommitted changes, when `master` isn't the same as GitHub's,
+or when the tag or the release branch exists. Building (`make app`, `make dist`,
 `make install`) never bumps, tags or pushes.
 
 `make release` is the only way anything is built, released or sent to
