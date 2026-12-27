@@ -602,20 +602,22 @@ impl Suggestions {
     /// The OpenAI-compatible endpoint is a server on this Mac (localhost,
     /// 127.0.0.0/8 or ::1), such as Ollama or LM Studio: code stays here.
     pub fn endpoint_on_this_mac(&self) -> bool {
-        let Ok(url) = reqwest::Url::parse(self.endpoint.trim()) else {
-            return false;
-        };
-        let host = url.host_str().unwrap_or_default();
-        let host = host.trim_start_matches('[').trim_end_matches(']');
-        host.eq_ignore_ascii_case("localhost")
-            || host
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
+        reqwest::Url::parse(self.endpoint.trim()).is_ok_and(|url| on_this_mac(&url))
     }
     pub fn cloud_agreed(&self) -> bool {
         self.cloud_ok || self.provider.is_none() && !self.endpoint.trim().is_empty()
     }
 }
+/// The URL is for a server on this Mac: localhost, 127.0.0.0/8 or ::1.
+pub fn on_this_mac(url: &reqwest::Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 impl std::fmt::Debug for Suggestions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Suggestions")

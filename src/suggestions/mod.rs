@@ -907,6 +907,32 @@ pub mod tests {
         assert!(!SYSTEM_PROMPT.contains("answer `"), "{SYSTEM_PROMPT}");
     }
 
+    /// #42: plain http sends the API key and the code unencrypted, so it's
+    /// for a server on this Mac only; anywhere else needs https.
+    #[test]
+    fn plain_http_is_only_for_a_server_on_this_mac() {
+        for here in [
+            "http://localhost:11434/v1",
+            "http://LOCALHOST:1234/v1",
+            "http://127.0.0.1:1234/v1",
+            "http://127.0.0.5:8080/v1",
+            "http://[::1]:8080/v1",
+        ] {
+            assert!(endpoint(here).is_ok(), "{here}");
+        }
+        for away in [
+            "http://192.168.1.20:11434/v1",
+            "http://studio.local:11434/v1",
+            "http://api.example.com/v1",
+            "http://localhost.example.com/v1",
+            "http://10.0.0.2/v1",
+        ] {
+            let err = endpoint(away).unwrap_err();
+            assert!(err.contains("https://"), "{away}: {err}");
+        }
+        assert!(endpoint("https://192.168.1.20:11434/v1").is_ok());
+    }
+
     #[test]
     fn endpoint_and_response_rules() {
         assert_eq!(

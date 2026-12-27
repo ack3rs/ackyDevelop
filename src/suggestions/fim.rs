@@ -138,18 +138,7 @@ pub fn strip(text: &str) -> String {
 
 /// The endpoint's URL: a base including /v1, or a full .../completions URL.
 pub fn endpoint(value: &str) -> Result<reqwest::Url, String> {
-    let mut url =
-        reqwest::Url::parse(value.trim()).map_err(|_| "Enter a valid endpoint URL".to_owned())?;
-    if !matches!(url.scheme(), "https" | "http")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.fragment().is_some()
-    {
-        return Err(
-            "Use an HTTP or HTTPS endpoint without embedded credentials or a fragment".into(),
-        );
-    }
+    let mut url = super::chat::checked(value)?;
     let base = url.path().trim_end_matches('/');
     let path = if base.ends_with("completions") {
         base.to_owned()
@@ -347,6 +336,16 @@ mod tests {
             "/v1/fim/completions"
         );
         assert!(endpoint("ftp://h").is_err());
+    }
+
+    /// #42, as for chat endpoints.
+    #[test]
+    fn a_fim_endpoint_on_another_computer_needs_https() {
+        assert!(endpoint("http://localhost:8080/v1").is_ok());
+        assert!(endpoint("http://127.0.0.1:8080/v1").is_ok());
+        let err = endpoint("http://10.0.0.2:8080/v1").unwrap_err();
+        assert!(err.contains("https://"), "{err}");
+        assert!(endpoint("https://10.0.0.2:8080/v1").is_ok());
     }
 
     #[test]
