@@ -598,6 +598,12 @@ impl Session {
             .unwrap_or_default()
     }
 
+    /// The shell is showing its prompt (shell integration's mark).
+    #[cfg(test)]
+    pub fn at_prompt(&self) -> bool {
+        self.term.is_cursor_at_prompt().unwrap_or(false)
+    }
+
     /// The visible screen as text, one string per row (for copy and tests).
     #[cfg(test)]
     pub fn screen_lines(&mut self) -> Vec<String> {

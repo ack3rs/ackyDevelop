@@ -157,7 +157,7 @@ mod tests {
         }
 
         fn at_prompt(&mut self) -> bool {
-            self.session.term.is_cursor_at_prompt().unwrap()
+            self.session.at_prompt()
         }
 
         fn shows(&mut self, text: &str) -> bool {
