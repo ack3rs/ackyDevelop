@@ -50,10 +50,17 @@ RUBY
     cat <<'RUBY'
 
   # Not notarised by Apple yet: without this, Gatekeeper won't open it.
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-dr", "com.apple.quarantine", "#{appdir}/ackyDevelop.app"]
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/ackyDevelop.app"]
   end
+RUBY
+  fi
+  cat <<RUBY
+
+  zap trash: "~/Library/Application Support/ackyDevelop"
+RUBY
+  if [[ "$signing" == unsigned ]]; then
+    cat <<'RUBY'
 
   caveats <<~EOS
     This build of ackyDevelop isn't notarised by Apple yet, so the cask
@@ -61,13 +68,7 @@ RUBY
   EOS
 RUBY
   fi
-  cat <<RUBY
-
-  zap trash: [
-    "~/Library/Application Support/ackyDevelop",
-  ]
-end
-RUBY
+  echo end
   ;;
 formula)
   x86="$(sum linux-x86_64.tar.gz)" arm="$(sum linux-aarch64.tar.gz)"
