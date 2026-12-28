@@ -380,6 +380,8 @@ pub struct Workspace {
     session_saved: crate::session::Session,
     /// Files shown lately, for ⌘E (#64).
     recent_files: crate::recent_files::RecentFiles,
+    /// Back and Forward through the files shown (#75).
+    history: crate::history::History,
     session_checked: f64,
     /// Where the window is, saved with the session.
     window: Option<crate::session::Window>,

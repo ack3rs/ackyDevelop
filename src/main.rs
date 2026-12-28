@@ -21,6 +21,7 @@ mod gotmpl;
 #[cfg(debug_assertions)]
 mod headless;
 mod highlight;
+mod history;
 mod icon;
 mod index;
 mod lsp;

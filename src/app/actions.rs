@@ -274,6 +274,8 @@ impl AckyDevelop {
                     can_comment: doc.is_some_and(|d| crate::editor::lines::can_comment(d.lang)),
                     has_tab: ws.editor.active_tab_id().is_some() || floating.is_some(),
                     several_tabs: ws.editor.docs.len() > 1,
+                    can_go_back: ws.back().is_some(),
+                    can_go_forward: ws.forward().is_some(),
                     terminal_focused: match floating {
                         Some(tab) => matches!(tab, Tab::Terminal(_)),
                         None => {
@@ -567,6 +569,18 @@ impl AckyDevelop {
                         .collect()
                 });
                 ws.search.open(selected);
+            }
+            (Cmd::Back | Cmd::Forward, Some(ws)) => {
+                let open = |p: &Path| ws.editor.is_open(p);
+                let step = if cmd == Cmd::Back {
+                    ws.history.back(open)
+                } else {
+                    ws.history.forward(open)
+                };
+                if let Some(step) = step {
+                    ws.editor.open_at(&step.path, Some(step.line));
+                    ws.editor.focus_active();
+                }
             }
             (Cmd::NextTab | Cmd::PreviousTab, Some(ws)) => {
                 let n = ws.editor.docs.len();

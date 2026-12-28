@@ -475,6 +475,77 @@ fn open_files_show_as_tabs_or_as_a_list_in_the_project_panel() {
     assert!(!h.has_text("Open Files") && !h.has_button("a.go"));
 }
 
+// ---- Back and Forward (#75) --------------------------------------------
+
+#[test]
+fn back_and_forward_go_through_the_files_shown() {
+    use crate::settings::OpenFiles;
+    let mut h = Harness::with_files(
+        "back-forward",
+        &[
+            ("a.go", "package a\n\nfunc A() {}\n\n// end\n"),
+            ("b.go", "package b\n"),
+            ("c.go", "package c\n"),
+        ],
+    );
+    // As in #75: no tabs and no list.
+    h.app.settings.editor.open_files = OpenFiles::List;
+    h.app.settings.editor.open_files_list = false;
+    let [a, b, c] = ["a.go", "b.go", "c.go"].map(|f| h.dir.join(f));
+    h.ws().editor.open_at(&a, Some(4));
+    h.settle();
+    // The harness showed main.go first.
+    assert!(h.has_button("Back to main.go (⌥⌘←)"));
+    h.ws().editor.open(&b);
+    h.settle();
+    h.ws().editor.open(&c);
+    h.settle();
+
+    h.click("Back to b.go (⌥⌘←)");
+    h.settle();
+    assert_eq!(h.ws().editor.active_path(), Some(b.as_path()));
+    // The shortcut, and back to the line a.go was left on.
+    h.key_with(Key::ArrowLeft, Modifiers::COMMAND | Modifiers::ALT);
+    h.settle();
+    assert_eq!(h.ws().editor.active_path(), Some(a.as_path()));
+    assert_eq!(h.ws().editor.active_doc().unwrap().cursor.0, 5);
+    assert!(!h.has_button("Back to b.go (⌥⌘←)"));
+
+    h.click("Forward to b.go (⌥⌘→)");
+    h.settle();
+    assert_eq!(h.ws().editor.active_path(), Some(b.as_path()));
+    h.menu(Cmd::Forward);
+    h.settle();
+    assert_eq!(h.ws().editor.active_path(), Some(c.as_path()));
+    assert!(
+        h.button("Forward (⌥⌘→)")
+            .is_some_and(|id| h.is_disabled(id))
+    );
+
+    // A file closed since is stepped over.
+    let id = h
+        .ws()
+        .editor
+        .docs
+        .iter()
+        .find(|d| d.path.as_deref() == Some(b.as_path()))
+        .unwrap()
+        .id;
+    h.ws().editor.request_close(id);
+    h.settle();
+    h.click("Back to a.go (⌥⌘←)");
+    h.settle();
+    assert_eq!(h.ws().editor.active_path(), Some(a.as_path()));
+
+    // Showing another file from here drops the way forward.
+    h.ws().editor.open(&b);
+    h.settle();
+    assert!(
+        h.button("Forward (⌥⌘→)")
+            .is_some_and(|id| h.is_disabled(id))
+    );
+}
+
 #[test]
 fn an_open_files_row_has_the_project_menu() {
     use crate::settings::OpenFiles;

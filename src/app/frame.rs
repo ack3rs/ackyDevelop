@@ -261,6 +261,8 @@ impl AckyDevelop {
                 ws.watch_for_delve(&ctx, &self.settings);
                 ws.sync_bookmarks();
                 let mcp = crate::panels::status_bar::mcp_item(&self.mcp);
+                // A file opened since the last frame, before Back is drawn.
+                ws.note_shown();
                 show_workspace(ui, ws, &self.settings, mcp, &mut actions);
                 ws.pull_request_overlays(&ctx, &mut self.settings.github);
                 ws.editor.save_folds();
@@ -272,6 +274,10 @@ impl AckyDevelop {
                 ws.save_session(ctx.input(|i| i.time), false);
                 if let Some(path) = ws.editor.active_path() {
                     ws.recent_files.showing(path);
+                }
+                // A file clicked this frame: Back is drawn again for it.
+                if ws.note_shown() {
+                    ctx.request_repaint();
                 }
                 if let Some(cmd) = ws.branches(&ctx) {
                     actions.push(Action::Command(cmd));

@@ -147,11 +147,42 @@ pub struct RunBar {
     pub plugin_running: Option<String>,
 }
 
+/// Back and Forward beside the branch (#75): the names of the files they
+/// go to, None when there's nowhere to go.
+#[derive(Default)]
+pub struct History {
+    pub back: Option<String>,
+    pub forward: Option<String>,
+}
+
+/// ← or →: lit when it has a file to go to, which its tooltip names.
+fn history_button(ui: &mut Ui, cmd: Cmd, to: Option<&str>) -> bool {
+    let (glyph, word) = match cmd {
+        Cmd::Back => (icon::ARROW_LEFT, "Back to"),
+        _ => (icon::ARROW_RIGHT, "Forward to"),
+    };
+    let tip = match to {
+        Some(name) => {
+            let key = crate::commands::get(cmd).shortcut.unwrap_or_default();
+            format!("{word} {name} ({})", crate::commands::shortcut_label(key))
+        }
+        None => tooltip(cmd),
+    };
+    ui.add_enabled_ui(to.is_some(), |ui| {
+        let dim = to
+            .is_none()
+            .then(|| theme::c().text_dim.gamma_multiply(0.4));
+        widgets::icon_button_coloured(ui, glyph, false, &tip, dim).clicked()
+    })
+    .inner
+}
+
 pub fn show_workspace(
     ui: &mut Ui,
     project: &Project,
     editor: &EditorState,
     branch: Option<&str>,
+    history: &History,
     problems: Option<(usize, usize)>,
     run: &RunBar,
 ) -> Option<Action> {
@@ -183,6 +214,14 @@ pub fn show_workspace(
                 .on_hover_text(tooltip(Cmd::Branches));
             if button.clicked() {
                 action = Some(Action::Branches(Some((button.rect.left_bottom(), false))));
+            }
+        }
+
+        // Back and forward through the files you've had showing (#75).
+        ui.add_space(2.0);
+        for (cmd, to) in [(Cmd::Back, &history.back), (Cmd::Forward, &history.forward)] {
+            if history_button(ui, cmd, to.as_deref()) {
+                action = Some(Action::Command(cmd));
             }
         }
 

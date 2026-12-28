@@ -58,6 +58,8 @@ pub enum Cmd {
     ZoomOut,
     ActualSize,
     // Go
+    Back,
+    Forward,
     CommandPalette,
     SearchEverywhere,
     GoToFile,
@@ -242,6 +244,8 @@ pub const COMMANDS: &[Command] = &[
         "Search Everywhere…",
         None,
     ),
+    c(C::Back, "go.back", "Back", Some("Cmd+Alt+Left")),
+    c(C::Forward, "go.forward", "Forward", Some("Cmd+Alt+Right")),
     c(C::GoToFile, "go.file", "Go to File…", Some("Cmd+Shift+O")),
     c(C::RecentFiles, "go.recent", "Recent Files", Some("Cmd+E")),
     c(C::GoToLine, "go.line", "Go to Line…", Some("Cmd+L")),
@@ -372,6 +376,8 @@ pub fn shortcut_label(shortcut: &str) -> String {
             "Alt" => mods.push('⌥'),
             "Shift" => mods.push('⇧'),
             "Cmd" => mods.push('⌘'),
+            "Left" => key = "←".to_owned(),
+            "Right" => key = "→".to_owned(),
             k => key = k.to_owned(),
         }
     }
@@ -505,6 +511,9 @@ pub struct State {
     /// A problem in this tab has a fix to suggest (#52).
     pub can_fix: bool,
     pub several_tabs: bool,
+    /// Back and Forward have a file to go to (#75).
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
     /// The project is in a Git repository.
     pub git: bool,
     /// What ▶ started is running, or a debug session is on.
@@ -555,6 +564,8 @@ pub fn available(cmd: Cmd, s: &State) -> Result<(), &'static str> {
         C::FindInFiles => need(s.workspace, NO_PROJECT),
         C::CommandPalette | C::SearchEverywhere => Ok(()),
         C::GoToFile | C::RecentFiles => need(s.workspace, NO_PROJECT),
+        C::Back => need(s.can_go_back, "No file to go back to"),
+        C::Forward => need(s.can_go_forward, "No file to go forward to"),
         C::CommentLine | C::DuplicateLine | C::Indent | C::Outdent => {
             need(s.has_doc, NO_FILE)?;
             // ⌘D and the like aren't for a file behind the terminal.
