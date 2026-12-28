@@ -42,7 +42,7 @@ cask "ackydevelop" do
 
   # Apple silicon only: the AI features won't run on Intel Macs.
   depends_on arch: :arm64
-  depends_on macos: ">= :big_sur"
+  depends_on macos: :big_sur
 
   app "ackyDevelop.app"
 RUBY
