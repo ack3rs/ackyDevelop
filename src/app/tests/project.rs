@@ -526,3 +526,171 @@ fn a_reopened_project_has_its_tabs_positions_and_panels_back() {
     assert_eq!((long_go.line, long_go.column), (20, 3));
     assert!(tabs.iter().all(|t| t.path != "b.go"));
 }
+
+/// How a menu item is clicked: a quick click arrives as press and release
+/// in one frame, which is what an idle window gets from a real mouse (#88).
+#[derive(Clone, Copy, Debug)]
+enum Click {
+    Quick,
+    Slow,
+}
+
+impl Harness {
+    /// Put keyboard focus in the code editor, as clicking into a file does.
+    fn focus_editor(&mut self) {
+        self.mouse(egui::pos2(700., 300.), egui::PointerButton::Primary, 1);
+        let editor = self.ctx.memory(|m| m.focused());
+        assert!(
+            editor.is_some_and(|id| format!("{id:?}").contains("code_editor")),
+            "the editor has focus: {editor:?}"
+        );
+    }
+
+    /// Right-click `row`, open New and pick `label` with the mouse.
+    fn pick_new(&mut self, row: &str, label: &str, click: Click) {
+        self.tree_menu(row);
+        let pos = super::git::button_centre(self, "New");
+        self.frame(vec![Event::PointerMoved(pos)]);
+        self.settle();
+        let pos = super::git::button_centre(self, label);
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        match click {
+            Click::Quick => self.frame(vec![Event::PointerMoved(pos), button(true), button(false)]),
+            Click::Slow => {
+                self.frame(vec![Event::PointerMoved(pos), button(true)]);
+                self.frame(vec![button(false)]);
+            }
+        }
+        for _ in 0..3 {
+            self.settle();
+        }
+    }
+}
+
+#[test]
+fn every_new_type_asks_for_a_name_and_makes_the_file() {
+    use crate::file_ops::Template;
+    let mut h = Harness::with_files("new-every-type", &[("notes/keep.md", "# keep\n")]);
+    let notes = h.dir.join("notes");
+    let main = h.dir.join("main.go");
+    let mut n = 0;
+    for &(kind, label, default) in Template::MENU {
+        for open in [false, true] {
+            for click in [Click::Quick, Click::Slow] {
+                n += 1;
+                let case = format!("{label}, folder open: {open}, {click:?} click");
+                h.ws().file_tree.set_open(&notes, open);
+                h.settle();
+                // Back in main.go, so the breadcrumbs don't show a second
+                // "notes" for the right-click to find.
+                h.ws().editor.open(&main);
+                h.settle();
+                h.focus_editor();
+                h.pick_new("notes", label, click);
+                assert!(h.ws().file_tree.is_drafting(), "{case}: no name box");
+                assert!(
+                    h.nodes.iter().any(|(_, n)| n.value() == Some(default)),
+                    "{case}: the box shows {default}"
+                );
+
+                let name = format!("item{n}");
+                h.type_line(&name);
+                h.settle();
+                let path = notes.join(kind.filename(&name));
+                assert!(!h.ws().file_tree.is_drafting(), "{case}: the box closes");
+                if kind == Template::Folder {
+                    assert!(path.is_dir(), "{case}: {} is a folder", path.display());
+                } else {
+                    let text = std::fs::read_to_string(&path)
+                        .unwrap_or_else(|e| panic!("{case}: {}: {e}", path.display()));
+                    assert_eq!(text, kind.contents(&path), "{case}: the template");
+                    assert_eq!(
+                        h.ws().editor.active_path(),
+                        Some(path.as_path()),
+                        "{case}: the new file is open"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn new_from_the_project_row_makes_it_at_the_top() {
+    let mut h = Harness::with_files("new-at-top", &[("notes/keep.md", "# keep\n")]);
+    let notes = h.dir.join("notes");
+    h.ws().file_tree.set_open(&notes, true);
+    h.settle();
+    h.focus_editor();
+    let root = h.dir.file_name().unwrap().to_string_lossy().into_owned();
+    h.pick_new(&root, "Go File", Click::Quick);
+    assert!(h.ws().file_tree.is_drafting(), "no name box from the root");
+    h.type_line("top");
+    h.settle();
+    let top = h.dir.join("top.go");
+    assert_eq!(
+        std::fs::read_to_string(&top).unwrap(),
+        crate::file_ops::Template::Go.contents(&top)
+    );
+}
+
+#[test]
+fn escape_or_a_click_elsewhere_drops_the_new_name() {
+    let mut h = Harness::with_files("new-cancel", &[("notes/keep.md", "# keep\n")]);
+    let notes = h.dir.join("notes");
+    h.ws().file_tree.set_open(&notes, true);
+    h.settle();
+    h.focus_editor();
+
+    h.pick_new("notes", "Go File", Click::Quick);
+    assert!(h.ws().file_tree.is_drafting());
+    h.key(Key::Escape);
+    h.settle();
+    assert!(!h.ws().file_tree.is_drafting(), "Escape closes the box");
+
+    h.pick_new("notes", "Plain File", Click::Quick);
+    assert!(h.ws().file_tree.is_drafting());
+    h.mouse(egui::pos2(700., 300.), egui::PointerButton::Primary, 1);
+    h.settle();
+    assert!(
+        !h.ws().file_tree.is_drafting(),
+        "a click elsewhere closes the box"
+    );
+
+    let left: Vec<_> = std::fs::read_dir(h.dir.join("notes"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["keep.md"], "nothing was made");
+}
+
+#[test]
+fn a_quick_click_on_rename_keeps_the_name_box() {
+    let mut h = Harness::with_files("rename-quick", &[("notes/keep.md", "# keep\n")]);
+    let notes = h.dir.join("notes");
+    h.ws().file_tree.set_open(&notes, true);
+    h.settle();
+    h.focus_editor();
+    h.tree_menu("keep.md");
+    let pos = super::git::button_centre(&h, "Rename… F2");
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.frame(vec![Event::PointerMoved(pos), button(true), button(false)]);
+    for _ in 0..3 {
+        h.settle();
+    }
+    assert!(h.ws().file_tree.is_drafting(), "no name box for Rename…");
+    h.type_line("kept.md");
+    h.settle();
+    assert!(notes.join("kept.md").exists());
+    assert!(!notes.join("keep.md").exists());
+}
