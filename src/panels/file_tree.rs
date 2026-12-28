@@ -1,9 +1,18 @@
 //! The Project panel's file tree. Folders are read when first expanded and
 //! cached; the refresh button re-reads them.
+//!
+//! Folders are read on a background thread (#48): a network drive or a
+//! folder of online-only files can take seconds, and the window mustn't
+//! wait. A frame waits a moment for a listing, so a local folder still
+//! shows at once; a slow one shows a spinner row until it's in. After a
+//! refresh the old listing stays until the new one arrives.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
 
 use egui::{Align2, CornerRadius, Sense, TextStyle, Ui, vec2};
 
@@ -18,6 +27,57 @@ pub use menu::CHECKING;
 
 /// Names never shown in the tree.
 const HIDDEN: &[&str] = &[".git", ".DS_Store", ".idea", "node_modules"];
+
+/// How long a frame waits for folders being read before drawing a spinner
+/// in their place: long enough for a local folder, too short to notice.
+const WAIT: Duration = Duration::from_millis(8);
+
+/// Reads a folder's entries; `list`, except in tests.
+pub type Lister = Arc<dyn Fn(&Path) -> Vec<Entry> + Send + Sync>;
+
+/// Folders being read on other threads, and their listings coming back.
+struct Reads {
+    lister: Lister,
+    /// How long a frame waits for them.
+    wait: Duration,
+    send: Sender<(PathBuf, Vec<Entry>)>,
+    done: Receiver<(PathBuf, Vec<Entry>)>,
+    /// Being read now.
+    busy: HashSet<PathBuf>,
+}
+
+impl Reads {
+    fn new(lister: Lister) -> Self {
+        let (send, done) = channel();
+        Self {
+            lister,
+            // Tests wait longer: a loaded machine mustn't make a folder
+            // look slow (the test of a slow one sets its own).
+            wait: if cfg!(test) {
+                Duration::from_secs(2)
+            } else {
+                WAIT
+            },
+            send,
+            done,
+            busy: HashSet::new(),
+        }
+    }
+
+    /// Start reading `dir`, unless it's being read.
+    fn start(&mut self, dir: &Path, ctx: &egui::Context) {
+        if !self.busy.insert(dir.to_path_buf()) {
+            return;
+        }
+        let (lister, send, ctx) = (self.lister.clone(), self.send.clone(), ctx.clone());
+        let dir = dir.to_path_buf();
+        std::thread::spawn(move || {
+            let entries = lister(&dir);
+            let _ = send.send((dir, entries));
+            ctx.request_repaint();
+        });
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -44,7 +104,11 @@ pub struct FileTree {
     expanded: HashSet<PathBuf>,
     /// Reveal in Project: scroll this row into view when it's drawn.
     scroll_to: Option<PathBuf>,
+    /// The folders read, as last read.
     cache: HashMap<PathBuf, Vec<Entry>>,
+    /// Folders in `cache` to read again when next drawn (a refresh).
+    stale: HashSet<PathBuf>,
+    reads: Reads,
     /// Names in their Git colours (#7); None outside Git.
     tints: Option<tints::Tints>,
     /// What `tints` was built from: Git's version and the unsaved files.
@@ -68,6 +132,8 @@ impl FileTree {
             expanded: HashSet::from([root.to_path_buf()]),
             scroll_to: None,
             cache: HashMap::new(),
+            stale: HashSet::new(),
+            reads: Reads::new(Arc::new(list)),
             tints: None,
             tints_key: None,
         }
@@ -115,14 +181,81 @@ impl FileTree {
         self.expanded.contains(path)
     }
 
+    /// Read the folders again. Each keeps its listing until the new one
+    /// is in, so nothing blinks.
     pub fn refresh(&mut self) {
-        self.cache.clear();
+        self.stale.extend(self.cache.keys().cloned());
     }
 
-    fn children(&mut self, dir: &Path) -> &[Entry] {
-        self.cache
-            .entry(dir.to_path_buf())
-            .or_insert_with(|| list(dir))
+    /// Read folders with `lister`, waiting up to `wait` a frame (tests).
+    #[cfg(test)]
+    pub fn set_lister(&mut self, lister: Lister, wait: Duration) {
+        self.reads = Reads::new(lister);
+        self.reads.wait = wait;
+    }
+
+    /// Whether `dir` is being read (tests).
+    #[cfg(test)]
+    pub fn reading(&self, dir: &Path) -> bool {
+        self.reads.busy.contains(dir)
+    }
+
+    /// Take the listings that have come in.
+    fn take_reads(&mut self) {
+        while let Ok((dir, entries)) = self.reads.done.try_recv() {
+            self.reads.busy.remove(&dir);
+            self.cache.insert(dir, entries);
+        }
+    }
+
+    /// Start reading the open folders that need it (not read yet, or
+    /// refreshed), then wait a moment for them.
+    fn read_open_folders(&mut self, ctx: &egui::Context) {
+        self.take_reads();
+        let wanted: Vec<PathBuf> = self
+            .open_folders()
+            .into_iter()
+            .filter(|dir| !self.cache.contains_key(dir) || self.stale.contains(dir))
+            .collect();
+        for dir in &wanted {
+            self.stale.remove(dir);
+            self.reads.start(dir, ctx);
+        }
+        let deadline = Instant::now() + self.reads.wait;
+        while !self.reads.busy.is_empty() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.reads.done.recv_timeout(left) {
+                Ok((dir, entries)) => {
+                    self.reads.busy.remove(&dir);
+                    self.cache.insert(dir, entries);
+                }
+                Err(_) => break,
+            }
+        }
+        // A folder that has just come in may have open folders inside.
+        if self.open_folders().iter().any(|dir| {
+            (!self.cache.contains_key(dir) || self.stale.contains(dir))
+                && !self.reads.busy.contains(dir)
+        }) {
+            ctx.request_repaint();
+        }
+    }
+
+    /// The open folders that will be drawn: open, and inside open folders
+    /// whose listing is in.
+    fn open_folders(&self) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut todo = vec![self.root.clone()];
+        while let Some(dir) = todo.pop() {
+            if !self.expanded.contains(&dir) {
+                continue;
+            }
+            if let Some(entries) = self.cache.get(&dir) {
+                todo.extend(entries.iter().filter(|e| e.is_dir).map(|e| e.path.clone()));
+            }
+            found.push(dir);
+        }
+        found
     }
 
     /// Draw the tree. Returns a file the user clicked.
@@ -138,6 +271,7 @@ impl FileTree {
             name,
             is_dir: true,
         };
+        self.read_open_folders(ui.ctx());
         egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             self.node(ui, &root_entry, 0, active, &mut clicked);
@@ -261,9 +395,13 @@ impl FileTree {
             {
                 self.edit_name(ui, depth + 1);
             }
-            let children = self.children(&entry.path).to_vec();
-            for child in &children {
-                self.node(ui, child, depth + 1, active, clicked);
+            match self.cache.get(&entry.path).cloned() {
+                Some(children) => {
+                    for child in &children {
+                        self.node(ui, child, depth + 1, active, clicked);
+                    }
+                }
+                None => loading_row(ui, depth + 1),
             }
         }
     }
@@ -315,6 +453,30 @@ fn row(
         tint.map_or(c.project_text, |t| tints::colour(t, &c)),
     );
     response
+}
+
+/// In place of a folder's entries while they're read: a spinner.
+fn loading_row(ui: &mut Ui, depth: usize) {
+    let width = ui.available_width().max(200.0);
+    let (_, rect) = ui.allocate_space(vec2(width, theme::panel_row_height(ui)));
+    let painter = ui.painter();
+    widgets::tree_guides(painter, rect, rect.left() + 10.0, 14.0, depth);
+    let x = rect.left() + 4.0 + depth as f32 * 14.0 + 14.0;
+    let size = 12.0;
+    let spot = egui::Rect::from_center_size(egui::pos2(x + 7.0, rect.center().y), vec2(size, size));
+    egui::Spinner::new()
+        .size(size)
+        .color(theme::c().text_dim)
+        .paint_at(ui, spot);
+    let response = ui.interact(rect, ui.scope_id().with(("loading", depth)), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Loading…"));
+    ui.painter().text(
+        egui::pos2(x + 20.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        "Loading…",
+        TextStyle::Body.resolve(ui.style()),
+        theme::c().text_dim,
+    );
 }
 
 /// A folder's entries: folders first, then files, each sorted case-insensitively.
@@ -391,6 +553,83 @@ mod tests {
         let x = open[0].0;
         let at = |i: i32| open.iter().filter(|l| l.0 == x + i * 14).count();
         assert_eq!([at(0), at(1), at(2)], [4, 2, 1]);
+    }
+
+    /// The labels the tree shows, after one frame.
+    fn labels(tree: &mut FileTree, ctx: &egui::Context) -> Vec<String> {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            tree.show(ui, None);
+        });
+        let nodes = out
+            .platform_output
+            .accesskit_update
+            .take()
+            .map(|u| u.nodes)
+            .unwrap_or_default();
+        out.drop_without_applying_deltas();
+        nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().or(n.value()).map(str::to_owned))
+            .collect()
+    }
+
+    /// A slow folder (a network drive, online-only files) never holds up
+    /// a frame (#48): a spinner shows until it's read, and a refresh keeps
+    /// the old listing until the new one is in.
+    #[test]
+    fn a_slow_folder_never_holds_up_a_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("main.go"), "").unwrap();
+        // Each read waits until the test lets it go.
+        let (open, gate) = std::sync::mpsc::channel::<()>();
+        let gate = std::sync::Mutex::new(gate);
+        let lister: Lister = Arc::new(move |dir: &Path| {
+            gate.lock().unwrap().recv().unwrap();
+            list(dir)
+        });
+        let mut tree = FileTree::new(root);
+        tree.set_lister(lister, Duration::ZERO);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+
+        let started = Instant::now();
+        for _ in 0..5 {
+            let shown = labels(&mut tree, &ctx);
+            assert!(shown.iter().any(|l| l == "Loading…"), "{shown:?}");
+            assert!(!shown.iter().any(|l| l == "main.go"));
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "frames kept coming"
+        );
+        assert!(tree.reading(root));
+
+        open.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut shown = labels(&mut tree, &ctx);
+        while !shown.iter().any(|l| l == "main.go") {
+            assert!(Instant::now() < until, "never read: {shown:?}");
+            std::thread::sleep(Duration::from_millis(10));
+            shown = labels(&mut tree, &ctx);
+        }
+        assert!(!shown.iter().any(|l| l == "Loading…"));
+
+        // Refresh: the old listing stays while the folder is read again.
+        fs::write(root.join("new.go"), "").unwrap();
+        tree.refresh();
+        for _ in 0..3 {
+            let shown = labels(&mut tree, &ctx);
+            assert!(shown.iter().any(|l| l == "main.go"), "{shown:?}");
+            assert!(!shown.iter().any(|l| l == "Loading…" || l == "new.go"));
+        }
+        assert!(tree.reading(root));
+        open.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while !labels(&mut tree, &ctx).iter().any(|l| l == "new.go") {
+            assert!(Instant::now() < until, "never read again");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
