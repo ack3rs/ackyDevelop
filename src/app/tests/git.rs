@@ -1502,8 +1502,11 @@ fn rolling_back_a_file_asks_then_can_be_undone_in_its_tab() {
     h.tree_git("main.go", "Rollback Changes…");
     h.until("the question", |h| h.has_button("Rollback"));
     h.click("Rollback");
+    // git restore removes the file and writes it again: missing for a
+    // moment is "not yet", not a failure (#84).
     h.until("the rollback", |h| {
-        h.file() == COMMITTED && h.doc_text() == COMMITTED
+        fs::read_to_string(h.dir.join("main.go")).is_ok_and(|t| t == COMMITTED)
+            && h.doc_text() == COMMITTED
     });
     h.until("a toast", |h| !h.ws().notices.said.is_empty());
     assert_eq!(h.ws().notices.said[0].title, "Rolled back main.go");
