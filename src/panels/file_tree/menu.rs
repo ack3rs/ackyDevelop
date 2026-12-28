@@ -314,6 +314,12 @@ impl FileTree {
                 draft.error = None;
             }
             if first {
+                // The click that picked New can land in this same frame
+                // (press and release together, as from an idle window), and
+                // egui hands focus away from a field the click wasn't on, as
+                // the field is drawn. Take it back, or the box closes on the
+                // next frame before it's ever seen (#88).
+                output.response.request_focus();
                 output.state.cursor.set_char_range(Some(CCursorRange::two(
                     CCursor::new(0),
                     CCursor::new(draft.name.chars().count()),
