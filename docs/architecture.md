@@ -151,7 +151,7 @@ src/
     title_bar.rs     custom title bar (drag, project menu, run controls)
     tool_strip.rs    left/right icon strips
     side_panel.rs    left panel: Project, Bookmarks (Commit and Structure: app/draw.rs)
-    file_tree.rs     cached listing, expansion, pending Project operation
+    file_tree.rs     listing (read off the UI thread, #48), expansion, pending Project operation
     open_files.rs    List mode: the open files atop the Project panel
     file_tree/menu.rs context menu, clipboard, inline names and deletion prompt
     bookmarks.rs     Bookmarks/TODOs/Links pane
@@ -817,6 +817,16 @@ The [Project tree](README.md#project-file-operations) owns a workspace-local
 clipboard, name field and confirmation prompt. Rows have path-based IDs so
 refreshing the directory cannot retarget an open menu to another row.
 The workspace applies the queued operation after drawing the frame.
+
+Folders are read off the UI thread (#48): a network drive or a folder of
+online-only files can take seconds to list. Each frame starts a thread for
+each open folder not yet read (or refreshed), then waits up to 8 ms for
+them, so a local folder shows in the same frame and a slow one shows a
+spinner row until it's in. A refresh keeps each folder's old listing on
+screen until the new one arrives. Tests inject a lister
+(`FileTree::set_lister`) and wait longer, so a loaded machine doesn't make
+a folder look slow. The breadcrumb popups still list a folder on the UI
+thread when one is opened.
 
 `src/file_ops.rs` validates single names and confines mutations to the
 project. It rejects the root, linked parent directories, collisions and
