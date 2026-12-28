@@ -6,6 +6,8 @@
 
 <p align="center">A native Rust code editor for Go, HTML and HTMX, with Git, a Ghostty terminal and a Go debugger.</p>
 
+<p align="center"><a href="https://www.acky.com/ackydevelop">ackyDevelop website</a></p>
+
 ![ackyDevelop workspace with Go and HTMX tabs, a terminal, and the project tree coloured by Git status](docs/screenshots/workspace.png)
 
 ## Quick start

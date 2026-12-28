@@ -8,13 +8,38 @@
 <title>ackyDevelop: a native editor for Go, HTML and HTMX</title>
 <meta name="description" content="Edit your templates, jump to Go routes, run your Makefile and work with Git in the same workspace. Written in Rust for macOS and Linux. Free and open source under the GPLv3.">
 <meta name="robots" content="index, follow">
+<!-- /ackydevelop and /ackydevelop/ both work: name the one Google should list. -->
+<link rel="canonical" href="https://www.acky.com/ackydevelop">
 <meta property="og:title" content="ackyDevelop: a native editor for Go, HTML and HTMX">
 <meta property="og:description" content="Edit your templates, jump to Go routes, run your Makefile and work with Git in the same workspace. Written in Rust for macOS and Linux. Free and open source under the GPLv3.">
 <meta property="og:type" content="website">
-<meta name="twitter:card" content="summary">
+<meta property="og:url" content="https://www.acky.com/ackydevelop">
+<!-- So a shared link shows the editor, not a bare title. -->
+<meta property="og:image" content="https://www.acky.com/ackydevelop-workspace.webp">
+<meta property="og:image:width" content="2080">
+<meta property="og:image:height" content="1365">
+<meta property="og:image:alt" content="ackyDevelop workspace with Go and HTMX tabs, a terminal, and the project tree coloured by Git status">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="ackyDevelop: a native editor for Go, HTML and HTMX">
 <meta name="twitter:description" content="Edit your templates, jump to Go routes, run your Makefile and work with Git in the same workspace. Written in Rust for macOS and Linux. Free and open source under the GPLv3.">
 <link rel="icon" type="image/png" href="/ackydevelop-icon.png">
+<!-- "ackyDevelop" isn't a dictionary word: tell search engines it's software, not a typo. -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "ackyDevelop",
+  "alternateName": "acky Develop",
+  "description": "A native editor for Go, HTML and HTMX, with Git, a Ghostty terminal and a Go debugger.",
+  "url": "https://www.acky.com/ackydevelop",
+  "image": "https://www.acky.com/ackydevelop-workspace.webp",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "macOS, Linux",
+  "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+  "sameAs": "https://github.com/ack3rs/ackyDevelop",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "GBP" }
+}
+</script>
 <style>
 @font-face {
   font-family: "Geist";
@@ -128,6 +153,19 @@ code { font-family: var(--mono); font-style: normal; }
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
+}
+
+/* The product name above the hero lines: one size at every width, in the
+   accent green rather than the white-to-grey sweep. */
+.heading-hero .hero-name {
+  margin-bottom: var(--s-200);
+  font-family: var(--mono);
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  color: var(--accent);
+  background-image: none;
+  -webkit-text-fill-color: currentColor;
 }
 
 .mono { font-family: var(--mono); font-style: normal; }
@@ -936,6 +974,7 @@ html.js .swish:focus-within .ticks li {
     <div class="wrap hero-stack">
       <div class="hero-top">
         <h1 class="heading-hero" id="hero-title">
+          <span class="hero-name">ackyDevelop</span>
           <span>A native editor</span>
           <span>for Go, HTML</span>
           <span>and HTMX.</span>
