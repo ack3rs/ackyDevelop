@@ -933,7 +933,12 @@ scroll them. One that can't run now is greyed out and says why
 run shell commands (some on save). So they're listed but disabled until you
 read them in the Plugin Editor (their tiles are dashed until then) and press
 **Approve these plugins**, and
-they're disabled again if the file changes. A plugin you edit yourself in
+they're disabled again if the file changes. The approval covers the
+project files the plugins run as well: a script a command names
+(`./scripts/format.sh`, `python tools/fix.py`), the Makefile for `make`,
+`package.json` for npm. The banner lists them, and if one changes (a pull
+can change a script and not the plugin file) they're off again, with a
+notice naming the file. A plugin you edit yourself in
 an approved file stays approved. A plugin in the project with the same name
 as one of yours is shown as "name (project)". Keys and passwords never go
 in `.acky/plugins.toml`: saving refuses a command that sets one

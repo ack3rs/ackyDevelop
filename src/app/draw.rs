@@ -22,6 +22,8 @@ pub(super) fn project_plugins(
         name: ws.project.name.clone(),
         plugins: ws.plugins.project.clone(),
         approved: ws.plugins_approved(settings),
+        scripts: ws.plugins.scripts.keys().cloned().collect(),
+        changed: ws.changed_scripts(settings),
         error: ws.plugins.error.clone(),
         vars: crate::panels::plugin_editor::Vars {
             file: doc.and_then(|d| d.path.clone()),

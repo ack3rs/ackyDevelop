@@ -56,6 +56,10 @@ pub struct Settings {
     /// Project plugin files you've approved, by project folder: the text
     /// that was approved. A changed file needs approving again.
     pub approved_plugins: BTreeMap<String, String>,
+    /// The project files those plugins run (#49), as they were when you
+    /// approved them: by project folder, each file's path and SHA-256. A
+    /// changed script needs approving again too.
+    pub approved_plugin_scripts: BTreeMap<String, BTreeMap<String, String>>,
     /// Your own files never sent to a model or an MCP client (#41), on top
     /// of the built-in ones: names or paths, `*` for any run of characters,
     /// separated by commas, spaces or lines. Only here, never in a project.
@@ -85,6 +89,7 @@ impl Default for Settings {
             plugins: Vec::new(),
             plugin_timeout_secs: 30,
             approved_plugins: BTreeMap::new(),
+            approved_plugin_scripts: BTreeMap::new(),
             never_send: String::new(),
             suggestions: Suggestions::default(),
             mcp: Mcp::default(),

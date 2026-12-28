@@ -1303,6 +1303,14 @@ meanwhile). `Doc::take_just_saved` lets saves trigger run-on-save plugins
 holds exactly the file's current text for that project folder
 (`Workspace::plugins_approved`); a changed file is unapproved again, and
 editing one plugin of an unapproved file in Settings does not approve it.
+The approval also records the project files the commands run (#49):
+`plugins::scripts` finds them (paths a command names inside the project,
+files with a script extension, and the file a runner reads: Makefile,
+justfile, package.json, Taskfile), and `settings.approved_plugin_scripts`
+keeps a SHA-256 of each. They're hashed again on the 2-second check of the
+plugin file; any difference unapproves, and the notice and banner say
+which file changed. An approval from before #49 recorded none, so plugins
+that run a project script ask once more.
 `panels/plugin_settings.rs` draws Settings › Plugins (cards, a shortcut
 recorder, shortcut-clash warnings, the approval banner); the ⋮ menu is in
 `title_bar.rs`; palette rows are `Item::Plugin`.

@@ -740,6 +740,7 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
         plugins: _,
         plugin_timeout_secs,
         approved_plugins: _,
+        approved_plugin_scripts: _,
         never_send,
         themes,
         problems: _,

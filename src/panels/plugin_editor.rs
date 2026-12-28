@@ -36,6 +36,10 @@ pub struct ProjectSide<'a> {
     pub plugins: &'a mut Vec<Plugin>,
     /// You've approved the file as it is now.
     pub approved: bool,
+    /// The project files the plugins run, and those changed since you
+    /// approved them (#49).
+    pub scripts: &'a [String],
+    pub changed: &'a [String],
     /// Why `.acky/plugins.toml` couldn't be read.
     pub error: Option<&'a str>,
 }
@@ -777,6 +781,7 @@ fn detail(
         .as_deref()
         .map(|p| p.plugins.clone())
         .unwrap_or_default();
+    let mut scripts: (Vec<String>, Vec<String>) = Default::default();
     let (plugin, approved, project_name, error) = if pick.project {
         let Some(p) = project else {
             return;
@@ -784,6 +789,7 @@ fn detail(
         let approved = p.approved;
         let name = p.name.to_owned();
         let error = p.error.map(str::to_owned);
+        scripts = (p.scripts.to_vec(), p.changed.to_vec());
         (&mut p.plugins[pick.index], approved, Some(name), error)
     } else {
         (&mut mine[pick.index], true, None, None)
@@ -798,7 +804,7 @@ fn detail(
         }
         if !approved {
             ui.add_space(14.0);
-            if approval(ui) {
+            if approval(ui, &scripts.0, &scripts.1) {
                 asks.push(Ask::ApproveProject);
             }
         }
@@ -932,9 +938,9 @@ fn colour_swatches(ui: &mut Ui, plugin: &mut Plugin) {
     });
 }
 
-/// The banner over a project's plugin you haven't approved. True when
-/// Approve was pressed.
-fn approval(ui: &mut Ui) -> bool {
+/// The banner over a project's plugin you haven't approved, naming the
+/// project scripts they run (#49). True when Approve was pressed.
+fn approval(ui: &mut Ui, scripts: &[String], changed: &[String]) -> bool {
     let c = theme::c();
     let mut approve = false;
     Frame::new()
@@ -968,6 +974,30 @@ fn approval(ui: &mut Ui) -> bool {
                         ))
                         .wrap(),
                     );
+                    if !changed.is_empty() {
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "Changed since you approved them: {}",
+                                    changed.join(", ")
+                                ))
+                                .color(c.orange),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    if !scripts.is_empty() {
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(widgets::dim(format!(
+                                "They run scripts from the project: {}. Read those too: a \
+                                 change to them asks again.",
+                                scripts.join(", ")
+                            )))
+                            .wrap(),
+                        );
+                    }
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     approve = ui
