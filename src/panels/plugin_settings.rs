@@ -16,6 +16,10 @@ pub struct ProjectPlugins {
     pub name: String,
     pub plugins: Vec<Plugin>,
     pub approved: bool,
+    /// The project files the plugins run (#49), and those changed since
+    /// you approved them.
+    pub scripts: Vec<String>,
+    pub changed: Vec<String>,
     pub error: Option<String>,
     /// What `$FILE` and the others hold in that window.
     pub vars: Vars,
@@ -36,6 +40,8 @@ pub fn page(
                 name: &p.name,
                 plugins: &mut p.plugins,
                 approved: p.approved,
+                scripts: &p.scripts,
+                changed: &p.changed,
                 error: p.error.as_deref(),
             }),
             &p.vars,

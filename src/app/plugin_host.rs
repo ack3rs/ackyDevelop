@@ -70,12 +70,15 @@ pub struct PluginState {
     queue: VecDeque<(Id, u64)>,
     /// The "needs approving" notice has been shown for this text.
     notified: bool,
+    /// The project files the plugins run, and what each holds now (#49).
+    pub scripts: std::collections::BTreeMap<String, String>,
 }
 
 impl PluginState {
     pub fn load(root: &Path) -> Self {
         let (project, text, error) = plugins::load_project(root);
         Self {
+            scripts: plugins::script_hashes(root, &project),
             saved: project.clone(),
             project,
             text,
@@ -113,17 +116,51 @@ impl Workspace {
         self.project.path.display().to_string()
     }
 
-    /// You've approved the project's plugin file as it is now.
+    /// You've approved the project's plugin file as it is now, and the
+    /// project files its plugins run (#49).
     pub fn plugins_approved(&self, settings: &Settings) -> bool {
         self.plugins.text.is_empty()
-            || settings.approved_plugins.get(&self.key()) == Some(&self.plugins.text)
+            || (settings.approved_plugins.get(&self.key()) == Some(&self.plugins.text)
+                && self.approved_scripts(settings) == self.plugins.scripts)
     }
 
-    /// Approve the project's plugins as they are.
+    /// The scripts as they were approved. An approval from before #49
+    /// recorded none.
+    fn approved_scripts(&self, settings: &Settings) -> std::collections::BTreeMap<String, String> {
+        settings
+            .approved_plugin_scripts
+            .get(&self.key())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The scripts that changed since an approval of the file as it is:
+    /// why it needs approving again. Empty when the file itself changed.
+    pub fn changed_scripts(&self, settings: &Settings) -> Vec<String> {
+        if settings.approved_plugins.get(&self.key()) != Some(&self.plugins.text) {
+            return Vec::new();
+        }
+        let approved = self.approved_scripts(settings);
+        let now = &self.plugins.scripts;
+        let mut changed: Vec<String> = now
+            .iter()
+            .filter(|(name, hash)| approved.get(*name) != Some(*hash))
+            .map(|(name, _)| name.clone())
+            .chain(approved.keys().filter(|n| !now.contains_key(*n)).cloned())
+            .collect();
+        changed.sort();
+        changed.dedup();
+        changed
+    }
+
+    /// Approve the project's plugins as they are, with the scripts they run.
     pub fn approve_plugins(&self, settings: &mut Settings) {
         settings
             .approved_plugins
             .insert(self.key(), self.plugins.text.clone());
+        settings
+            .approved_plugin_scripts
+            .insert(self.key(), self.plugins.scripts.clone());
     }
 
     fn find_plugin(&self, settings: &Settings, id: &Id) -> Option<Plugin> {
@@ -503,6 +540,7 @@ impl Workspace {
             // take that, rather than write this older list over it.
             let (on_disk, text, error) = plugins::load_project(&self.project.path);
             if text != self.plugins.text {
+                self.plugins.scripts = plugins::script_hashes(&self.project.path, &on_disk);
                 self.plugins.project = on_disk.clone();
                 self.plugins.saved = on_disk;
                 self.plugins.text = text;
@@ -519,6 +557,8 @@ impl Workspace {
             match plugins::save_project(&self.project.path, &self.plugins.project) {
                 Ok(text) => {
                     self.plugins.text = text;
+                    self.plugins.scripts =
+                        plugins::script_hashes(&self.project.path, &self.plugins.project);
                     if was_approved {
                         self.approve_plugins(settings);
                     }
@@ -535,11 +575,14 @@ impl Workspace {
         }
         self.plugins.checked = now;
         let (project, text, error) = plugins::load_project(&self.project.path);
-        if text != self.plugins.text {
+        // The scripts too (#49): a pull can change one and not the file.
+        let scripts = plugins::script_hashes(&self.project.path, &project);
+        if text != self.plugins.text || scripts != self.plugins.scripts {
             self.plugins.project = project.clone();
             self.plugins.saved = project;
             self.plugins.text = text;
             self.plugins.error = error;
+            self.plugins.scripts = scripts;
             self.plugins.notified = false;
         }
         if !self.plugins.notified
@@ -547,10 +590,22 @@ impl Workspace {
             && !self.plugins_approved(settings)
         {
             self.plugins.notified = true;
-            self.notices.success(
-                "This project has plugins",
-                "They're in .acky/plugins.toml and stay off until you approve them in the Plugin Editor (Run › Plugin Editor…).",
-            );
+            let changed = self.changed_scripts(settings);
+            if changed.is_empty() {
+                self.notices.success(
+                    "This project has plugins",
+                    "They're in .acky/plugins.toml and stay off until you approve them in the Plugin Editor (Run › Plugin Editor…).",
+                );
+            } else {
+                self.notices.error(
+                    "A script the project's plugins run has changed",
+                    format!(
+                        "{} changed since you approved the plugins, so they're off until you \
+                         approve them again in the Plugin Editor (Run › Plugin Editor…).",
+                        changed.join(", ")
+                    ),
+                );
+            }
         }
     }
 }
