@@ -67,7 +67,7 @@ impl Template {
         format!("{stem}{suffix}")
     }
 
-    fn contents(self, path: &Path) -> String {
+    pub(crate) fn contents(self, path: &Path) -> String {
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
         match self {
             Self::Go | Self::GoTest => {

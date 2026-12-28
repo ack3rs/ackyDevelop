@@ -230,6 +230,29 @@ impl FileTree {
         });
     }
 
+    /// The same menu for a file in the Open Files list (#76). A new name is
+    /// typed in the tree, so Rename… shows the file there first.
+    pub fn file_menu(&mut self, ui: &mut Ui, path: &Path, clicked: &mut Option<PathBuf>) {
+        let entry = Entry {
+            path: path.to_owned(),
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            is_dir: false,
+        };
+        let renaming = |tree: &Self| {
+            tree.draft
+                .as_ref()
+                .is_some_and(|d| d.rename() && d.anchor == path)
+        };
+        let before = renaming(self);
+        self.menu(ui, &entry, clicked);
+        if !before && renaming(self) {
+            self.reveal(path);
+        }
+    }
+
     /// Why `path` can't be rolled back, if it can't.
     pub fn rollback_blocked(&self, path: &Path, is_dir: bool) -> Option<&'static str> {
         let Some((repo, changes)) = self.git.as_ref().filter(|_| self.git_enabled) else {
@@ -314,6 +337,12 @@ impl FileTree {
                 draft.error = None;
             }
             if first {
+                // The click that picked New can land in this same frame
+                // (press and release together, as from an idle window), and
+                // egui hands focus away from a field the click wasn't on, as
+                // the field is drawn. Take it back, or the box closes on the
+                // next frame before it's ever seen (#88).
+                output.response.request_focus();
                 output.state.cursor.set_char_range(Some(CCursorRange::two(
                     CCursor::new(0),
                     CCursor::new(draft.name.chars().count()),

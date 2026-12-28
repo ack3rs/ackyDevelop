@@ -109,6 +109,22 @@ impl FileTree {
         }
     }
 
+    /// A name is being typed for a new, renamed or pasted item (tests).
+    #[cfg(test)]
+    pub fn is_drafting(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    /// Open or close `path`'s folder without scrolling to it (tests).
+    #[cfg(test)]
+    pub fn set_open(&mut self, path: &Path, open: bool) {
+        if open {
+            self.expanded.insert(path.to_owned());
+        } else {
+            self.expanded.remove(path);
+        }
+    }
+
     /// Whether `path`'s folder is open (tests).
     #[cfg(test)]
     pub fn is_expanded(&self, path: &Path) -> bool {

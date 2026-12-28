@@ -346,14 +346,16 @@ fn removed_markers_disappear_after_a_rescan() {
     let mut h = bookmarks_project("bm-remove");
     h.ws().editor.docs.clear();
     fs::write(h.dir.join("internal/orders/handler.go"), "package orders\n").unwrap();
-    for _ in 0..300 {
+    // The rescan is on another thread: wait for it, not a frame count (#85).
+    let start = std::time::Instant::now();
+    while !h.ws().bookmarks.index.entries(Kind::Bookmark).is_empty() {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "bookmark still listed"
+        );
         h.wait(3.0);
-        if h.ws().bookmarks.index.entries(Kind::Bookmark).is_empty() {
-            return;
-        }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    panic!("bookmark still listed");
 }
 
 #[test]
@@ -528,15 +530,13 @@ fn go_to_line_moves_the_caret() {
 impl Harness {
     /// Run frames until the project search has finished.
     pub(super) fn wait_for_search(&mut self) {
-        for _ in 0..500 {
-            self.frame(vec![]);
-            if !self.ws().search.is_running() && !self.ws().search.rerun {
-                self.frame(vec![]);
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        panic!("search didn't finish");
+        // The search runs on another thread: wait for it, not a frame
+        // count (#85). A frame first: a search asked for starts in one.
+        self.frame(vec![]);
+        self.until("the search to finish", |h| {
+            !h.ws().search.is_running() && !h.ws().search.rerun
+        });
+        self.frame(vec![]);
     }
 
     /// Press the first button whose label contains `text`.

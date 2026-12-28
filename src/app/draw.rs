@@ -431,7 +431,7 @@ pub(super) fn show_workspace(
                     crate::panels::open_files::show(
                         ui,
                         &mut ws.editor,
-                        &ws.file_tree,
+                        &mut ws.file_tree,
                         &ws.project.path,
                     );
                 }

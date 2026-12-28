@@ -59,7 +59,9 @@ Editor › **Open files**. In List mode there are no tabs; the open files are
 listed at the top of the Project panel, under **Open Files**, each with its
 folder dimmed after the name. Names take the same Git colours as the
 Project view, and a dot marks unsaved changes. Click a file to show it; its
-× (on hover) or a middle click closes it. **Show the open files list** turns
+× (on hover) or a middle click closes it. Right-click a file for the
+same menu as in the Project view: Reveal in Finder, Copy Path, Rename…,
+Git and the rest. **Show the open files list** turns
 the list off as well, for no tabs and no list at all: switch files with
 Recent Files (⌘E) or Go to File (⇧⌘O).
 
