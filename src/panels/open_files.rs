@@ -2,9 +2,10 @@
 //! Settings › Editor › Open files. Each row is the file's icon and name in
 //! its Git colour, with its folder dimmed after it, and a dot for unsaved
 //! changes that turns into × on hover, as a tab's does. Click a row to show
-//! the file; × or a middle click closes it.
+//! the file; × or a middle click closes it. A right click opens the Project
+//! tree's menu for the file (#76).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use egui::{Align2, CornerRadius, FontId, Sense, TextStyle, Ui, vec2};
 use egui_phosphor::regular as icon;
@@ -17,7 +18,7 @@ use crate::theme;
 /// below it always has room.
 const MOST: f32 = 0.4;
 
-pub fn show(ui: &mut Ui, editor: &mut EditorState, tree: &FileTree, root: &Path) {
+pub fn show(ui: &mut Ui, editor: &mut EditorState, tree: &mut FileTree, root: &Path) {
     let c = theme::c();
     super::side_panel::header(ui, |ui| {
         ui.label(theme::panel_title("Open Files"));
@@ -30,6 +31,8 @@ pub fn show(ui: &mut Ui, editor: &mut EditorState, tree: &FileTree, root: &Path)
     }
     let mut pick = None;
     let mut close = None;
+    // A file picked with the menu's Open.
+    let mut opened: Option<PathBuf> = None;
     egui::ScrollArea::vertical()
         .id_salt("open_files")
         .max_height(ui.available_height() * MOST)
@@ -43,6 +46,7 @@ pub fn show(ui: &mut Ui, editor: &mut EditorState, tree: &FileTree, root: &Path)
                     colour = c.cyan;
                 }
                 let row = Row {
+                    id: doc.id,
                     title: doc.title(),
                     folder: path.and_then(|p| folder(p, root)),
                     icon: if doc.is_diff() {
@@ -55,13 +59,25 @@ pub fn show(ui: &mut Ui, editor: &mut EditorState, tree: &FileTree, root: &Path)
                     active: i == editor.active,
                     tip: path.map_or_else(|| "Not saved yet".to_owned(), crate::projects::tilde),
                 };
-                match row.show(ui) {
+                let (click, response) = row.show(ui);
+                match click {
                     Click::Select => pick = Some(i),
                     Click::Close => close = Some(doc.id),
                     Click::None => {}
                 }
+                // Diff tabs and files not saved yet have no file to act on.
+                if let Some(path) = path.filter(|_| !doc.is_diff()) {
+                    tree.status_request |= response.secondary_clicked();
+                    response.context_menu(|ui| tree.file_menu(ui, path, &mut opened));
+                }
             }
         });
+    if let Some(path) = opened {
+        pick = editor
+            .docs
+            .iter()
+            .position(|d| !d.is_diff() && d.path.as_deref() == Some(path.as_path()));
+    }
     ui.add_space(4.0);
     if let Some(i) = pick {
         editor.active = i;
@@ -87,6 +103,8 @@ enum Glyph {
 }
 
 struct Row {
+    /// The document's id, so the row keeps its menu if the list changes.
+    id: u64,
     title: String,
     folder: Option<String>,
     icon: Glyph,
@@ -103,15 +121,19 @@ enum Click {
 }
 
 impl Row {
-    fn show(self, ui: &mut Ui) -> Click {
+    fn show(self, ui: &mut Ui) -> (Click, egui::Response) {
         let c = theme::c();
         let width = ui.available_width();
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(width, theme::panel_row_height(ui)), Sense::click());
+        let (_, rect) = ui.allocate_space(vec2(width, theme::panel_row_height(ui)));
+        let response = ui.interact(
+            rect,
+            ui.make_persistent_id(("open_file_row", self.id)),
+            Sense::click(),
+        );
         let title = self.title.clone();
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &title));
         let painter = ui.painter_at(rect);
-        if self.active {
+        if self.active || response.context_menu_opened() {
             painter.rect_filled(rect, CornerRadius::same(4), c.accent_fill);
         } else if response.hovered() {
             painter.rect_filled(rect, CornerRadius::same(4), c.hover_bg);
@@ -187,13 +209,14 @@ impl Row {
             );
         }
         let response = response.on_hover_text(&self.tip);
-        if response.middle_clicked() || (response.clicked() && close_hovered) {
+        let click = if response.middle_clicked() || (response.clicked() && close_hovered) {
             Click::Close
         } else if response.clicked() {
             Click::Select
         } else {
             Click::None
-        }
+        };
+        (click, response)
     }
 }
 

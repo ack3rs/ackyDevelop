@@ -474,3 +474,43 @@ fn open_files_show_as_tabs_or_as_a_list_in_the_project_panel() {
     assert_eq!(tabs(&h), 0);
     assert!(!h.has_text("Open Files") && !h.has_button("a.go"));
 }
+
+#[test]
+fn an_open_files_row_has_the_project_menu() {
+    use crate::settings::OpenFiles;
+    let mut h = Harness::with_files("open-files-menu", &[("cmd/a.go", "package a\n")]);
+    let a = h.dir.join("cmd/a.go");
+    let (cmd, b) = (h.dir.join("cmd"), h.dir.join("cmd/b.go"));
+    h.ws().editor.open(&a);
+    h.app.settings.editor.open_files = OpenFiles::List;
+    h.settle();
+    // cmd is closed in the tree, so the only a.go is the list's.
+    assert!(!h.ws().file_tree.is_expanded(&cmd));
+    h.tree_menu("a.go");
+    for item in [
+        "Reveal in Finder",
+        "Copy Path",
+        "Rename… F2",
+        "Move to Trash ⌘⌫",
+    ] {
+        assert!(h.has_button(item), "missing {item}");
+    }
+    h.click("Copy Relative Path");
+    assert_eq!(h.copied.last().map(String::as_str), Some("cmd/a.go"));
+
+    // Rename… is typed in the tree, so the file is shown there.
+    h.tree_menu("a.go");
+    h.click("Rename… F2");
+    h.settle();
+    assert!(h.ws().file_tree.is_expanded(&cmd));
+    h.key_with(Key::A, Modifiers::COMMAND);
+    h.type_text("b.go");
+    h.key(Key::Enter);
+    h.settle();
+    assert!(b.exists() && !a.exists());
+    assert_eq!(
+        h.ws().editor.active_path(),
+        Some(b.as_path()),
+        "the open file follows"
+    );
+}
