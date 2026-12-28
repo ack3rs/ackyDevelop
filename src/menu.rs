@@ -155,6 +155,9 @@ pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
         (
             "Go",
             &[
+                Some(C::Back),
+                Some(C::Forward),
+                None,
                 Some(C::CommandPalette),
                 Some(C::SearchEverywhere),
                 Some(C::GoToFile),

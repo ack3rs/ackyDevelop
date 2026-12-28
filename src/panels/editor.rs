@@ -985,6 +985,13 @@ impl EditorState {
         }
     }
 
+    /// Whether `path` has a tab (a file tab, not a diff of it).
+    pub fn is_open(&self, path: &Path) -> bool {
+        self.docs
+            .iter()
+            .any(|d| !d.is_diff() && d.path.as_deref() == Some(path))
+    }
+
     /// The active text file. A diff tab (#45) isn't one: commands, the
     /// status bar and the like see "no file" while it's showing.
     pub fn active_doc(&self) -> Option<&Doc> {

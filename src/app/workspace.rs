@@ -200,6 +200,28 @@ impl Workspace {
 
     /// Open what a bookmark, a link or the Project tree leads to, or say
     /// why not.
+    /// Note the file showing in Back and Forward's history (#75). True
+    /// when it's a new step.
+    pub(super) fn note_shown(&mut self) -> bool {
+        let Some(doc) = self.editor.active_doc() else {
+            return false;
+        };
+        let Some(path) = &doc.path else {
+            return false;
+        };
+        self.history.showing(path, doc.cursor.0.saturating_sub(1))
+    }
+
+    /// Where Back would go (#75): a file still open.
+    pub(super) fn back(&self) -> Option<&crate::history::Step> {
+        self.history.peek_back(|p| self.editor.is_open(p))
+    }
+
+    /// Where Forward would go.
+    pub(super) fn forward(&self) -> Option<&crate::history::Step> {
+        self.history.peek_forward(|p| self.editor.is_open(p))
+    }
+
     pub(super) fn go(&mut self, nav: bookmarks::Nav, focus: bool) {
         match nav {
             bookmarks::Nav::Open { path, line } => {
@@ -359,6 +381,7 @@ impl Workspace {
             Operation::Move(from, to) => {
                 self.editor.move_tabs(from, to);
                 self.recent_files.moved(from, to);
+                self.history.moved(from, to);
                 self.bookmarks.index.change_paths(from, Some(to));
                 if let Ok(mut index) = self.index.shared.write() {
                     index.forget(from);

@@ -621,6 +621,7 @@ impl AckyDevelop {
             was_focused: true,
             session_saved: Default::default(),
             recent_files: crate::recent_files::RecentFiles::load(path),
+            history: Default::default(),
             session_checked: 0.0,
             window: None,
             window_seen: None,

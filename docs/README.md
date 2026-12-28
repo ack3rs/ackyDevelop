@@ -63,6 +63,12 @@ Project view, and a dot marks unsaved changes. Click a file to show it; its
 the list off as well, for no tabs and no list at all: switch files with
 Recent Files (⌘E) or Go to File (⇧⌘O).
 
+**← and →** beside the branch go back and forward through the files you've
+had showing, like a browser, each to the line you left it on (⌥⌘← and
+⌥⌘→, or Go › Back and Forward). Hover one to see which file it goes to.
+Going back then opening another file drops the way forward, and files
+closed since are skipped.
+
 **Structure** (⌘7) outlines the file you're in: Go declarations and routes,
 Markdown headings, YAML and TOML keys, CSS rules, Makefile targets, and the
 templates and classes in a page. Click an entry to go to it. The one the caret is

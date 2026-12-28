@@ -96,11 +96,22 @@ pub(super) fn show_workspace(
                 plugins: ws.plugin_rows(settings),
                 plugin_running: ws.plugins.running().map(str::to_owned),
             };
+            let name = |s: &crate::history::Step| {
+                s.path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            };
+            let history = title_bar::History {
+                back: ws.back().map(name),
+                forward: ws.forward().map(name),
+            };
             actions.extend(title_bar::show_workspace(
                 ui,
                 &ws.project,
                 &ws.editor,
                 branch.as_deref(),
+                &history,
                 ws.problem_counts(),
                 &run,
             ));
