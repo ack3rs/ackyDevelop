@@ -59,11 +59,23 @@ suggestions, whose HTTP client runs on a Tokio runtime on its own thread.
 ```
 src/
   main.rs            window options (fullsize content view, icon), CLI arg
-  app.rs             AckyDevelop: screens, actions, shortcuts, dialogs,
-                     unsaved-changes prompts, disk watching, panel layout;
-                     `frame()` is one frame (testable without eframe)
-  mcp_tests.rs       the MCP tools, prompt and settings, in the app
-  app_tests.rs       whole-app headless tests (prompts pressed via AccessKit)
+  app.rs             AckyDevelop and Workspace: the types, their state and
+                     constructors; the screens, tools and layout (#46)
+  app/               app's areas, each a child module working on that state:
+                     workspace.rs (session, gopls, problems, file operations,
+                     disk watching), targets.rs (build, run, debug,
+                     breakpoints), git_ops.rs (branches, commit, stash,
+                     update, rollback, pull requests and their overlays),
+                     actions.rs (Action, commands, shortcuts, settings file),
+                     windows.rs (windows, dialogs, leaving, quitting,
+                     palette, MCP routing), frame.rs (one frame of a window),
+                     draw.rs (the side, editor and bottom islands),
+                     app_window.rs (one window's own state), bottom.rs,
+                     plugin_host.rs
+  app/tests.rs       whole-app headless tests: the Harness (prompts pressed
+                     via AccessKit); the tests by feature in app/tests/
+                     (editor, project, git, run, plugins, settings, layout,
+                     mcp, floating)
   activity.rs        the Activity log: what the editor did, one line each;
                      in memory only, shared by every window
   commands.rs        command registry: id, title, shortcut, availability
@@ -77,8 +89,6 @@ src/
   yaml_check/        template.rs (Go template actions), project.rs (closed files)
   suggestions.rs     inline code suggestions: HTTP client, never-send rules (#35)
   plugins.rs         Plugin Runner core: plugins, running, trust (#40)
-  bottom.rs          bottom tabs' contents and floating windows (a child of app) (#57)
-  plugin_host.rs     Plugin Runner, workspace side (a child of app)
   mcp/               MCP server (#34): protocol, server (socket, HTTP), bridge
                      (`--mcp`), host (in the app), tools, secrets
   headless.rs        the app without a window, for tests/ (debug builds only)
@@ -140,7 +150,7 @@ src/
     new_project.rs   its Clone Repository and New Project dialogs (#69)
     title_bar.rs     custom title bar (drag, project menu, run controls)
     tool_strip.rs    left/right icon strips
-    side_panel.rs    left panel: Project, Bookmarks (Commit and Structure: app.rs)
+    side_panel.rs    left panel: Project, Bookmarks (Commit and Structure: app/draw.rs)
     file_tree.rs     cached listing, expansion, pending Project operation
     open_files.rs    List mode: the open files atop the Project panel
     file_tree/menu.rs context menu, clipboard, inline names and deletion prompt
@@ -997,7 +1007,7 @@ text and dirty flag alone.
 ## Testing
 
 `make check` runs clippy (warnings as errors), the format check and all
-tests (446 on 2026-12-15). Whole-app tests in `src/app_tests.rs` drive
+tests (446 on 2026-12-15). Whole-app tests in `src/app/tests.rs` and `src/app/tests/` drive
 `AckyDevelop::frame` headlessly in a temporary project
 (`AckyDevelop::for_tests` never touches the user's settings or recent
 projects) and press prompt buttons through AccessKit. The look lock
@@ -1117,7 +1127,7 @@ with the session (`bottom_tabs`, #50).
 
 ### Floating tabs (#57)
 
-`src/bottom.rs`, a child of `app`, draws what each tab contains
+`src/app/bottom.rs`, a child of `app`, draws what each tab contains
 (`tab_contents`) and the windows tabs can float in (`floating_windows`).
 `Layout.floating` lists the windows. A floating tab stays in `Layout.tools`,
 or in `TerminalPanel.tabs` with `Tab::floating` set, so its state doesn't
@@ -1139,7 +1149,7 @@ its own window's closure. Things a window leads to outside it come back as an
   Commands that show something in the main window bring it forward
   (`raise_main`).
 - The app tests give each window its own input and focus with
-  `set_immediate_viewport_renderer` (`src/float_tests.rs`).
+  `set_immediate_viewport_renderer` (`src/app/tests/floating.rs`).
 
 ## YAML checking (#48, #52)
 
@@ -1266,7 +1276,7 @@ selection plugin that inserts its output at the caret), the project file
 `run` (a thread running `sh -c` in its own process group, with stdin fed
 and both outputs read on threads, a timeout and `Running::stop`, killing the
 whole group), `environment`, `selection_result` and `minimal_edit` (the
-smallest single edit between two texts). `src/plugin_host.rs`, a child of
+smallest single edit between two texts). `src/app/plugin_host.rs`, a child of
 `app`, is the workspace side: `PluginState` (the project's plugins and the
 file's text, the current run, the queue of run-on-save runs),
 `plugin_rows` (every plugin with why it can't run now, for the ⋮ menu, the
