@@ -201,24 +201,20 @@ fn a_target_runs_typed_into_a_new_named_terminal_that_stays_open() {
     h.app
         .handle(&h.ctx.clone(), Action::RunMakeTarget("hello".into()));
     assert_eq!(h.ws().terminal.tabs.len(), tabs + 1, "a new tab every time");
-    for _ in 0..600 {
-        h.frame(vec![]);
+    // A real shell starts, goes quiet, then runs make: on a busy machine
+    // that's seconds, so wait for it rather than count frames (#85).
+    h.until("make's output", |h| {
         let tab = h.ws().terminal.tabs.last_mut().unwrap();
-        let shown = tab
-            .session
+        tab.session
             .as_mut()
             .unwrap()
             .screen_lines()
             .iter()
-            .any(|l| l == "made-42");
-        if shown {
-            assert_eq!(tab.label(), "hello");
-            assert!(tab.exited().is_none(), "the shell stays open after make");
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    panic!("make's output never appeared");
+            .any(|l| l == "made-42")
+    });
+    let tab = h.ws().terminal.tabs.last_mut().unwrap();
+    assert_eq!(tab.label(), "hello");
+    assert!(tab.exited().is_none(), "the shell stays open after make");
 }
 
 #[test]
