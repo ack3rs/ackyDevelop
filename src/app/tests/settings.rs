@@ -732,30 +732,47 @@ fn completion_profiles_are_not_offered_for_prompts() {
     h.app.settings.ai_profiles = three_profiles();
     prompts_page(&mut h);
     h.click("Profile");
-    let fast = h.button("Qwen Fast").expect("listed");
-    assert!(h.is_disabled(fast), "it only completes code");
     assert!(
-        value_of(&h, "Qwen Fast").is_some_and(|v| v.starts_with("Only completes code")),
-        "says why"
+        !h.has_button("Qwen Fast"),
+        "it only completes code: not listed"
     );
+    assert!(h.has_button("Qwen Instruct"), "it follows prompts");
+    assert!(h.has_button("Grok"));
+    assert!(h.has_text("LOCAL · STAYS ON THIS MAC"));
     assert!(
-        h.has_text(
-            "Greyed profiles only complete code. For prompts on this Mac, set up a profile with an Instruct model (Quick or Better)."
-        ),
-        "says what to do"
+        !h.has_text("Greyed profiles only complete code"),
+        "nothing is greyed"
     );
-    let instruct = h.button("Qwen Instruct").expect("listed");
-    assert!(!h.is_disabled(instruct));
-    h.click("Qwen Fast");
+}
+
+#[test]
+fn with_no_local_model_that_chats_prompts_list_no_local_group() {
+    let mut h = Harness::new("prompt-profile-no-local");
+    h.app.settings.ai_profiles = three_profiles();
+    h.app
+        .settings
+        .ai_profiles
+        .retain(|p| p.id != "qwen-instruct");
+    prompts_page(&mut h);
+    h.click("Profile");
     assert!(
-        h.app
-            .settings
-            .ai
-            .prompts
-            .iter()
-            .all(|p| p.profile.is_empty()),
-        "not chosen"
+        !h.has_text("LOCAL · STAYS ON THIS MAC"),
+        "nothing local can run a prompt"
     );
+    assert!(!h.has_button("Qwen Fast"));
+    assert!(h.has_button("Grok"));
+}
+
+#[test]
+fn code_suggestions_still_lists_every_profile() {
+    let mut h = Harness::new("suggest-profile-all");
+    h.app.settings.ai_profiles = three_profiles();
+    suggestions_page(&mut h);
+    h.click("Profile");
+    for name in ["Qwen Fast", "Qwen Instruct", "Grok"] {
+        let b = h.button(name).unwrap_or_else(|| panic!("{name} listed"));
+        assert!(!h.is_disabled(b), "{name}");
+    }
 }
 
 #[test]
@@ -1605,4 +1622,19 @@ fn a_new_local_profile_with_an_instruct_model_can_run_ai_comments() {
     h.mouse_click(&name);
     let id = h.app.settings.ai_profiles[i].id.clone();
     assert_eq!(h.app.settings.ai.prompts[0].profile, id);
+}
+
+#[test]
+fn local_models_say_what_they_can_be_used_for() {
+    let mut h = Harness::new("local-uses");
+    h.app.settings.ai_profiles = three_profiles();
+    profiles_page(&mut h);
+    let fast = value_of(&h, "Qwen Fast").unwrap_or_default();
+    assert!(fast.starts_with("Suggestions only · "), "{fast}");
+    let instruct = value_of(&h, "Qwen Instruct").unwrap_or_default();
+    assert!(!instruct.contains("Suggestions only"), "{instruct}");
+    h.click("Qwen Fast");
+    assert!(h.has_text(
+        "Code Suggestions can use any of these. AI Prompts need one marked AI PROMPTS TOO: the others only complete code."
+    ));
 }

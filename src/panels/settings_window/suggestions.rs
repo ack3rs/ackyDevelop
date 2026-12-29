@@ -1013,6 +1013,14 @@ pub(super) fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Op
         .map(|m| m.trim_end_matches(" in Settings › AI Profiles").to_owned());
     let local = &mut s.local;
     caption(ui, "MODEL ON THIS MAC");
+    ui.add(
+        egui::Label::new(help_rich(
+            "Code Suggestions can use any of these. AI Prompts need one marked AI PROMPTS TOO: the others only complete code.",
+        ))
+        .wrap()
+        .selectable(false),
+    );
+    ui.add_space(6.0);
     card(ui, true, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         for p in &catalog::CATALOG {
@@ -1071,9 +1079,9 @@ pub(super) fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Op
             );
             w.spacing_mut().item_spacing.y = 6.0;
             let (tag, tag_colour) = if p.follows_prompts {
-                ("   FOLLOWS PROMPTS", c.accent)
+                ("   AI PROMPTS TOO", c.accent)
             } else {
-                ("   COMPLETES CODE", c.green)
+                ("   SUGGESTIONS ONLY", c.green)
             };
             w.add(
                 egui::Label::new(job(&[

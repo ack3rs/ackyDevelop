@@ -141,12 +141,23 @@ fn profile_row(ui: &mut Ui, sense: Sense, selected: bool, p: &Profile) -> egui::
         painter.layout_job(job)
     };
     let title = line(name, LABEL_SIZE, c.text);
-    let what = line(&p.summary(), HELP_SIZE, c.text_dim);
+    // A model on this Mac that only completes code says so: AI Prompts
+    // can't use it.
+    let summary = if p.on_this_mac() && !p.can_chat() {
+        format!("Suggestions only · {}", p.summary())
+    } else {
+        p.summary()
+    };
+    let what = line(&summary, HELP_SIZE, c.text_dim);
     let top = rect.center().y - (title.size().y + what.size().y + 3.0) / 2.0;
     let height = title.size().y;
     painter.galley(egui::pos2(x, top), title, c.text);
     painter.galley(egui::pos2(x, top + height + 3.0), what, c.text_dim);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::selected(egui::Role::Button, true, selected, name);
+        info.current_text_value = Some(summary.clone());
+        info
+    });
     response
 }
 
@@ -558,41 +569,28 @@ pub(super) fn profile_field(
         .width(380.0)
         .show(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
+            // For a prompt, only profiles that follow instructions: one that
+            // only completes code would carry on the code, not do as asked.
+            let offered: Vec<&Profile> = profiles
+                .iter()
+                .filter(|p| !only_chat || p.can_chat())
+                .collect();
             for (local, name, group) in [
                 (true, "Local · stays on this Mac", c.green),
                 (false, "Cloud · sends your code", c.orange),
             ] {
-                if !profiles.iter().any(|p| p.on_this_mac() == local) {
+                if !offered.iter().any(|p| p.on_this_mac() == local) {
                     continue;
                 }
                 crate::widgets::popup_caption(ui, name, group);
-                for p in profiles.iter().filter(|p| p.on_this_mac() == local) {
-                    let enabled = !only_chat || p.can_chat();
-                    let about = if enabled {
-                        p.summary()
-                    } else {
-                        format!("Only completes code · {}", p.summary())
-                    };
-                    if choice(ui, &p.name, &about, colour(p), enabled, *chosen == p.id) {
+                for p in offered.iter().filter(|p| p.on_this_mac() == local) {
+                    if choice(ui, &p.name, &p.summary(), colour(p), true, *chosen == p.id) {
                         *chosen = p.id.clone();
                     }
                 }
                 crate::widgets::popup_divider(ui);
             }
-            if only_chat && profiles.iter().any(|p| !p.can_chat()) {
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.add(
-                        egui::Label::new(help_rich(
-                            "Greyed profiles only complete code. For prompts on this Mac, set up a profile with an Instruct model (Quick or Better).",
-                        ))
-                        .wrap()
-                        .selectable(false),
-                    );
-                });
-                ui.add_space(4.0);
-            }
-            if profiles.is_empty() {
+            if offered.is_empty() {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add_space(12.0);
