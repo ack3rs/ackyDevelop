@@ -113,6 +113,12 @@ impl Editor {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, text).unwrap();
         }
+        // A plain terminal prompt, so no picture shows this computer's name
+        // or its user's (macOS's default is `host:dir user$`). `first` may
+        // write its own.
+        for profile in [".profile", ".bash_profile", ".bashrc"] {
+            fs::write(home.path().join(profile), "PS1='\\W $ '\n").unwrap();
+        }
         first(&project);
         let config = if cfg!(target_os = "macos") {
             "Library/Application Support/ackyDevelop"

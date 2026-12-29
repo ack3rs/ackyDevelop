@@ -21,6 +21,7 @@ welcome 1600
 settings-appearance 1600
 debug 1600
 terminal 1600
+settings-ai-profiles 1600
 EOF
 
 # Each GIF, plus a still from it (at the given second) for people who have

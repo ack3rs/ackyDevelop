@@ -550,9 +550,9 @@ fn dot(ui: &Ui, center: egui::Pos2, colour: Color32) {
 }
 
 /// The profile field (320 wide: a dot, the name, a chevron) and its list,
-/// Local then Cloud. With `only_chat`, profiles that
-/// only complete code are shown faded and can't be picked. True when "Set
-/// up profiles…" is clicked.
+/// Local then Cloud. With `only_chat`, profiles that only complete code
+/// are left out, and a group with none left isn't shown. True when "Set up
+/// profiles…" is clicked.
 pub(super) fn profile_field(
     ui: &mut Ui,
     label: &str,
