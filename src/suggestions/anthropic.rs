@@ -7,13 +7,14 @@ use serde_json::{Value, json};
 pub const DEFAULT_MODEL: &str = "claude-haiku-5-5";
 const BASE: &str = "https://api.anthropic.com";
 
-fn base(remote: &Remote) -> String {
-    let b = remote.endpoint.trim().trim_end_matches('/');
-    if b.is_empty() {
-        BASE.to_owned()
-    } else {
-        b.to_owned()
+/// The endpoint, checked like every other provider's: plain HTTP only to
+/// this Mac, so the key and code never cross a network unencrypted.
+fn base(remote: &Remote) -> Result<String, String> {
+    if remote.endpoint.trim().is_empty() {
+        return Ok(BASE.to_owned());
     }
+    let url = super::chat::checked(&remote.endpoint)?;
+    Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
 pub(crate) fn model(remote: &Remote) -> &str {
@@ -45,7 +46,7 @@ pub async fn chat(
         body["output_config"] = json!({"effort": "low"});
     }
     let request = client
-        .post(format!("{}/v1/messages", base(remote)))
+        .post(format!("{}/v1/messages", base(remote)?))
         .header("x-api-key", &remote.api_key)
         .header("anthropic-version", "2023-06-01")
         .json(&body);
@@ -71,7 +72,7 @@ pub async fn chat(
 /// The models your key can use.
 pub async fn models(client: &reqwest::Client, remote: &Remote) -> Result<Vec<String>, String> {
     let request = client
-        .get(format!("{}/v1/models?limit=100", base(remote)))
+        .get(format!("{}/v1/models?limit=100", base(remote)?))
         .header("x-api-key", &remote.api_key)
         .header("anthropic-version", "2023-06-01");
     let value = send_json(request, 1024 * 1024).await?;
@@ -165,5 +166,15 @@ mod tests {
         let seen = seen.recv().unwrap();
         assert!(seen.line.starts_with("GET /v1/models"), "{}", seen.line);
         assert_eq!(seen.header("x-api-key"), Some("fixture-key"));
+    }
+
+    #[test]
+    fn anthropic_refuses_plain_http_to_another_computer() {
+        let err = suggest(
+            &config("http://example.com", ""),
+            request("a.go", "x := ", ""),
+        )
+        .unwrap_err();
+        assert!(err.contains("https://"), "{err}");
     }
 }
