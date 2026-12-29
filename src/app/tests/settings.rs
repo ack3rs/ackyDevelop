@@ -1467,4 +1467,40 @@ fn profiles_can_be_picked_with_the_mouse() {
         .find(|p| p.builtin)
         .unwrap();
     assert_eq!(builtin.profile, "qwen-instruct");
+fn where_code_goes_can_be_closed_for_each_host() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("sent-banner");
+    h.app.settings.ai_profiles = three_profiles();
+    let mut claude = profile("claude", "Claude", ProviderKind::Anthropic);
+    claude.cloud_ok = true;
+    h.app.settings.ai_profiles.push(claude);
+    h.app.settings.suggestions.profile = "grok".into();
+    suggestions_page(&mut h);
+    assert!(h.has_text("Code you edit is sent to api.x.ai"));
+    h.click("Close warning");
+    assert!(!h.has_text("Code you edit is sent to api.x.ai"));
+    assert!(
+        h.app
+            .settings
+            .dismissed
+            .contains(&"sent-to:api.x.ai".to_owned())
+    );
+    // Closed for that host everywhere, but another host still says so.
+    profiles_page(&mut h);
+    h.click("Grok");
+    assert!(!h.has_text("Code you edit is sent to api.x.ai"));
+    h.click("Claude");
+    assert!(h.has_text("Code you edit is sent to api.anthropic.com"));
+}
+
+#[test]
+fn a_host_not_yet_allowed_cannot_be_closed() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("sent-banner-allow");
+    let mut p = profile("p", "P", ProviderKind::Chat);
+    p.endpoint = "http://192.168.1.5:11434/v1".into();
+    h.app.settings.ai_profiles = vec![p];
+    profiles_page(&mut h);
+    assert!(h.has_button("Allow"));
+    assert!(!h.has_button("Close warning"), "it must be answered");
 }
