@@ -301,8 +301,10 @@ mod llama {
     use llama_cpp_2::model::params::LlamaModelParams;
     use llama_cpp_2::sampling::LlamaSampler;
     use llama_cpp_2::token::LlamaToken;
+    use std::mem::ManuallyDrop;
     use std::num::NonZeroU32;
     use std::path::Path;
+    use std::ptr::NonNull;
     use std::sync::OnceLock;
 
     /// llama.cpp is set up once per process.
@@ -322,14 +324,38 @@ mod llama {
             .map_err(Clone::clone)
     }
 
-    /// The context borrows the model: it's declared first so it's dropped
-    /// first, and the model is boxed so it doesn't move.
+    /// The context borrows the model. The model is owned through a raw
+    /// pointer, not a `Box`: moving a `Box` claims it's the only pointer to
+    /// the model, which the context's borrow makes untrue (#98). `Drop`
+    /// ends the context first, then frees the model.
     struct Loaded {
-        ctx: LlamaContext<'static>,
+        ctx: ManuallyDrop<LlamaContext<'static>>,
         sampler: LlamaSampler,
         /// The next position to evaluate.
         at: i32,
-        model: Box<LlamaModel>,
+        model: NonNull<LlamaModel>,
+    }
+
+    // SAFETY: Loaded owns the model alone, as the Box it replaced did, and
+    // LlamaModel is Send; the context already was.
+    unsafe impl Send for Loaded {}
+
+    impl Loaded {
+        fn model(&self) -> &LlamaModel {
+            // SAFETY: from Box::into_raw, freed only in Drop.
+            unsafe { self.model.as_ref() }
+        }
+    }
+
+    impl Drop for Loaded {
+        fn drop(&mut self) {
+            // SAFETY: the context goes first and is never used again; then
+            // nothing borrows the model, which came from Box::into_raw.
+            unsafe {
+                ManuallyDrop::drop(&mut self.ctx);
+                drop(Box::from_raw(self.model.as_ptr()));
+            }
+        }
     }
 
     #[derive(Default)]
@@ -344,19 +370,27 @@ mod llama {
             let params = LlamaModelParams::default().with_n_gpu_layers(999);
             let model = LlamaModel::load_from_file(backend, path, &params)
                 .map_err(|e| format!("Couldn't load the model: {e}"))?;
-            let model = Box::new(model);
-            // SAFETY: the box outlives the context: Loaded drops ctx first.
-            let model_ref: &'static LlamaModel = unsafe { &*(model.as_ref() as *const LlamaModel) };
-            let ctx = model_ref
-                .new_context(
-                    backend,
-                    LlamaContextParams::default()
-                        .with_n_ctx(NonZeroU32::new(super::BUDGET as u32 + 256))
-                        .with_n_batch(512),
-                )
-                .map_err(|e| format!("Couldn't start the model: {e}"))?;
+            let model = NonNull::from(Box::leak(Box::new(model)));
+            // SAFETY: the model lives until Loaded's Drop, which ends the
+            // context first.
+            let model_ref: &'static LlamaModel = unsafe { model.as_ref() };
+            let ctx = model_ref.new_context(
+                backend,
+                LlamaContextParams::default()
+                    .with_n_ctx(NonZeroU32::new(super::BUDGET as u32 + 256))
+                    .with_n_batch(512),
+            );
+            let ctx = match ctx {
+                Ok(ctx) => ctx,
+                Err(e) => {
+                    // SAFETY: the failed context borrowed nothing; nothing
+                    // else has the pointer.
+                    drop(unsafe { Box::from_raw(model.as_ptr()) });
+                    return Err(format!("Couldn't start the model: {e}"));
+                }
+            };
             self.loaded = Some(Loaded {
-                ctx,
+                ctx: ManuallyDrop::new(ctx),
                 sampler: LlamaSampler::greedy(),
                 at: 0,
                 model,
@@ -372,7 +406,7 @@ mod llama {
             let Some(l) = &self.loaded else {
                 return Vec::new();
             };
-            l.model
+            l.model()
                 .vocab()
                 .tokenize(text.as_bytes(), false, special)
                 .into_iter()
@@ -408,7 +442,7 @@ mod llama {
         fn next(&mut self) -> Option<(i32, Vec<u8>)> {
             let l = self.loaded.as_mut()?;
             let token = l.sampler.sample(&l.ctx, -1);
-            let vocab = l.model.vocab();
+            let vocab = l.model().vocab();
             if vocab.is_eog(token) {
                 return None;
             }
@@ -621,6 +655,26 @@ mod tests {
     }
 
     /// Needs the 0.5B model downloaded in Settings: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_model_loads_unloads_and_loads_again() {
+        let p = crate::suggestions::catalog::find("qwen2.5-coder-0.5b").unwrap();
+        let model = crate::suggestions::catalog::path(p).unwrap();
+        assert!(model.exists(), "download the 0.5B model first");
+        let mut g = real();
+        for _ in 0..3 {
+            g.load(&model).unwrap();
+            let tokens = g.tokenize("package main", false);
+            assert!(!tokens.is_empty());
+            g.eval(0, &tokens).unwrap();
+            assert!(g.next().is_some());
+            g.unload();
+        }
+        // Loading over a loaded model frees the first one.
+        g.load(&model).unwrap();
+        g.load(&model).unwrap();
+    }
+
     #[test]
     #[ignore]
     fn real_model_completes_a_go_line() {
