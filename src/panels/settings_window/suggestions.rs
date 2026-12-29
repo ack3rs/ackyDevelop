@@ -678,9 +678,17 @@ fn choice(
 /// "Code you edit is sent to api.anthropic.com".
 /// Where code goes. Until you agree, it says where it would go, with
 /// Allow: true when that was clicked.
-pub(super) fn banner(ui: &mut Ui, host: &str, agreed: bool) -> bool {
+/// Once agreed, it can be closed for good with its ×: remembered per host
+/// in `dismissed`, so a new host says so again.
+pub(super) fn banner(ui: &mut Ui, host: &str, agreed: bool, dismissed: &mut Vec<String>) -> bool {
+    use crate::panels::plugin_editor::Labelled;
     let c = theme::c();
+    let key = format!("sent-to:{host}");
+    if agreed && dismissed.contains(&key) {
+        return false;
+    }
     let mut allow = false;
+    let mut close = false;
     ui.add_space(12.0);
     Frame::new()
         .fill(theme::mix(c.island_bg, c.orange, 0.12))
@@ -709,13 +717,28 @@ pub(super) fn banner(ui: &mut Ui, host: &str, agreed: bool) -> bool {
                     .wrap()
                     .selectable(false),
                 );
-                if !agreed {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if !agreed {
                         allow = button(ui, "Allow").clicked();
-                    });
-                }
+                        return;
+                    }
+                    let x = egui::Button::new(
+                        RichText::new(icon::X)
+                            .font(theme::interface_icons(1.0))
+                            .color(c.text_dim),
+                    )
+                    .frame(false);
+                    close = ui
+                        .add(x)
+                        .labelled("Close warning")
+                        .on_hover_text(format!("Close: you won't see this again for {host}"))
+                        .clicked();
+                });
             });
         });
+    if close {
+        dismissed.push(key);
+    }
     allow
 }
 
@@ -829,7 +852,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
     }
     let kind = config.provider().or(kind);
     if let Some(host) = config.sends_to()
-        && banner(ui, &host, config.cloud_agreed())
+        && banner(ui, &host, config.cloud_agreed(), &mut settings.dismissed)
         && let Some(k) = kind
     {
         state.suggest.confirm = Some(k);
