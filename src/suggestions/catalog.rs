@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 /// One model file, exactly as published.
 #[derive(Debug)]
@@ -147,32 +148,47 @@ pub struct Download {
 
 type Shared = Arc<Mutex<Download>>;
 
+/// A lock a panicking thread left behind is still read: one failed
+/// download must not take the UI down with it.
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Downloads by model id, so they go on while Settings is closed.
 static DOWNLOADS: LazyLock<Mutex<HashMap<&'static str, Shared>>> = LazyLock::new(Default::default);
 
 /// The download of `id`, if one was started.
 pub fn progress(id: &str) -> Option<Download> {
-    let map = DOWNLOADS.lock().unwrap();
-    map.get(id).map(|d| d.lock().unwrap().clone())
+    let map = lock(&DOWNLOADS);
+    map.get(id).map(|d| lock(d).clone())
 }
 
 /// Start (or resume) downloading `p` from Hugging Face.
 pub fn start(p: &'static Pinned, ctx: egui::Context) {
+    // Never twice into the same .part file.
+    if running(p.id) {
+        return;
+    }
     let Some(dir) = dir() else { return };
     let shared = start_in(p, BASE, &dir, ctx);
-    DOWNLOADS.lock().unwrap().insert(p.id, shared);
+    lock(&DOWNLOADS).insert(p.id, shared);
 }
 
 /// Stop a download; what's arrived is kept for next time.
 pub fn cancel(id: &str) {
-    if let Some(d) = DOWNLOADS.lock().unwrap().get(id) {
-        d.lock().unwrap().cancel.store(true, Ordering::Relaxed);
+    if let Some(d) = lock(&DOWNLOADS).get(id) {
+        lock(d).cancel.store(true, Ordering::Relaxed);
     }
 }
 
 /// Forget a finished download (after Remove, or to clear its error).
+/// A download of `id` that hasn't finished.
+pub fn running(id: &str) -> bool {
+    progress(id).is_some_and(|d| !d.finished)
+}
+
 pub fn forget(id: &str) {
-    DOWNLOADS.lock().unwrap().remove(id);
+    lock(&DOWNLOADS).remove(id);
 }
 
 pub fn start_in(p: &'static Pinned, base: &str, dir: &Path, ctx: egui::Context) -> Shared {
@@ -184,8 +200,11 @@ pub fn start_in(p: &'static Pinned, base: &str, dir: &Path, ctx: egui::Context) 
     let dir = dir.to_owned();
     let out = shared.clone();
     std::thread::spawn(move || {
-        let result = fetch(p, &url, &dir, &out, &ctx);
-        let mut d = out.lock().unwrap();
+        let fetched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            fetch(p, &url, &dir, &out, &ctx)
+        }));
+        let result = fetched.unwrap_or_else(|_| Err("The download stopped unexpectedly".into()));
+        let mut d = lock(&out);
         d.error = result.err();
         d.finished = true;
         drop(d);
@@ -227,7 +246,7 @@ fn fetch(
             hash.update(&buf[..n]);
         }
     }
-    let cancel = out.lock().unwrap().cancel.clone();
+    let cancel = lock(out).cancel.clone();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -262,7 +281,8 @@ fn fetch(
             have = 0;
             hash = sha2::Sha256::new();
         }
-        out.lock().unwrap().done = have;
+        lock(out).done = have;
+        let mut shown = Instant::now();
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err("Download cancelled".to_owned());
@@ -280,8 +300,12 @@ fn fetch(
             file.write_all(&chunk).map_err(cant)?;
             hash.update(&chunk);
             have += chunk.len() as u64;
-            out.lock().unwrap().done = have;
-            ctx.request_repaint();
+            lock(out).done = have;
+            // Often enough to look smooth, not once per chunk.
+            if shown.elapsed() >= Duration::from_millis(100) {
+                shown = Instant::now();
+                ctx.request_repaint();
+            }
         }
         Ok(())
     });
@@ -304,6 +328,46 @@ mod tests {
     use std::time::Duration;
 
     const DATA: &[u8] = b"GGUF pretend weights, forty-eight bytes long!!!!";
+
+    fn poisoned() -> Shared {
+        let shared: Shared = Arc::default();
+        let held = shared.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = held.lock().unwrap();
+            panic!("a worker panics");
+        })
+        .join();
+        assert!(shared.is_poisoned());
+        shared
+    }
+
+    #[test]
+    fn a_panicked_download_never_takes_the_ui_down() {
+        DOWNLOADS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert("test-poisoned", poisoned());
+        assert!(progress("test-poisoned").is_some());
+        cancel("test-poisoned");
+        forget("test-poisoned");
+    }
+
+    #[test]
+    fn a_download_in_progress_is_not_started_twice() {
+        let going: Shared = Arc::default();
+        DOWNLOADS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert("test-going", going.clone());
+        assert!(running("test-going"));
+        going.lock().unwrap().finished = true;
+        assert!(
+            !running("test-going"),
+            "finished: Download again may start it"
+        );
+        assert!(!running("test-never"));
+        forget("test-going");
+    }
 
     fn sha(bytes: &[u8]) -> String {
         use sha2::Digest;
