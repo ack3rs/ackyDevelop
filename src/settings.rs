@@ -291,14 +291,6 @@ pub enum ProviderKind {
     Google,
 }
 impl ProviderKind {
-    pub const ALL: [Self; 6] = [
-        Self::Local,
-        Self::Apple,
-        Self::Chat,
-        Self::Fim,
-        Self::Anthropic,
-        Self::Google,
-    ];
     pub fn title(self) -> &'static str {
         match self {
             Self::Local => "On this Mac",

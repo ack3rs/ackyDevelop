@@ -322,11 +322,12 @@ fn editor(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings, op: &mut
             },
         );
         let shown = s.clone();
+        let shown_kind = settings.ai_profiles[i].kind;
         let picked = &mut state.profile_suggest.picked;
         rows.row(
             ui,
             "Runs on",
-            help_rich("Local ones keep your code on this Mac; cloud ones send it"),
+            help_rich(suggestions::provider_help(Some(shown_kind))),
             320.0,
             |ui| suggestions::provider_field(ui, &shown, picked, "Runs on"),
         );
@@ -370,4 +371,240 @@ fn editor(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings, op: &mut
         );
         ui.add_space(12.0);
     });
+}
+
+/// For the command palette: the settings each profile holds.
+pub(super) const ENTRIES: [Entry; 7] = [
+    Entry {
+        pane: Pane::AiProfiles,
+        label: "AI Profiles",
+        help: "Models and how to reach them, for Code Suggestions and AI Prompts",
+    },
+    Entry {
+        pane: Pane::AiProfiles,
+        label: "Runs on",
+        help: "On this Mac, Apple Intelligence or a cloud provider",
+    },
+    Entry {
+        pane: Pane::AiProfiles,
+        label: "Endpoint",
+        help: "The address of an OpenAI-compatible or FIM server",
+    },
+    Entry {
+        pane: Pane::AiProfiles,
+        label: "API key",
+        help: "Kept only in your own settings.toml, never in the project",
+    },
+    Entry {
+        pane: Pane::AiProfiles,
+        label: "Model",
+        help: "The model a profile asks",
+    },
+    Entry {
+        pane: Pane::AiProfiles,
+        label: "Tokens used",
+        help: "As your provider reported them",
+    },
+    Entry {
+        pane: Pane::AiProfiles,
+        label: "Storage",
+        help: "Where models on this Mac are kept",
+    },
+];
+
+/// Pause after typing that suits a profile: short on this Mac, longer in
+/// the cloud.
+pub(super) fn delay_for(p: Option<&Profile>) -> u32 {
+    match p {
+        None => crate::settings::Suggestions::default().delay_ms,
+        Some(p) if p.on_this_mac() => ProviderKind::Local.default_delay(),
+        Some(p) => p.kind.default_delay(),
+    }
+}
+
+fn dot(ui: &Ui, center: egui::Pos2, colour: Color32) {
+    ui.painter().circle_filled(center, 4.0, colour);
+}
+
+/// The profile field (320 wide: a dot, the name, a chevron) and its list,
+/// Local then Cloud. `default` is AI Prompts' default profile, offered
+/// first as "Default · {name}" (value ""). With `only_chat`, profiles that
+/// only complete code are shown faded and can't be picked. True when "Set
+/// up profiles…" is clicked.
+pub(super) fn profile_field(
+    ui: &mut Ui,
+    label: &str,
+    profiles: &[Profile],
+    chosen: &mut String,
+    default: Option<&str>,
+    only_chat: bool,
+) -> bool {
+    let c = theme::c();
+    let find = |id: &str| profiles.iter().find(|p| !id.is_empty() && p.id == id);
+    let default_text = default.map(|id| match find(id) {
+        Some(p) => format!("Default · {}", p.name),
+        None => "Default · none chosen".to_owned(),
+    });
+    let (text, shown) = match (find(chosen), &default_text) {
+        (Some(p), _) => (p.name.clone(), colour(p)),
+        (None, Some(d)) if chosen.is_empty() => {
+            (d.clone(), default.and_then(find).map_or(c.text_dim, colour))
+        }
+        _ => ("Choose a profile".to_owned(), c.text_dim),
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(320.0, 34.0), Sense::click());
+    let fill = if response.hovered() {
+        c.hover_bg
+    } else {
+        c.window_bg
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(6),
+        fill,
+        Stroke::new(1.0, c.control_edge),
+        egui::StrokeKind::Inside,
+    );
+    dot(ui, egui::pos2(rect.left() + 14.0, rect.center().y), shown);
+    let mut words = egui::text::LayoutJob::simple_singleline(text.clone(), text_font(0.0), c.text);
+    words.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 26.0 - 34.0);
+    let words = ui.painter().layout_job(words);
+    let at = egui::pos2(rect.left() + 26.0, rect.center().y - words.size().y / 2.0);
+    ui.painter().galley(at, words, c.text);
+    ui.painter().text(
+        egui::pos2(rect.right() - 14.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        icon::CARET_DOWN,
+        theme::interface_icons(1.0),
+        c.text_dim,
+    );
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, label);
+        info.current_text_value = Some(text.clone());
+        info
+    });
+    let mut set_up = false;
+    egui::Popup::menu(&response)
+        .frame(crate::widgets::popup_frame())
+        .width(380.0)
+        .show(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            if let Some(d) = &default_text {
+                let p = default.and_then(find);
+                let about = p.map_or("Set one under Default profile".to_owned(), |p| p.summary());
+                let dot = p.map_or(c.text_dim, colour);
+                if choice(ui, d, &about, dot, p.is_some(), chosen.is_empty()) {
+                    chosen.clear();
+                }
+                crate::widgets::popup_divider(ui);
+            }
+            for (local, name, group) in [
+                (true, "Local · stays on this Mac", c.green),
+                (false, "Cloud · sends your code", c.orange),
+            ] {
+                if !profiles.iter().any(|p| p.on_this_mac() == local) {
+                    continue;
+                }
+                crate::widgets::popup_caption(ui, name, group);
+                for p in profiles.iter().filter(|p| p.on_this_mac() == local) {
+                    let enabled = !only_chat || p.can_chat();
+                    let about = if enabled {
+                        p.summary()
+                    } else {
+                        format!("Only completes code · {}", p.summary())
+                    };
+                    if choice(ui, &p.name, &about, colour(p), enabled, *chosen == p.id) {
+                        *chosen = p.id.clone();
+                    }
+                }
+                crate::widgets::popup_divider(ui);
+            }
+            if profiles.is_empty() {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.add(egui::Label::new(help_rich("No profiles yet")).selectable(false));
+                });
+                ui.add_space(6.0);
+            }
+            let row = ui.add(
+                egui::Button::new(
+                    RichText::new("Set up profiles…")
+                        .font(text_font(0.0))
+                        .color(c.accent),
+                )
+                .frame(false)
+                .min_size(vec2(ui.available_width(), 32.0)),
+            );
+            if row.clicked() {
+                set_up = true;
+                ui.close();
+            }
+        });
+    set_up
+}
+
+/// One row in the profile list: a dot, the name, a line about it. True
+/// when it's picked.
+fn choice(
+    ui: &mut Ui,
+    name: &str,
+    about: &str,
+    dot_colour: Color32,
+    enabled: bool,
+    current: bool,
+) -> bool {
+    let c = theme::c();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), sense);
+    let fill = if current {
+        c.accent_fill
+    } else if enabled && response.hovered() {
+        c.hover_bg
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+    let fade = |colour: Color32| {
+        if enabled {
+            colour
+        } else {
+            colour.gamma_multiply(0.55)
+        }
+    };
+    dot(
+        ui,
+        egui::pos2(rect.left() + 16.0, rect.center().y),
+        fade(dot_colour),
+    );
+    let x = rect.left() + 32.0;
+    let width = rect.right() - x - 10.0;
+    for (text, top, size, colour) in [
+        (name, 9.0, LABEL_SIZE, c.text),
+        (about, 29.0, HELP_SIZE, c.text_dim),
+    ] {
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            text.to_owned(),
+            text_font(size),
+            fade(colour),
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        let galley = ui.painter().layout_job(job);
+        ui.painter()
+            .galley(egui::pos2(x, rect.top() + top), galley, fade(colour));
+    }
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::selected(egui::Role::Button, enabled, current, name);
+        info.current_text_value = Some(about.to_owned());
+        info
+    });
+    if response.clicked() {
+        ui.close();
+        return true;
+    }
+    false
 }

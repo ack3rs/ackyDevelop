@@ -600,7 +600,7 @@ fn dragging_a_prompt_moves_it() {
     assert_eq!(titles, ["Explain", "AI Comments"]);
 }
 
-// ---- Settings › Code Suggestions: one provider at a time (#20) --------
+// ---- Settings › Code Suggestions and AI Prompts choose a profile ------
 
 pub(super) fn suggestions_page(h: &mut Harness) {
     h.app.settings_ui.open = true;
@@ -612,37 +612,158 @@ pub(super) fn suggestions_page(h: &mut Harness) {
     }
 }
 
+fn prompts_page(h: &mut Harness) {
+    h.app.settings_ui.open = true;
+    h.app
+        .settings_ui
+        .show_pane(settings_window::Pane::AiPrompts);
+    for _ in 0..4 {
+        h.frame(vec![]);
+    }
+}
+
+/// A profile of `kind`, nothing else set.
+fn profile(
+    id: &str,
+    name: &str,
+    kind: crate::settings::ProviderKind,
+) -> crate::ai_profiles::Profile {
+    crate::ai_profiles::Profile {
+        id: id.into(),
+        name: name.into(),
+        kind,
+        ..Default::default()
+    }
+}
+
+/// Qwen Fast (completes code), Qwen Instruct (follows prompts), Grok.
+fn three_profiles() -> Vec<crate::ai_profiles::Profile> {
+    use crate::settings::ProviderKind;
+    let mut fast = profile("qwen-fast", "Qwen Fast", ProviderKind::Local);
+    fast.local.model = "qwen2.5-coder-0.5b".into();
+    let mut instruct = profile("qwen-instruct", "Qwen Instruct", ProviderKind::Local);
+    instruct.local.model = "qwen2.5-coder-1.5b-instruct".into();
+    let mut grok = profile("grok", "Grok", ProviderKind::Chat);
+    grok.endpoint = "https://api.x.ai/v1".into();
+    grok.api_key = "k".into();
+    grok.model = "grok-4.7".into();
+    grok.cloud_ok = true;
+    vec![fast, instruct, grok]
+}
+
+/// The value an accessible button says it holds.
+fn value_of(h: &Harness, label: &str) -> Option<String> {
+    let id = h.button(label)?;
+    h.nodes
+        .iter()
+        .find(|(i, _)| *i == id)
+        .and_then(|(_, n)| n.value().map(str::to_owned))
+}
+
+/// One profile, shown on Settings › AI Profiles.
+fn one_profile(h: &mut Harness, kind: crate::settings::ProviderKind) {
+    h.app.settings.ai_profiles = vec![profile("p", "P", kind)];
+    profiles_page(h);
+}
+
+fn the_profile(h: &Harness) -> &crate::ai_profiles::Profile {
+    &h.app.settings.ai_profiles[0]
+}
+
+#[test]
+fn suggestions_pick_a_profile() {
+    let mut h = Harness::new("suggest-profile");
+    h.app.settings.ai_profiles = three_profiles();
+    suggestions_page(&mut h);
+    assert_eq!(value_of(&h, "Profile").as_deref(), Some("Choose a profile"));
+    h.click("Profile");
+    assert!(h.has_button("Set up profiles…"));
+    h.click("Qwen Fast");
+    assert_eq!(h.app.settings.suggestions.profile, "qwen-fast");
+    assert_eq!(value_of(&h, "Profile").as_deref(), Some("Qwen Fast"));
+    assert_eq!(h.app.settings.suggestions.delay_ms, 200);
+    h.click("Profile");
+    h.click("Grok");
+    assert_eq!(h.app.settings.suggestions.profile, "grok");
+    assert_eq!(
+        h.app.settings.suggestions.delay_ms, 650,
+        "cloud answers take longer"
+    );
+    assert!(h.has_text("Code you edit is sent to api.x.ai"));
+    h.click("Profile");
+    h.click("Set up profiles…");
+    assert_eq!(h.app.settings_ui.pane(), settings_window::Pane::AiProfiles);
+}
+
+#[test]
+fn prompt_picks_its_own_profile() {
+    let mut h = Harness::new("prompt-profile");
+    h.app.settings.ai_profiles = three_profiles();
+    h.app.settings.ai.profile = "qwen-instruct".into();
+    h.app.settings.ai.prompts.push(crate::ai_prompts::Prompt {
+        title: "New Web Function".into(),
+        prompt: "Write a handler".into(),
+        ..Default::default()
+    });
+    let i = h.app.settings.ai.prompts.len() - 1;
+    prompts_page(&mut h);
+    assert!(h.has_text("DEFAULT PROFILE"));
+    h.click("New Web Function");
+    assert!(h.has_text("MODEL"));
+    assert_eq!(
+        value_of(&h, "Profile").as_deref(),
+        Some("Default · Qwen Instruct")
+    );
+    h.click("Profile");
+    h.click("Grok");
+    assert_eq!(h.app.settings.ai.prompts[i].profile, "grok");
+    assert!(h.has_text("Code this prompt sends goes to api.x.ai"));
+    assert_eq!(
+        value_of(&h, "New Web Function").as_deref(),
+        Some("Function · in the AI panel · Grok"),
+        "the list says so"
+    );
+    h.click("Profile");
+    h.click("Default · Qwen Instruct");
+    assert_eq!(h.app.settings.ai.prompts[i].profile, "");
+    h.click("Default profile");
+    h.click("Grok");
+    assert_eq!(h.app.settings.ai.profile, "grok");
+}
+
+#[test]
+fn completion_profiles_are_not_offered_for_prompts() {
+    let mut h = Harness::new("prompt-profile-fim");
+    h.app.settings.ai_profiles = three_profiles();
+    prompts_page(&mut h);
+    h.click("Default profile");
+    let fast = h.button("Qwen Fast").expect("listed");
+    assert!(h.is_disabled(fast), "it only completes code");
+    assert!(
+        value_of(&h, "Qwen Fast").is_some_and(|v| v.starts_with("Only completes code")),
+        "says why"
+    );
+    let instruct = h.button("Qwen Instruct").expect("listed");
+    assert!(!h.is_disabled(instruct));
+    h.click("Qwen Fast");
+    assert_eq!(h.app.settings.ai.profile, "", "not chosen");
+}
+
 #[test]
 fn a_fresh_install_chooses_nothing_for_you() {
     use crate::settings::ProviderKind;
     let mut h = Harness::new("provider-none");
     suggestions_page(&mut h);
-    let value = |h: &Harness| {
-        let id = h.button("Provider").unwrap();
-        h.nodes
-            .iter()
-            .find(|(i, _)| *i == id)
-            .unwrap()
-            .1
-            .value()
-            .map(str::to_owned)
-    };
-    assert_eq!(value(&h).as_deref(), Some("Choose a provider"));
-    assert!(
-        !h.has_text("MODEL ON THIS MAC"),
-        "no provider's settings yet"
-    );
-    assert!(!h.has_text("APPLE INTELLIGENCE"));
-    // On this Mac, chosen, still has no model chosen and downloads nothing.
-    h.click("Provider");
-    h.click("On this Mac");
+    assert_eq!(value_of(&h, "Profile").as_deref(), Some("Choose a profile"));
+    assert!(h.app.settings.ai_profiles.is_empty());
+    assert!(!h.has_text("MODEL ON THIS MAC"), "no provider's settings");
+    // A new profile runs on this Mac, with no model chosen and nothing downloaded.
+    profiles_page(&mut h);
+    h.click("New Profile");
     h.frame(vec![]);
-    assert_eq!(
-        h.app.settings.suggestions.provider(),
-        Some(ProviderKind::Local)
-    );
-    assert_eq!(h.app.settings.suggestions.local.model, "");
-    assert_eq!(value(&h).as_deref(), Some("On this Mac · Choose a model"));
+    assert_eq!(the_profile(&h).kind, ProviderKind::Local);
+    assert_eq!(the_profile(&h).local.model, "");
+    assert_eq!(h.app.settings.suggestions.profile, "", "not chosen for you");
     assert!(h.has_text("● Choose a model"));
     assert!(
         !h.nodes.iter().any(|(_, n)| n.role() == accesskit::Role::RadioButton
@@ -660,90 +781,75 @@ fn a_fresh_install_chooses_nothing_for_you() {
 
 #[test]
 fn a_first_cloud_provider_can_be_cancelled() {
+    use crate::settings::ProviderKind;
     let mut h = Harness::new("provider-none-cloud");
-    suggestions_page(&mut h);
-    h.click("Provider");
+    one_profile(&mut h, ProviderKind::Local);
+    h.click("Runs on");
     h.click("Anthropic");
     assert!(h.has_text("Send your code to Anthropic?"));
-    h.click("Cancel");
-    assert_eq!(h.app.settings.suggestions.provider(), None);
-    assert!(!h.app.settings.suggestions.cloud_ok);
+    h.click("Keep On this Mac");
+    assert_eq!(the_profile(&h).kind, ProviderKind::Local);
+    assert!(!the_profile(&h).cloud_ok);
 }
 
 #[test]
 fn choosing_a_cloud_provider_asks_once() {
     use crate::settings::ProviderKind;
     let mut h = Harness::new("provider-cloud");
-    suggestions_page(&mut h);
-    h.click("Provider");
+    one_profile(&mut h, ProviderKind::Local);
+    h.click("Runs on");
     h.click("Anthropic");
     assert!(h.has_text("Send your code to Anthropic?"));
     assert_eq!(
-        h.app.settings.suggestions.provider(),
-        None,
+        the_profile(&h).kind,
+        ProviderKind::Local,
         "not until you say"
     );
     h.click("Use Anthropic");
-    let s = &h.app.settings.suggestions;
-    assert_eq!(s.provider(), Some(ProviderKind::Anthropic));
-    assert!(s.cloud_ok);
-    assert_eq!(s.delay_ms, 650);
-    h.click("Provider");
+    assert_eq!(the_profile(&h).kind, ProviderKind::Anthropic);
+    assert!(the_profile(&h).cloud_ok);
+    h.click("Runs on");
     h.click("Google");
     assert!(!h.has_text("Send your code to Google?"), "asked once");
-    assert_eq!(
-        h.app.settings.suggestions.provider(),
-        Some(ProviderKind::Google)
-    );
-}
-
-#[test]
-fn keeping_the_local_provider_changes_nothing() {
-    use crate::settings::ProviderKind;
-    let mut h = Harness::new("provider-keep");
-    h.app.settings.suggestions.choose(ProviderKind::Local);
-    suggestions_page(&mut h);
-    h.click("Provider");
-    h.click("Google");
-    h.click("Keep On this Mac");
-    let s = &h.app.settings.suggestions;
-    assert_eq!(s.provider(), Some(ProviderKind::Local));
-    assert!(!s.cloud_ok);
-    assert!(!h.has_text("Send your code to Google?"));
+    assert_eq!(the_profile(&h).kind, ProviderKind::Google);
 }
 
 #[test]
 fn a_cloud_provider_says_where_code_goes() {
     use crate::settings::ProviderKind;
     let mut h = Harness::new("provider-host");
-    suggestions_page(&mut h);
-    assert!(!h.has_text("Code you edit is sent to api.anthropic.com"));
-    let s = &mut h.app.settings.suggestions;
-    s.cloud_ok = true;
-    s.choose(ProviderKind::Anthropic);
+    one_profile(&mut h, ProviderKind::Local);
+    assert!(!h.has_text("Code you edit is sent to"));
+    let p = &mut h.app.settings.ai_profiles[0];
+    p.cloud_ok = true;
+    p.kind = ProviderKind::Anthropic;
     h.frame(vec![]);
     h.frame(vec![]);
     assert!(h.has_text("Code you edit is sent to api.anthropic.com"));
-    let s = &mut h.app.settings.suggestions;
-    s.choose(ProviderKind::Fim);
-    s.fim.endpoint = "https://codestral.mistral.ai/v1".into();
+    let p = &mut h.app.settings.ai_profiles[0];
+    p.kind = ProviderKind::Fim;
+    p.endpoint = "https://codestral.mistral.ai/v1".into();
     h.frame(vec![]);
     h.frame(vec![]);
     assert!(h.has_text("Code you edit is sent to codestral.mistral.ai"));
 }
 
 #[test]
-fn old_chat_settings_show_chat_without_asking() {
+fn old_chat_settings_become_a_profile_without_asking() {
     let mut h = Harness::new("provider-old");
-    h.app.settings.suggestions = crate::settings::Settings::from_toml(
+    let old = crate::settings::Settings::from_toml(
         "[suggestions]\nenabled = true\nendpoint = \"https://api.x.ai/v1\"\nmodel = \"grok\"\n",
     )
-    .unwrap()
-    .suggestions;
+    .unwrap();
+    h.app.settings.ai_profiles = old.ai_profiles;
+    h.app.settings.suggestions = old.suggestions;
     suggestions_page(&mut h);
-    assert!(h.has_text("OpenAI-compatible"));
+    assert_eq!(value_of(&h, "Profile").as_deref(), Some("Grok"));
+    profiles_page(&mut h);
+    assert!(h.has_text("OPENAI-COMPATIBLE"));
     assert!(h.has_text("Code you edit is sent to api.x.ai"));
     assert!(h.has_text("Endpoint"));
+    assert!(!h.has_text("Send your code to"), "already agreed");
 }
 
 #[test]
@@ -751,10 +857,10 @@ fn apple_intelligence_is_greyed_with_the_fix_until_it_is_ready() {
     let fix = "Run `fm license` in Terminal to agree to Apple's terms";
     crate::suggestions::apple::pretend(Some(Some(fix.into())));
     let mut h = Harness::new("provider-apple");
-    suggestions_page(&mut h);
-    h.click("Provider");
+    one_profile(&mut h, crate::settings::ProviderKind::Local);
+    h.click("Runs on");
     let id = h.button("Apple Intelligence").expect("in the list");
-    assert!(h.nodes.iter().any(|(i, n)| *i == id && n.is_disabled()));
+    assert!(h.is_disabled(id));
     assert!(h.has_text(fix));
     crate::suggestions::apple::pretend(None);
 }
@@ -763,16 +869,13 @@ fn apple_intelligence_is_greyed_with_the_fix_until_it_is_ready() {
 fn apple_intelligence_can_be_picked_when_ready() {
     crate::suggestions::apple::pretend(Some(None));
     let mut h = Harness::new("provider-apple-ready");
-    suggestions_page(&mut h);
-    h.click("Provider");
+    one_profile(&mut h, crate::settings::ProviderKind::Local);
+    h.click("Runs on");
     let id = h.button("Apple Intelligence").expect("in the list");
-    assert!(!h.nodes.iter().any(|(i, n)| *i == id && n.is_disabled()));
+    assert!(!h.is_disabled(id));
     h.click("Apple Intelligence");
     h.frame(vec![]);
-    assert_eq!(
-        h.app.settings.suggestions.provider(),
-        Some(crate::settings::ProviderKind::Apple)
-    );
+    assert_eq!(the_profile(&h).kind, crate::settings::ProviderKind::Apple);
     assert!(h.has_text("● Ready · on this Mac"));
     crate::suggestions::apple::pretend(None);
 }
@@ -781,10 +884,10 @@ fn apple_intelligence_can_be_picked_when_ready() {
 fn each_provider_shows_its_own_settings() {
     use crate::settings::ProviderKind;
     let mut h = Harness::new("provider-rows");
-    h.app.settings.suggestions.cloud_ok = true;
-    suggestions_page(&mut h);
+    one_profile(&mut h, ProviderKind::Local);
+    h.app.settings.ai_profiles[0].cloud_ok = true;
     let shows = |h: &mut Harness, kind: ProviderKind, yes: &[&str], no: &[&str]| {
-        h.app.settings.suggestions.choose(kind);
+        h.app.settings.ai_profiles[0].kind = kind;
         h.frame(vec![]);
         h.frame(vec![]);
         for t in yes {
@@ -809,7 +912,7 @@ fn each_provider_shows_its_own_settings() {
     shows(
         &mut h,
         ProviderKind::Local,
-        &["Suggestion delay"],
+        &["MODEL ON THIS MAC"],
         &["API key", "Server"],
     );
 }
@@ -839,15 +942,13 @@ fn ai_prompts_work_with_a_provider_that_needs_no_endpoint() {
 #[test]
 fn on_this_mac_lists_its_models_and_a_file_of_your_own() {
     let mut h = Harness::new("provider-local");
-    h.app
-        .settings
-        .suggestions
-        .choose(crate::settings::ProviderKind::Local);
-    suggestions_page(&mut h);
+    one_profile(&mut h, crate::settings::ProviderKind::Local);
     for t in [
         "Ultra-lightweight · Qwen2.5-Coder 0.5B",
         "Balanced · Qwen2.5-Coder 1.5B",
         "Higher quality · Mellum 4B",
+        "Quick · Qwen2.5-Coder 1.5B Instruct",
+        "Better · Qwen2.5-Coder 7B Instruct",
         "Custom · a GGUF file on disk",
     ] {
         assert!(h.has_text(t), "{t}");
@@ -860,15 +961,12 @@ fn on_this_mac_lists_its_models_and_a_file_of_your_own() {
 fn on_this_mac_says_when_it_is_ready() {
     let gguf = tempfile::NamedTempFile::new().unwrap();
     let mut h = Harness::new("provider-local-ready");
-    h.app
-        .settings
-        .suggestions
-        .choose(crate::settings::ProviderKind::Local);
-    h.app.settings.suggestions.local.model = "custom".into();
-    h.app.settings.suggestions.local.custom_path = "/nowhere/model.gguf".into();
-    suggestions_page(&mut h);
+    h.app.settings.ai_profiles = vec![profile("p", "P", crate::settings::ProviderKind::Local)];
+    h.app.settings.ai_profiles[0].local.model = "custom".into();
+    h.app.settings.ai_profiles[0].local.custom_path = "/nowhere/model.gguf".into();
+    profiles_page(&mut h);
     assert!(h.has_text("● Choose a GGUF file"));
-    h.app.settings.suggestions.local.custom_path = gguf.path().display().to_string();
+    h.app.settings.ai_profiles[0].local.custom_path = gguf.path().display().to_string();
     h.frame(vec![]);
     h.frame(vec![]);
     assert!(h.has_text("● Ready · runs on Metal"));
@@ -877,29 +975,24 @@ fn on_this_mac_says_when_it_is_ready() {
 #[test]
 fn the_suggestions_page_follows_the_design() {
     let mut h = Harness::new("provider-design");
-    let s = &mut h.app.settings.suggestions;
-    s.choose(crate::settings::ProviderKind::Local);
-    s.local.model = "qwen2.5-coder-0.5b".into();
+    h.app.settings.ai_profiles = three_profiles();
+    h.app.settings.suggestions.profile = "qwen-fast".into();
     suggestions_page(&mut h);
     for t in [
+        "Suggestions use one of your AI Profiles. Local ones keep your code on this Mac; cloud ones send it as you type.",
         "Never sent to any provider: .env files, keys or credentials. Lines that look like secrets are hidden from a cloud provider.",
-        "MODEL ON THIS MAC",
         "WHEN TO ASK",
         "Lines before / after the caret",
-        "Local: suggestions run here on the GPU, with no account and no network",
+        "Set up in AI Profiles",
     ] {
         assert!(h.has_text(t), "{t}");
     }
-    assert!(!h.has_text("Inline code suggestions"), "no old heading");
-    let provider = h.button("Provider").expect("the provider field");
-    let value = h
-        .nodes
-        .iter()
-        .find(|(i, _)| *i == provider)
-        .unwrap()
-        .1
-        .value();
-    assert_eq!(value, Some("On this Mac · Qwen2.5-Coder 0.5B"));
+    assert!(
+        !h.has_text("MODEL ON THIS MAC"),
+        "set up in AI Profiles now"
+    );
+    assert!(!h.has_button("Provider"), "no provider of its own");
+    assert_eq!(value_of(&h, "Profile").as_deref(), Some("Qwen Fast"));
     assert!(
         h.nodes
             .iter()
@@ -917,9 +1010,9 @@ fn the_suggestions_page_follows_the_design() {
 fn a_cloud_provider_has_the_banner_not_the_old_warning() {
     use crate::settings::ProviderKind;
     let mut h = Harness::new("provider-cloud-design");
-    h.app.settings.suggestions.cloud_ok = true;
-    h.app.settings.suggestions.choose(ProviderKind::Anthropic);
-    suggestions_page(&mut h);
+    h.app.settings.ai_profiles = vec![profile("p", "P", ProviderKind::Anthropic)];
+    h.app.settings.ai_profiles[0].cloud_ok = true;
+    profiles_page(&mut h);
     assert!(h.has_text("Code you edit is sent to api.anthropic.com"));
     assert!(h.has_text("ANTHROPIC"));
     assert!(h.has_text("Cloud: Anthropic's models, with your own API key"));
@@ -933,55 +1026,45 @@ fn a_cloud_provider_has_the_banner_not_the_old_warning() {
 fn openai_compatible_has_ollama_and_lm_studio_a_click_away() {
     use crate::settings::ProviderKind;
     let mut h = Harness::new("provider-presets");
-    suggestions_page(&mut h);
-    h.click("Provider");
+    one_profile(&mut h, ProviderKind::Local);
+    h.click("Runs on");
     assert!(!h.has_text("Ollama / LM Studio"), "one option, not two");
     h.click("OpenAI-compatible");
     assert!(
         !h.has_text("Send your code to OpenAI-compatible?"),
         "nowhere to send it yet"
     );
-    let s = &h.app.settings.suggestions;
-    assert_eq!(s.provider(), Some(ProviderKind::Chat));
-    assert!(!s.cloud_ok);
+    assert_eq!(the_profile(&h).kind, ProviderKind::Chat);
+    assert!(!the_profile(&h).cloud_ok);
     h.click("LM Studio");
-    let s = &h.app.settings.suggestions;
-    assert_eq!(s.endpoint, "http://localhost:1234/v1");
-    assert_eq!(s.delay_ms, 200, "a model on this Mac answers fast");
+    assert_eq!(the_profile(&h).endpoint, "http://localhost:1234/v1");
     h.click("Ollama");
-    assert_eq!(
-        h.app.settings.suggestions.endpoint,
-        "http://localhost:11434/v1"
-    );
+    assert_eq!(the_profile(&h).endpoint, "http://localhost:11434/v1");
     h.frame(vec![]);
     assert!(!h.has_text("Code you edit is sent to"), "it stays here");
     assert!(h.has_button("Refresh"), "the server's own models");
-    assert_eq!(h.app.settings.suggestions.sends_to(), None);
+    assert!(the_profile(&h).on_this_mac());
 }
 
 #[test]
 fn a_remote_openai_compatible_endpoint_asks_before_sending() {
     use crate::settings::ProviderKind;
     let mut h = Harness::new("provider-allow");
-    let s = &mut h.app.settings.suggestions;
-    s.enabled = true;
-    s.choose(ProviderKind::Chat);
-    s.endpoint = "http://192.168.1.5:11434/v1".into();
-    s.model = "qwen".into();
-    suggestions_page(&mut h);
+    let mut p = profile("p", "P", ProviderKind::Chat);
+    p.endpoint = "http://192.168.1.5:11434/v1".into();
+    p.model = "qwen".into();
+    h.app.settings.ai_profiles = vec![p];
+    profiles_page(&mut h);
     assert!(h.has_text(
         "Code you edit would go to 192.168.1.5:11434. Nothing is sent until you allow it"
     ));
-    assert!(
-        h.app.settings.suggestions.missing().is_some(),
-        "nothing sent yet"
-    );
+    let ready = |h: &Harness| the_profile(h).config(&Default::default()).missing();
+    assert!(ready(&h).is_some(), "nothing sent yet");
     h.click("Allow");
     assert!(h.has_text("Send your code to OpenAI-compatible?"));
     h.click("Use OpenAI-compatible");
-    let s = &h.app.settings.suggestions;
-    assert!(s.cloud_ok);
-    assert_eq!(s.missing(), None);
+    assert!(the_profile(&h).cloud_ok);
+    assert_eq!(ready(&h), None);
     h.frame(vec![]);
     assert!(h.has_text("Code you edit is sent to 192.168.1.5:11434"));
 }
