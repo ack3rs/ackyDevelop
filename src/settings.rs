@@ -603,6 +603,9 @@ impl Suggestions {
         };
         match kind {
             ProviderKind::Chat if blank(&self.endpoint) => Some("endpoint"),
+            ProviderKind::Chat if !self.endpoint_on_this_mac() && !self.cloud_agreed() => {
+                Some("consent")
+            }
             ProviderKind::Fim if blank(&self.fim.endpoint) => Some("endpoint"),
             ProviderKind::Anthropic if blank(&self.anthropic.api_key) => Some("key"),
             ProviderKind::Google if blank(&self.google.api_key) => Some("key"),

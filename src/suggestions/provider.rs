@@ -31,9 +31,10 @@ impl Provider {
             ProviderKind::Chat if s.endpoint_on_this_mac() => {
                 Self::Server(Server::on_this_mac(&s.endpoint, &s.model, &s.api_key))
             }
-            ProviderKind::Chat if !s.cloud_agreed() => {
-                Self::NotAllowed(s.missing().unwrap_or_default())
-            }
+            ProviderKind::Chat if !s.cloud_agreed() => Self::NotAllowed(format!(
+                "Allow your code to go to {} in Settings › AI Profiles",
+                s.sends_to().unwrap_or_else(|| "your endpoint".into())
+            )),
             ProviderKind::Chat => Self::Chat(Remote {
                 endpoint: s.endpoint.clone(),
                 api_key: s.api_key.clone(),
