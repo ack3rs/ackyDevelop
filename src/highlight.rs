@@ -15,6 +15,7 @@ use tree_sitter_highlight::{HighlightEvent, Highlighter};
 use crate::theme::Colours;
 
 pub(crate) mod env;
+pub(crate) mod gomod;
 pub(crate) mod make;
 pub(crate) mod yaml;
 
@@ -34,6 +35,8 @@ pub enum Lang {
     Toml,
     Env,
     Make,
+    /// go.mod, go.sum and go.work (#115).
+    GoMod,
     /// sh, bash and zsh scripts (#12).
     Shell,
     Python,
@@ -65,6 +68,12 @@ impl Lang {
             .to_ascii_lowercase();
         if file == ".env" || file.starts_with(".env.") || file.ends_with(".env") {
             return Self::Env;
+        }
+        if matches!(
+            file.as_str(),
+            "go.mod" | "go.sum" | "go.work" | "go.work.sum"
+        ) {
+            return Self::GoMod;
         }
         if file == "cargo.lock" {
             return Self::Toml;
@@ -104,6 +113,7 @@ impl Lang {
             Self::Toml => "TOML",
             Self::Env => "Env",
             Self::Make => "Makefile",
+            Self::GoMod => "Go Modules",
             Self::Shell => "Shell",
             Self::Python => "Python",
             Self::Plain => "Plain Text",
@@ -213,7 +223,7 @@ impl Configs {
             Lang::Python => Some(&self.python),
             Lang::Yaml => Some(&self.yaml),
             Lang::Toml => Some(&self.toml),
-            Lang::Env | Lang::Make | Lang::Plain => None,
+            Lang::Env | Lang::Make | Lang::GoMod | Lang::Plain => None,
         }
     }
 
@@ -349,6 +359,9 @@ pub fn spans(lang: Lang, text: &str) -> Vec<(Range<usize>, Option<usize>)> {
     }
     if lang == Lang::Env {
         return env::tokens(text, 0);
+    }
+    if lang == Lang::GoMod {
+        return gomod::tokens(text, 0);
     }
     if lang == Lang::Make {
         return make::tokens(text);
@@ -603,6 +616,70 @@ EMPTY=
         ] {
             assert_eq!(name_at(Lang::Env, text, needle), Some(role), "{needle}");
         }
+    }
+
+    #[test]
+    fn go_module_files_are_known_by_name() {
+        for file in ["go.mod", "app/go.sum", "go.work", "go.work.sum", "GO.MOD"] {
+            assert_eq!(Lang::from_path(Path::new(file)), Lang::GoMod, "{file}");
+        }
+        assert_eq!(Lang::from_path(Path::new("x.mod")), Lang::Plain);
+        assert_eq!(Lang::GoMod.name(), "Go Modules");
+    }
+
+    #[test]
+    fn go_mod_colours_each_part() {
+        let text = r#"// The shop.
+module example.com/shop
+
+go 1.23
+toolchain go1.23.4
+
+require (
+	github.com/google/uuid v1.6.0
+	golang.org/x/sync v0.6.0 // indirect
+)
+
+replace example.com/lib v1.0.0 => ../lib
+exclude golang.org/x/net v0.0.0-20240101000000-abcdef123456
+retract "v1.0.1"
+"#;
+        for (needle, role) in [
+            ("// The shop.", "comment"),
+            ("module", "keyword"),
+            ("example.com/shop", "type"),
+            ("go 1", "keyword"),
+            ("1.23\n", "number"),
+            ("toolchain", "keyword"),
+            ("go1.23.4", "number"),
+            ("require", "keyword"),
+            ("(", "punctuation"),
+            ("github.com/google/uuid", "type"),
+            ("v1.6.0", "number"),
+            ("// indirect", "comment"),
+            ("replace", "keyword"),
+            ("=>", "operator"),
+            ("../lib", "string"),
+            ("v0.0.0-2024", "number"),
+            ("\"v1.0.1\"", "string"),
+        ] {
+            assert_eq!(name_at(Lang::GoMod, text, needle), Some(role), "{needle:?}");
+        }
+    }
+
+    #[test]
+    fn go_sum_dims_the_hashes() {
+        let text = "golang.org/x/text v0.14.0 h1:ScX5w1eTa3QqT8oi6+ziP7dTV1S2+ALU0bI+0zXKWiQ=\ngolang.org/x/text v0.14.0/go.mod h1:18ZOQIKpY8NJVqYksKHtTdi31H5itFRjB5/qKTNYzSU=\n";
+        assert_eq!(name_at(Lang::GoMod, text, "golang.org"), Some("type"));
+        assert_eq!(name_at(Lang::GoMod, text, "v0.14.0/go.mod"), Some("number"));
+        assert_eq!(name_at(Lang::GoMod, text, "h1:Sc"), Some("comment"));
+    }
+
+    #[test]
+    fn go_work_uses_are_paths() {
+        let text = "go 1.23\n\nuse (\n\t./api\n\t./web\n)\n";
+        assert_eq!(name_at(Lang::GoMod, text, "use"), Some("keyword"));
+        assert_eq!(name_at(Lang::GoMod, text, "./api"), Some("string"));
     }
 
     #[test]

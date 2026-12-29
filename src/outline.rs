@@ -32,6 +32,7 @@ pub fn supported(lang: Lang) -> bool {
         | Lang::Shell
         | Lang::Python
         | Lang::Env
+        | Lang::GoMod
         | Lang::MarkdownInline
         | Lang::Plain => false,
     }
@@ -51,6 +52,7 @@ pub fn outline(lang: Lang, text: &str) -> Vec<Entry> {
         | Lang::Shell
         | Lang::Python
         | Lang::Env
+        | Lang::GoMod
         | Lang::MarkdownInline
         | Lang::Plain => Vec::new(),
     }
