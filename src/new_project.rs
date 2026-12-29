@@ -44,7 +44,7 @@ impl Job {
         let (shown, stopped) = (progress.clone(), stop.clone());
         let thread = std::thread::spawn(move || {
             let result = run(&plan, &stopped, &|line| {
-                *shown.lock().unwrap() = line;
+                *shown.lock().unwrap_or_else(|e| e.into_inner()) = line;
                 wake();
             });
             let _ = tx.send(result);
@@ -69,7 +69,10 @@ impl Job {
 
     /// Git's latest progress line.
     pub fn progress(&self) -> String {
-        self.progress.lock().unwrap().clone()
+        self.progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 }
 

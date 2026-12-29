@@ -203,9 +203,10 @@ impl Operation {
                 }
                 // A half-copied folder looks real enough to ruin someone's afternoon;
                 // stage it privately and publish only when every child made it.
-                let stage = tempfile::Builder::new()
-                    .prefix(".acky-copy-")
-                    .tempdir_in(to.parent().unwrap())?;
+                let stage = tempfile::Builder::new().prefix(".acky-copy-").tempdir_in(
+                    to.parent()
+                        .ok_or_else(|| io::Error::other("Choose a folder to copy into."))?,
+                )?;
                 let item = stage.path().join("item");
                 copy_item(from, &item)?;
                 move_new(&item, to)
@@ -298,7 +299,7 @@ fn copy_item(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 pub fn copy_name(dir: &Path, source: &Path) -> String {
-    let name = source.file_name().unwrap().to_string_lossy();
+    let name = source.file_name().unwrap_or_default().to_string_lossy();
     let (stem, suffix) = if !source.is_dir()
         && let Some(ext) = source.extension()
     {
@@ -496,5 +497,12 @@ mod tests {
         .run(&root)
         .unwrap();
         assert!(root.is_dir());
+    }
+
+    #[test]
+    fn a_path_with_no_name_gets_a_copy_name_without_panicking() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = copy_name(dir.path(), Path::new("/"));
+        assert!(!name.is_empty());
     }
 }

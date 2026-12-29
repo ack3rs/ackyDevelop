@@ -58,9 +58,12 @@ impl Counts {
             *self = Self::new(std::mem::take(&mut self.root));
             return None;
         }
-        if let Some(rx) = &self.asking
-            && let Ok(open) = rx.try_recv()
-        {
+        let answer = self.asking.as_ref().map(|rx| rx.try_recv());
+        if let Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) = answer {
+            // A worker that died never answers: ask again when it's time.
+            self.asking = None;
+        }
+        if let Some(Ok(open)) = answer {
             self.asking = None;
             // Keep the repository's name if this answer didn't get it.
             let repo = self.open.as_mut().and_then(|o| o.repo.take());
@@ -144,6 +147,17 @@ fn fetch(root: &Path, with_repo: bool) -> Option<Open> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worker_that_died_lets_the_next_ask_start() {
+        let mut c = Counts::new(PathBuf::from("/p"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        drop(tx);
+        c.asking = Some(rx);
+        c.asked_at = Some(Instant::now());
+        c.tick(&egui::Context::default(), true, Duration::from_secs(60));
+        assert!(c.asking.is_none(), "a dead worker never answers");
+    }
 
     fn open(repo: &str) -> Open {
         Open {

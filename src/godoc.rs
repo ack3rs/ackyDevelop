@@ -55,7 +55,7 @@ impl Service {
                         .unwrap_or_default()
                 });
                 let members = load(&dir, &path, entries, &root);
-                results.lock().unwrap().insert(
+                results.lock().unwrap_or_else(|e| e.into_inner()).insert(
                     (dir, path),
                     members.map_or(Lookup::Unavailable, |m| Lookup::Ready(Arc::new(m))),
                 );
@@ -67,7 +67,7 @@ impl Service {
 
     pub fn lookup(&self, dir: Option<&Path>, path: &str) -> Lookup {
         let key = (dir.unwrap_or(&self.root).to_owned(), path.to_owned());
-        let mut results = self.results.lock().unwrap();
+        let mut results = self.results.lock().unwrap_or_else(|e| e.into_inner());
         results
             .entry(key.clone())
             .or_insert_with(|| {

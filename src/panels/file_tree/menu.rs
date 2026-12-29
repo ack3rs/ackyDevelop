@@ -80,7 +80,10 @@ impl FileTree {
         let Some(clip) = self.clipboard.clone() else {
             return;
         };
-        let dest = dir.join(clip.source.file_name().unwrap());
+        let Some(name) = clip.source.file_name() else {
+            return;
+        };
+        let dest = dir.join(name);
         if dest == clip.source && clip.cut {
             return;
         }
@@ -105,7 +108,7 @@ impl FileTree {
         let parent = if entry.is_dir {
             path.as_path()
         } else {
-            path.parent().unwrap()
+            path.parent().unwrap_or(path)
         };
         ui.set_min_width(196.);
         if entry.is_dir {
