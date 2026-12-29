@@ -210,10 +210,15 @@ pub(crate) async fn send_json(
         .to_owned()
     })?;
     if !response.status().is_success() {
-        return Err(format!(
-            "Suggestion endpoint returned HTTP {}",
-            response.status().as_u16()
-        ));
+        let status = response.status().as_u16();
+        let mut body = Vec::new();
+        while let Ok(Some(chunk)) = response.chunk().await {
+            body.extend_from_slice(&chunk);
+            if body.len() > 16 * 1024 {
+                break;
+            }
+        }
+        return Err(error_text(status, &body));
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response
@@ -227,6 +232,43 @@ pub(crate) async fn send_json(
         bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes).map_err(|_| "Suggestion endpoint returned invalid JSON".into())
+}
+
+/// An error reply as one short line: the status and, when it gave one,
+/// the provider's own reason, which is usually what says what to fix (a
+/// model it doesn't know, a bad key). A reason that looks like it holds a
+/// key is left out, since errors go to Activity.
+fn error_text(status: u16, body: &[u8]) -> String {
+    let head = format!("Suggestion endpoint returned HTTP {status}");
+    let text = String::from_utf8_lossy(body);
+    let reason = match serde_json::from_str::<Value>(&text) {
+        Ok(v) => [
+            "/error/message",
+            "/error",
+            "/message",
+            "/detail",
+            "/error/0/message",
+        ]
+        .iter()
+        .find_map(|at| v.pointer(at).and_then(Value::as_str).map(str::to_owned)),
+        Err(_) => Some(text.into_owned()),
+    };
+    let reason = reason
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if reason.is_empty() {
+        return head;
+    }
+    if crate::mcp::secrets::holds_one(&reason) {
+        return format!("{head} (its reason looked like it held a key, so it isn't shown)");
+    }
+    let mut reason = reason;
+    if reason.chars().count() > 200 {
+        reason = reason.chars().take(199).collect::<String>() + "…";
+    }
+    format!("{head}: {reason}")
 }
 
 /// What On this Mac's engine is asked for one suggestion.
@@ -260,5 +302,71 @@ fn local_model(local: &Local) -> Result<std::path::PathBuf, String> {
     match super::catalog::path(catalog) {
         Some(path) if super::catalog::is_installed(catalog) => Ok(path),
         _ => Err(format!("Download the model {WHERE}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::suggestions::tests::serve;
+
+    fn ask(status: u16, body: &str) -> Result<Value, String> {
+        let body = body.to_owned();
+        let (base, _seen) = serve(move |_| (status, body.clone()));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(send_json(reqwest::Client::new().get(base), 1024))
+    }
+
+    #[test]
+    fn an_error_says_what_the_provider_said() {
+        // xAI's shape: the reason is a string under "error".
+        let e = ask(
+            400,
+            r#"{"code":"Client specified an invalid argument","error":"Model not found: grok-4.7"}"#,
+        )
+        .unwrap_err();
+        assert_eq!(
+            e,
+            "Suggestion endpoint returned HTTP 400: Model not found: grok-4.7"
+        );
+        // OpenAI's and Anthropic's: under "error.message".
+        let e = ask(
+            401,
+            r#"{"error":{"message":"Invalid API key","type":"auth"}}"#,
+        )
+        .unwrap_err();
+        assert_eq!(e, "Suggestion endpoint returned HTTP 401: Invalid API key");
+    }
+
+    #[test]
+    fn an_error_with_no_reason_gives_the_status() {
+        let e = ask(500, "").unwrap_err();
+        assert_eq!(e, "Suggestion endpoint returned HTTP 500");
+    }
+
+    #[test]
+    fn an_error_is_one_short_line() {
+        let long = format!(r#"{{"error":"bad\nrequest {}"}}"#, "x".repeat(400));
+        let e = ask(400, &long).unwrap_err();
+        assert!(!e.contains('\n'), "{e}");
+        assert!(e.chars().count() <= 240, "{} chars", e.chars().count());
+        assert!(e.ends_with('…'), "{e}");
+    }
+
+    #[test]
+    fn an_error_that_echoes_a_key_hides_it() {
+        let e = ask(
+            401,
+            r#"{"error":"Incorrect API key provided: xai-abcdefghijklmnopqrstuvwxyz123456"}"#,
+        )
+        .unwrap_err();
+        assert!(!e.contains("xai-abc"), "{e}");
+        assert_eq!(
+            e,
+            "Suggestion endpoint returned HTTP 401 (its reason looked like it held a key, so it isn't shown)"
+        );
     }
 }

@@ -413,6 +413,63 @@ pub fn models(config: Suggestions, ctx: egui::Context) -> Receiver<Result<Vec<St
     });
     recv
 }
+/// Try `config`'s provider with a fixed, tiny request: never your code.
+/// A model that `chats` is asked to reply "OK"; one that only completes
+/// code gets a small Go function to finish. Says how long it took, or why
+/// it failed in the provider's own words. Cloud consent still applies.
+pub fn test(
+    config: Suggestions,
+    chats: bool,
+    ctx: egui::Context,
+) -> Receiver<Result<String, String>> {
+    let (send, recv) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| "Could not start the test".to_owned())
+            .and_then(|runtime| {
+                runtime.block_on(async {
+                    let client = reqwest::Client::builder()
+                        .redirect(reqwest::redirect::Policy::none())
+                        .timeout(std::time::Duration::from_secs(60))
+                        .build()
+                        .map_err(|_| "Could not start the test".to_owned())?;
+                    let provider = Provider::from_settings(&config);
+                    let started = std::time::Instant::now();
+                    if chats {
+                        provider
+                            .chat(
+                                &client,
+                                "Reply with the single word OK.",
+                                &json!("Reply with the single word OK."),
+                                64 * 1024,
+                            )
+                            .await?;
+                    } else {
+                        let r = Request {
+                            key: Key {
+                                version: 0,
+                                caret: 0,
+                            },
+                            language: "Go".into(),
+                            path: "add.go".into(),
+                            header: "package main".into(),
+                            before: "func add(a, b int) int {\n\treturn ".into(),
+                            after: "\n}\n".into(),
+                        };
+                        provider.complete(&client, &r).await?;
+                    }
+                    let ms = started.elapsed().as_millis();
+                    Ok(format!("Works: answered in {:.1}s", ms as f64 / 1000.0))
+                })
+            });
+        let _ = send.send(result);
+        ctx.request_repaint();
+    });
+    recv
+}
+
 fn model_score(id: &str) -> i32 {
     let id = id.to_ascii_lowercase();
     if id.contains("code") {
@@ -668,6 +725,54 @@ pub mod tests {
             }
         });
         (format!("http://{address}"), recv)
+    }
+
+    /// What `test` reports for `config`, waited for.
+    fn tested(config: Suggestions, chats: bool) -> Result<String, String> {
+        test(config, chats, egui::Context::default())
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap()
+    }
+
+    fn chat_at(base: &str) -> Suggestions {
+        Suggestions {
+            provider: Some(crate::settings::ProviderKind::Chat),
+            endpoint: format!("{base}/v1"),
+            model: "grok-4.7".into(),
+            ..Suggestions::default()
+        }
+    }
+
+    #[test]
+    fn a_test_asks_for_a_short_reply_and_says_it_worked() {
+        let (base, seen) = fixture(json!({"choices":[{"message":{"content":"OK"}}]}));
+        let said = tested(chat_at(&base), true).unwrap();
+        assert!(said.starts_with("Works: answered in "), "{said}");
+        let asked = seen.recv().unwrap();
+        assert_eq!(asked.body["model"], "grok-4.7");
+        let sent = asked.body.to_string();
+        assert!(sent.contains("Reply with the single word OK"), "{sent}");
+    }
+
+    #[test]
+    fn a_failed_test_says_what_the_provider_said() {
+        let (base, _seen) = serve(|_| {
+            (400, r#"{"code":"Client specified an invalid argument","error":"Model not found: grok-4.7"}"#.into())
+        });
+        let e = tested(chat_at(&base), true).unwrap_err();
+        assert!(e.ends_with("HTTP 400: Model not found: grok-4.7"), "{e}");
+    }
+
+    #[test]
+    fn a_completion_only_model_is_tested_with_a_completion() {
+        let (base, seen) = fixture(json!({"choices":[{"text":"a + b"}]}));
+        let mut config = chat_at(&base);
+        config.provider = Some(crate::settings::ProviderKind::Fim);
+        config.fim.endpoint = format!("{base}/v1");
+        config.fim.model = "codestral".into();
+        let said = tested(config, false).unwrap();
+        assert!(said.starts_with("Works: answered in "), "{said}");
+        assert!(seen.recv().unwrap().body.to_string().contains("func add"));
     }
 
     /// `serve`, answering every request with `reply`.
