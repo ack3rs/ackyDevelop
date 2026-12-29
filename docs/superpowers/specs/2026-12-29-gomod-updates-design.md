@@ -61,10 +61,7 @@ their answers are merged. A third (gopls) comes later, behind a switch.
   "!"), **Update all modules (n)**, **Check for newer versions**.
 - **Command palette:** the same three commands (registered in
   `src/commands.rs`, so they also reach the menu bar and MCP).
-- **Status bar:** an orange `↑ 7 updates` while a go.mod or go.work tab is
-  active and there's at least one update; clicking it is Update all (in
-  go.work: Update workspace). Hidden otherwise. Kept as "very useful",
-  Ackers 2026-12-29.
+- **Status bar:** see "Status bar" below.
 
 ### go.work (mockup C)
 
@@ -74,7 +71,6 @@ their answers are merged. A third (gopls) comes later, behind a switch.
 - Popup: the module's folder and path, then a list of its updates (direct
   first, indirect dimmed), then **Update ./api**, **Update workspace (n)**
   and **Open go.mod**.
-- The status bar shows `↑ 8 updates in 3 modules`.
 
 ### While updating (mockup D)
 
@@ -86,6 +82,28 @@ their answers are merged. A third (gopls) comes later, behind a switch.
   shop/go.mod"), each command run, and the result.
 - A module whose update fails keeps its "!"; its popup then shows Go's error
   message (and Activity logs it as an error).
+
+### Status bar (mockup "Status bar: x updates", option A; Ackers 2026-12-29)
+
+- At the **left**, after the GitHub pull-request and issue counts (#92):
+  an orange `↑` icon and `7 updates`. It counts the **whole project**:
+  every go.mod found in the project (same folders skipped as the file
+  walker: hidden, `vendor`, `node_modules`, …), so it shows whatever file
+  is open. Hidden when there are none.
+- Hover: "7 newer module versions", then one line per go.mod with updates
+  (`go.mod · 4 direct, 3 indirect`), then "Click to update or open go.mod".
+- Click: a small menu above it: "Newer module versions" (plus
+  "· workspace" when there's a go.work), one row per go.mod with its count
+  (dim "n indirect" when only indirect), which opens that go.mod; then
+  **Update workspace (n)** when there's a go.work, otherwise **Update all
+  (n)** (every go.mod in the project, one after another), and **Check for
+  newer versions**.
+- States: `Checking modules…` with a spinner during the first round
+  (before any count is known); `Updating 2 / 7` in cyan with a spinner
+  while updating; `1 update · 1 failed` with the icon in red when some
+  failed; hidden when nothing is left.
+- The project's go.mod files are found again when a go.mod or go.work is
+  created, deleted or saved (and when the project opens).
 
 ## Rules
 
@@ -152,8 +170,9 @@ swaps them in all at once.
 by go list @latest · go list -u failed: ‹reason›", so a missing answer is
 visible.
 
-**When it runs.** When a go.mod or go.work is opened and its results are
-more than an hour old; when it's saved; on Check for newer versions. A
+**When it runs.** For every go.mod in the project when the project opens
+and whenever its results are more than an hour old; for one go.mod when
+it's saved; for all on Check for newer versions. A
 go.work checks each `use` module (sharing the same cache, so opening
 api/go.mod afterwards is instant). Results are kept in memory per module
 folder, for the app's lifetime. Every source has a timeout (proposed
@@ -233,6 +252,8 @@ A and B now, C later behind a switch once A and B have been seen in use.
 ## Calls I made (check these)
 
 - Settings toggle, on by default.
+- Status bar "Update all" with no go.work updates every go.mod in the
+  project in turn.
 - One-hour cache, in memory only.
 - Replaced modules are never marked.
 - Update is disabled while go.mod has unsaved edits.
