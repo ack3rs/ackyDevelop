@@ -324,8 +324,9 @@ fn an_unsigned_cask_lets_the_app_open() {
     assert!(!homebrew("cask").contains("quarantine"));
     let cask = homebrew_with("cask", &["unsigned"]);
     for needed in [
-        "postflight do",
-        "\"-dr\", \"com.apple.quarantine\", \"#{appdir}/ackyDevelop.app\"",
+        // Declarative steps: Homebrew deprecated Ruby postflight blocks.
+        "postflight_steps do",
+        "run \"/usr/bin/xattr\", args: [\"-dr\", \"com.apple.quarantine\", \"{{appdir}}/ackyDevelop.app\"]",
         "caveats",
         "app \"ackyDevelop.app\"",
     ] {
