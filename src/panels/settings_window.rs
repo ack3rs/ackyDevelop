@@ -1007,6 +1007,7 @@ fn github_group(github: &mut crate::settings::GitHub) -> Group<'_> {
         enabled,
         welcome_badges,
         panel,
+        status_bar,
         refresh_minutes,
         merge_method: _,
     } = github;
@@ -1033,9 +1034,15 @@ fn github_group(github: &mut crate::settings::GitHub) -> Group<'_> {
                 panel,
                 on,
             ),
+            check_when(
+                "Counts in the status bar",
+                "Open pull requests and issues at the bottom of an open project",
+                status_bar,
+                on,
+            ),
             row(
                 "Check for changes every",
-                "While the Pull Requests panel is showing",
+                "The Pull Requests panel while it shows, and the status bar's counts",
                 move |ui: &mut Ui| {
                     ui.add_enabled_ui(on, |ui| {
                         egui::ComboBox::from_id_salt("github_refresh")

@@ -126,11 +126,20 @@ pub(super) fn page(ui: &mut Ui, state: &mut super::SettingsUi, settings: &mut Se
                     toggle(ui, &mut g.panel, "Pull Requests panel");
                 },
             );
+            rows.row(
+                ui,
+                "Counts in the status bar",
+                help_rich("Open pull requests and issues at the bottom of an open project"),
+                40.0,
+                |ui| {
+                    toggle(ui, &mut g.status_bar, "Counts in the status bar");
+                },
+            );
             let minutes = &mut g.refresh_minutes;
             rows.row(
                 ui,
                 "Check for changes every",
-                help_rich("While the Pull Requests panel is showing"),
+                help_rich("The Pull Requests panel while it shows, and the status bar's counts"),
                 140.0,
                 |ui| {
                     egui::ComboBox::from_id_salt("github_refresh")

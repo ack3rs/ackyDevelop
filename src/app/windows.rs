@@ -580,6 +580,7 @@ impl AckyDevelop {
             branch_popup: Default::default(),
             commit: Default::default(),
             pull_requests: crate::panels::pull_requests::PullRequests::new(path.to_path_buf()),
+            github_counts: crate::github::counts::Counts::new(path.to_path_buf()),
             notices: Default::default(),
             suggestion_error: None,
             activity: Default::default(),

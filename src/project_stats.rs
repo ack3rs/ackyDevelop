@@ -441,7 +441,7 @@ fn hint_for(found: bool, signed_in: bool, worked: bool) -> Option<GhHint> {
 
 /// `gh pr list` or `gh issue list`: the open ones, counted. None when gh
 /// is missing, signed out, or can't tell the repository.
-fn gh_count(dir: &Path, what: &str) -> Option<usize> {
+pub(crate) fn gh_count(dir: &Path, what: &str) -> Option<usize> {
     let limit = GH_LIMIT.to_string();
     let args = [
         what, "list", "--state", "open", "--json", "number", "--limit", &limit,
@@ -449,6 +449,15 @@ fn gh_count(dir: &Path, what: &str) -> Option<usize> {
     match run_gh(dir, &args)? {
         (true, out) => count_json(&out),
         (false, _) => None,
+    }
+}
+
+/// A GitHub count as shown: a full list is "100+".
+pub fn gh_count_text(n: usize) -> String {
+    if n >= GH_LIMIT {
+        format!("{GH_LIMIT}+")
+    } else {
+        n.to_string()
     }
 }
 
@@ -526,13 +535,7 @@ fn badges_for(saved: Option<&Saved>, git: Option<&GitStats>) -> Vec<Badge> {
             });
         }
     }
-    let count = |n: usize| {
-        if n >= GH_LIMIT {
-            format!("{GH_LIMIT}+")
-        } else {
-            n.to_string()
-        }
-    };
+    let count = gh_count_text;
     if let Some(prs) = saved.and_then(|s| s.prs).filter(|n| *n > 0) {
         out.push(Badge {
             icon: icon::GIT_PULL_REQUEST,

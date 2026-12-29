@@ -277,6 +277,8 @@ impl Workspace {
             return;
         };
         use crate::github::pulls::PrAction;
+        // A merge or close changes the status bar's count.
+        self.github_counts.refresh();
         if matches!(action, PrAction::Checkout(_)) {
             // Like a git action: the branch and files changed underneath.
             self.git.refresh();

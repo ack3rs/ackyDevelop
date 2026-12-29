@@ -1,6 +1,6 @@
 //! GitHub, through the GitHub CLI (`gh`): ackyDevelop keeps no tokens of
-//! its own. Shared by the Welcome screen's badges and the Pull Requests
-//! panel. Every call here can wait on the network: never on the UI thread.
+//! its own. Shared by the Welcome screen's badges, the Pull Requests
+//! panel and the status bar's counts. Every call here can wait on the network: never on the UI thread.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+pub mod counts;
 pub mod pulls;
 
 /// A `gh` call that takes longer is stopped.
