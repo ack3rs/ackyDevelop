@@ -194,6 +194,48 @@ fn profile_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Profile]) {
     }
 }
 
+/// A Test of one profile: what it was when tested, so an answer goes once
+/// the profile changes, and the answer.
+#[derive(Default)]
+pub(super) struct ProfileTest {
+    tested: Option<Profile>,
+    pending: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    answer: Option<Result<String, String>>,
+}
+
+impl ProfileTest {
+    /// Ask now; logged to Activity when the answer comes.
+    fn start(&mut self, p: &Profile, config: Suggestions, ctx: &egui::Context) {
+        *self = Self {
+            tested: Some(p.clone()),
+            pending: Some(crate::suggestions::test(config, p.can_chat(), ctx.clone())),
+            answer: None,
+        };
+    }
+
+    /// Take an answer that came, and forget one for another profile or
+    /// for this one before a change.
+    fn update(&mut self, p: &Profile) {
+        if self.tested.as_ref() != Some(p) {
+            *self = Self::default();
+            return;
+        }
+        let Some(rx) = &self.pending else { return };
+        let answer = match rx.try_recv() {
+            Ok(answer) => answer,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("The test stopped".into()),
+        };
+        let kind = crate::activity::Kind::Ai;
+        match &answer {
+            Ok(said) => crate::activity::note(kind, format!("Tested {}: {said}", p.name)),
+            Err(why) => crate::activity::error(kind, format!("Tested {}: {why}", p.name)),
+        }
+        self.pending = None;
+        self.answer = Some(answer);
+    }
+}
+
 pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
     let c = theme::c();
     ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
@@ -241,6 +283,19 @@ fn editor(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings, op: &mut
     let c = theme::c();
     let i = state.profile_selected;
     let used_by = settings.used_by(&settings.ai_profiles[i].id);
+    // Timing from Code Suggestions, but no provider's fields: those left in
+    // memory from before profiles must never land in a new kind.
+    let base = Suggestions {
+        endpoint: String::new(),
+        api_key: String::new(),
+        model: String::new(),
+        fim: Default::default(),
+        anthropic: Default::default(),
+        google: Default::default(),
+        local: Default::default(),
+        ..settings.suggestions.clone()
+    };
+    state.profile_test.update(&settings.ai_profiles[i]);
     let p = &settings.ai_profiles[i];
     ui.horizontal(|ui| {
         let (tile, _) = ui.allocate_exact_size(vec2(46.0, 46.0), Sense::hover());
@@ -276,23 +331,42 @@ fn editor(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings, op: &mut
             if button(ui, "Duplicate").clicked() {
                 *op = Some(ListOp::Duplicate(i));
             }
+            let testing = state.profile_test.pending.is_some();
+            let test = ui
+                .add_enabled_ui(!testing, |ui| button(ui, "Test"))
+                .inner
+                .on_hover_text("Send a one-line request, never your code, to check it answers");
+            if test.clicked() {
+                state.profile_test.start(p, p.config(&base), ui.ctx());
+            }
+            if testing {
+                ui.spinner();
+            }
         });
     });
+    if let Some(answer) = &state.profile_test.answer {
+        let (glyph, colour, text) = match answer {
+            Ok(said) => (icon::CHECK, c.green, said.as_str()),
+            Err(why) => (icon::WARNING, c.red, why.as_str()),
+        };
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(
+                RichText::new(glyph)
+                    .font(theme::interface_icons(1.0))
+                    .color(colour),
+            );
+            ui.add(
+                egui::Label::new(RichText::new(text).font(text_font(0.0)).color(colour))
+                    .wrap()
+                    .selectable(true),
+            );
+        });
+    }
 
     caption(ui, "PROFILE");
     let before = settings.ai_profiles[i].clone();
-    // Timing from Code Suggestions, but no provider's fields: those left in
-    // memory from before profiles must never land in a new kind.
-    let base = Suggestions {
-        endpoint: String::new(),
-        api_key: String::new(),
-        model: String::new(),
-        fim: Default::default(),
-        anthropic: Default::default(),
-        google: Default::default(),
-        local: Default::default(),
-        ..settings.suggestions.clone()
-    };
     let mut s = settings.ai_profiles[i].config(&base);
     card(ui, false, |ui| {
         let mut rows = Rows::new(&mut state.highlight);

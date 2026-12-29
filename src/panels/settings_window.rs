@@ -125,6 +125,8 @@ pub struct SettingsUi {
     /// A profile's fields for a kind it was switched away from, by id and
     /// kind, so switching back (by mistake, say) brings its key back.
     profile_stash: std::collections::HashMap<(String, &'static str), crate::ai_profiles::Profile>,
+    /// The Test of the profile shown, and its answer.
+    profile_test: ai_profiles::ProfileTest,
     pub notices: super::notices::Notices,
     /// Frames drawn since opening; a new window needs a few to appear.
     frames: u8,
@@ -273,6 +275,7 @@ impl Default for SettingsUi {
             profile_selected: 0,
             profile_suggest: suggestions::State::per_kind(),
             profile_stash: Default::default(),
+            profile_test: Default::default(),
             notices: Default::default(),
             frames: 0,
             pane: Pane::Appearance,

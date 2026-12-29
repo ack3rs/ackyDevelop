@@ -1527,4 +1527,40 @@ fn where_a_prompt_sends_code_can_be_closed() {
     h.app.settings.suggestions.profile = "grok".into();
     suggestions_page(&mut h);
     assert!(!h.has_text("Code you edit is sent to api.x.ai"));
+fn a_profile_can_be_tested_and_says_why_it_failed() {
+    use crate::settings::ProviderKind;
+    let (base, _seen) = crate::suggestions::tests::serve(|_| {
+        (
+            400,
+            r#"{"code":"Client specified an invalid argument","error":"Model not found: grok-4.7"}"#
+                .into(),
+        )
+    });
+    let mut h = Harness::new("profile-test");
+    let mut p = profile("grok", "Grok", ProviderKind::Chat);
+    p.endpoint = format!("{base}/v1");
+    p.model = "grok-4.7".into();
+    h.app.settings.ai_profiles = vec![p];
+    profiles_page(&mut h);
+    h.click("Test");
+    let why = "Suggestion endpoint returned HTTP 400: Model not found: grok-4.7";
+    for _ in 0..300 {
+        if h.has_text(why) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.frame(vec![]);
+    }
+    assert!(h.has_text(why), "the provider's reason is shown");
+    assert!(
+        crate::activity::newest_first()
+            .iter()
+            .any(|e| e.text.contains("Grok") && e.text.contains("Model not found")),
+        "and logged to Activity"
+    );
+    // Changing the profile clears an answer that no longer applies.
+    h.app.settings.ai_profiles[0].model = "grok-4.3".into();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(!h.has_text(why));
 }
