@@ -72,7 +72,9 @@ pub struct Session {
     find: Option<ghostty_vt::search::Search>,
     /// The shell's process id, to find its folder when it doesn't report it.
     pid: Option<u32>,
-    writer: Box<dyn Write + Send>,
+    /// Bytes for the shell, written on their own thread: a program that
+    /// isn't reading must never freeze the window (#103).
+    writer: mpsc::Sender<Vec<u8>>,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
     output: Receiver<Vec<u8>>,
@@ -186,10 +188,23 @@ impl Session {
             .master
             .try_clone_reader()
             .map_err(|e| format!("Couldn't read the terminal: {e}"))?;
-        let writer = pair
+        let mut pty_writer = pair
             .master
             .take_writer()
             .map_err(|e| format!("Couldn't write to the terminal: {e}"))?;
+        let (writer, to_write) = mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            // Ends when the session is dropped or the shell has gone.
+            for bytes in to_write {
+                if pty_writer
+                    .write_all(&bytes)
+                    .and_then(|()| pty_writer.flush())
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
 
         let (tx, output) = mpsc::channel();
         std::thread::spawn(move || {
@@ -381,8 +396,7 @@ impl Session {
     /// Send bytes to the shell (keys, paste). Ignored after exit.
     pub fn write(&mut self, bytes: &[u8]) {
         if self.exit.is_none() && !bytes.is_empty() {
-            let _ = self.writer.write_all(bytes);
-            let _ = self.writer.flush();
+            let _ = self.writer.send(bytes.to_vec());
         }
     }
 
@@ -392,9 +406,20 @@ impl Session {
         let bracketed = self.term.mode(Mode::BRACKETED_PASTE).unwrap_or(false);
         let mut data = text.as_bytes().to_vec();
         let mut out = vec![0u8; data.len() * 2 + 16];
-        if let Ok(n) = ghostty_vt::paste::encode(&mut data, bracketed, &mut out) {
-            out.truncate(n);
-            self.write(&out);
+        let mut encoded = ghostty_vt::paste::encode(&mut data.clone(), bracketed, &mut out);
+        if let Err(ghostty_vt::Error::OutOfSpace { required }) = encoded {
+            out = vec![0u8; required];
+            encoded = ghostty_vt::paste::encode(&mut data, bracketed, &mut out);
+        }
+        match encoded {
+            Ok(n) => {
+                out.truncate(n);
+                self.write(&out);
+            }
+            Err(e) => crate::activity::warn(
+                crate::activity::Kind::Info,
+                format!("Couldn't paste into the terminal: {e}"),
+            ),
         }
         self.scroll(ScrollViewport::Bottom);
     }
@@ -680,20 +705,44 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// A process's working folder, from `lsof` (macOS has no /proc).
+/// A process's working folder: /proc on Linux, the kernel's process info on
+/// macOS (instant; `lsof` took ~100 ms on the UI thread).
 fn process_cwd(pid: u32) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     return std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
-        let out = std::process::Command::new("lsof")
-            .args(["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"])
-            .output()
-            .ok()?;
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .find_map(|l| l.strip_prefix('n'))
-            .map(PathBuf::from)
+        use std::os::unix::ffi::OsStrExt;
+        let mut info = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
+        let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+        // SAFETY: the buffer is a proc_vnodepathinfo of the size given.
+        let got = unsafe {
+            libc::proc_pidinfo(
+                pid as libc::c_int,
+                libc::PROC_PIDVNODEPATHINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        if got != size {
+            return None;
+        }
+        // SAFETY: proc_pidinfo filled all of it.
+        let info = unsafe { info.assume_init() };
+        let path = info.pvi_cdir.vip_path;
+        let bytes: Vec<u8> = path
+            .iter()
+            .flatten()
+            .take_while(|c| **c != 0)
+            .map(|c| *c as u8)
+            .collect();
+        (!bytes.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(&bytes)))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pid;
+        None
     }
 }
 
@@ -746,6 +795,52 @@ pub(super) mod tests {
             cols: 40,
             rows: 8,
         }
+    }
+
+    #[test]
+    fn a_big_write_to_a_busy_program_never_blocks() {
+        // sleep never reads: a write that waited for it would hang.
+        let mut s = Session::spawn(&spec(Some("stty raw -echo; sleep 5")), || {}).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let start = Instant::now();
+        s.write(&vec![b'a'; 1 << 20]);
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_closed_shell_is_reaped() {
+        let s = Session::spawn(&spec(None), || {}).unwrap();
+        let pid = s.pid.unwrap().to_string();
+        drop(s);
+        let start = Instant::now();
+        loop {
+            let out = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid])
+                .output()
+                .unwrap();
+            if String::from_utf8_lossy(&out.stdout).trim().is_empty() {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "still there: {out:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_process_folder_is_found_without_running_anything() {
+        let here = std::env::current_dir().unwrap().canonicalize().unwrap();
+        let start = Instant::now();
+        let found = process_cwd(std::process::id()).unwrap();
+        let took = start.elapsed();
+        assert_eq!(found.canonicalize().unwrap(), here);
+        assert!(took < Duration::from_millis(10), "{took:?}");
     }
 
     #[test]
