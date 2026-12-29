@@ -31,6 +31,8 @@ pub enum Click {
     PullRequests,
     /// The open issues, on GitHub (#92).
     Issues,
+    /// Newer module versions (#94): its menu.
+    ModuleUpdates,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -242,6 +244,187 @@ pub fn github_items(open: &crate::github::counts::Open, panel: bool) -> Vec<Item
         first.divider = true;
     }
     out
+}
+
+/// Newer module versions in the project (#94), at the left after the
+/// GitHub counts: what's newer, checking, or updating. None when there's
+/// nothing to say.
+pub fn modules_item(
+    summary: &crate::gomod::Summary,
+    progress: Option<(usize, usize)>,
+    root: &std::path::Path,
+) -> Option<Item> {
+    let c = theme::c();
+    let left = |item: Item| Item { left: true, ..item };
+    if let Some((done, total)) = progress {
+        return Some(left(Item {
+            busy: true,
+            colour: Some(c.cyan),
+            ..Item::plain(format!("Updating {done} / {total}"), "Updating Go modules")
+        }));
+    }
+    if summary.total == 0 && summary.checking {
+        return Some(left(Item {
+            busy: true,
+            ..Item::plain("Checking modules…", "Looking for newer Go module versions")
+        }));
+    }
+    if summary.total == 0 && summary.failed == 0 {
+        return None;
+    }
+    let n = summary.total;
+    let mut text = format!("{n} {}", if n == 1 { "update" } else { "updates" });
+    if summary.failed > 0 {
+        text.push_str(&format!(" · {} failed", summary.failed));
+    }
+    let mut tip = format!(
+        "{n} newer module {}",
+        if n == 1 { "version" } else { "versions" }
+    );
+    for m in &summary.per_mod {
+        let name = m.gomod.strip_prefix(root).unwrap_or(&m.gomod).display();
+        tip.push_str(&format!(
+            "\n{name} · {} direct, {} indirect",
+            m.direct, m.indirect
+        ));
+    }
+    tip.push_str("\nClick to update or open go.mod");
+    let tint = if summary.failed > 0 { c.red } else { c.orange };
+    Some(left(Item {
+        icon: Some((icon::ARROW_CIRCLE_UP, tint)),
+        colour: Some(c.text),
+        ..Item::plain(text, tip).click(Click::ModuleUpdates)
+    }))
+}
+
+/// What the module menu asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModMenu {
+    Open(std::path::PathBuf),
+    UpdateAll,
+    Check,
+}
+
+/// The module menu, above its item: each go.mod with updates (click to
+/// open it), Update all or Update workspace, and Check again.
+pub fn modules_menu(
+    ctx: &egui::Context,
+    at: Rect,
+    open: &mut bool,
+    summary: &crate::gomod::Summary,
+    root: &std::path::Path,
+    dirty: bool,
+) -> Option<ModMenu> {
+    if !*open {
+        return None;
+    }
+    let c = theme::c();
+    let mut choice = None;
+    let row = |ui: &mut Ui,
+               glyph: &str,
+               tint: Color32,
+               label: &str,
+               right: Option<(String, Color32)>,
+               enabled: bool| {
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            &format!("{glyph}  "),
+            0.0,
+            egui::TextFormat::simple(font.clone(), tint),
+        );
+        job.append(label, 0.0, egui::TextFormat::simple(font, theme::c().text));
+        let response = ui
+            .add_enabled_ui(enabled, |ui| {
+                ui.horizontal(|ui| {
+                    let button = ui.add(
+                        egui::Button::new(job)
+                            .frame_when_inactive(false)
+                            .min_size(egui::vec2(300.0, 0.0)),
+                    );
+                    if let Some((text, colour)) = right {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(egui::RichText::new(text).color(colour).small());
+                        });
+                    }
+                    button
+                })
+                .inner
+            })
+            .inner;
+        let name = label.to_owned();
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+        response
+    };
+    let area = egui::Area::new(egui::Id::unique("modules_menu"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(at.left_top() - egui::vec2(0.0, 4.0))
+        .pivot(Align2::LEFT_BOTTOM)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_min_width(340.0);
+                let title = if summary.work.is_some() {
+                    "Newer module versions · workspace"
+                } else {
+                    "Newer module versions"
+                };
+                ui.label(widgets::dim(title));
+                for m in &summary.per_mod {
+                    let name = m
+                        .gomod
+                        .strip_prefix(root)
+                        .unwrap_or(&m.gomod)
+                        .display()
+                        .to_string();
+                    let right = if m.direct == 0 {
+                        (format!("{} indirect", m.indirect), c.text_dim)
+                    } else {
+                        ((m.direct + m.indirect).to_string(), c.orange)
+                    };
+                    if row(ui, icon::PACKAGE, c.cyan, &name, Some(right), true).clicked() {
+                        choice = Some(ModMenu::Open(m.gomod.clone()));
+                    }
+                }
+                ui.separator();
+                let all = if summary.work.is_some() {
+                    format!("Update workspace ({})", summary.total)
+                } else {
+                    format!("Update all ({})", summary.total)
+                };
+                let update = row(
+                    ui,
+                    icon::ARROWS_DOWN_UP,
+                    c.orange,
+                    &all,
+                    None,
+                    !dirty && summary.total > 0,
+                )
+                .on_disabled_hover_text("Save go.mod first");
+                if update.clicked() {
+                    choice = Some(ModMenu::UpdateAll);
+                }
+                if row(
+                    ui,
+                    icon::ARROWS_CLOCKWISE,
+                    c.cyan,
+                    "Check for newer versions",
+                    None,
+                    true,
+                )
+                .clicked()
+                {
+                    choice = Some(ModMenu::Check);
+                }
+            });
+        });
+    let outside = ctx.input(|i| i.pointer.any_pressed())
+        && ctx
+            .input(|i| i.pointer.interact_pos())
+            .is_some_and(|p| !area.response.rect.contains(p) && !at.contains(p));
+    if choice.is_some() || outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        *open = false;
+    }
+    choice
 }
 
 /// The Activity window's icon, at the far right: dim when all is quiet,

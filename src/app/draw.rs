@@ -165,6 +165,16 @@ pub(super) fn show_workspace(
             if let Some(open) = &github {
                 items.extend(status_bar::github_items(open, settings.github.panel_on()));
             }
+            let module_summary = ws.modules.summary();
+            if settings.languages.check_module_updates
+                && let Some(item) = status_bar::modules_item(
+                    &module_summary,
+                    ws.modules.progress(),
+                    &ws.project.path,
+                )
+            {
+                items.push(item);
+            }
             items.push(status_bar::activity_item(ws.activity.open));
             if std::mem::take(&mut ws.editor.edit_prompts) {
                 actions.push(Action::AiPromptsSettings);
@@ -208,7 +218,23 @@ pub(super) fn show_workspace(
                         actions.push(Action::OpenUrl(url));
                     }
                 }
+                Some((status_bar::Click::ModuleUpdates, rect)) => ws.modules_menu = (true, rect),
                 None | Some((status_bar::Click::Index, _)) => {}
+            }
+            let dirty = ws.module_files_dirty();
+            let (open, at) = &mut ws.modules_menu;
+            match status_bar::modules_menu(
+                ui.ctx(),
+                *at,
+                open,
+                &module_summary,
+                &ws.project.path,
+                dirty,
+            ) {
+                Some(status_bar::ModMenu::Open(path)) => ws.editor.open(&path),
+                Some(status_bar::ModMenu::UpdateAll) => ws.update_all_modules(ui.ctx()),
+                Some(status_bar::ModMenu::Check) => ws.modules.refresh_all(ui.ctx()),
+                None => {}
             }
             let (open, at) = &mut ws.indent_menu;
             if let Some(choice) = status_bar::indent_menu(ui.ctx(), *at, open) {

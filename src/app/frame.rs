@@ -236,6 +236,7 @@ impl AckyDevelop {
                     self.project_stats.record_problems(&ws.project.path, counts);
                 }
                 ws.sync_gopls(&ctx, &self.settings.languages);
+                ws.sync_modules(&ctx, self.settings.languages.check_module_updates);
                 if ws
                     .layout
                     .side

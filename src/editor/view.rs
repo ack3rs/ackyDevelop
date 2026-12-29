@@ -9,6 +9,7 @@ use egui::{
 
 mod a11y;
 pub mod composition;
+pub mod modules;
 mod popup;
 
 use super::EditorCore;
@@ -171,6 +172,11 @@ pub struct ViewState {
     pub changes: Vec<super::changes::Hunk>,
     /// The change marker clicked open: hunk index, and where to show it.
     hunk_popup: Option<(usize, egui::Pos2)>,
+    /// Newer module versions in a go.mod or go.work (#94), set by the
+    /// workspace each frame.
+    pub modules: Option<modules::Marks>,
+    /// The "!" clicked open: its line, and where to show the popup.
+    mod_popup: Option<(usize, egui::Pos2)>,
     /// Where the text is scrolled to, as of the last frame (#50).
     pub scroll: egui::Vec2,
     /// When the scroll offset last changed (egui time), to show the bars.
@@ -820,6 +826,8 @@ pub struct Output {
     pub run_plugin: Option<crate::plugins::Id>,
     /// Right-click › Plugins › Plugin Editor….
     pub edit_plugins: bool,
+    /// A "!" popup or the right-click menu asked to update modules (#94).
+    pub module: Option<modules::ModAction>,
 }
 
 /// What a key press did.
@@ -895,6 +903,7 @@ pub fn show(
     let mut edit_prompts = false;
     let mut run_plugin = None;
     let mut edit_plugins = false;
+    let mut module = None;
     let mut open = None;
     let mut link = None;
     let now = ui.input(|i| i.time);
@@ -1130,6 +1139,12 @@ pub fn show(
                     breakpoint = Some(row.line);
                     hunk_click = true;
                 }
+                if row.column == 0
+                    && in_run
+                    && view.modules.as_ref().is_some_and(|m| m.at(row.line).is_some())
+                {
+                    hunk_click = true;
+                }
                 // The change lane: from the fold chevrons to the text.
                 let in_changes = (gutter_left + gutter.fold.1..text_left - cw * 0.5).contains(&p.x);
                 if in_changes
@@ -1227,6 +1242,42 @@ pub fn show(
                         ui.close();
                     }
                     ui.separator();
+                    if let Some(marks) = &view.modules {
+                        // Newer module versions (#94).
+                        if let Some(modules::Mark {
+                            popup: modules::MarkPopup::Module { path, new, .. },
+                            ..
+                        }) = marks.at(menu.line)
+                        {
+                            let label = format!("Update {} to {new}", modules::short(path));
+                            let item = menu_item(ui, icon::ARROW_UP, c.orange, &label, "", !marks.dirty)
+                                .on_disabled_hover_text("Save go.mod first");
+                            if item.clicked() {
+                                module = Some(modules::ModAction::Update(menu.line));
+                                ui.close();
+                            }
+                        }
+                        if marks.all > 0 {
+                            let (label, action) = if marks.workspace {
+                                (format!("Update workspace ({})", marks.all), modules::ModAction::UpdateWorkspace)
+                            } else {
+                                (format!("Update all modules ({})", marks.all), modules::ModAction::UpdateAll)
+                            };
+                            let item = menu_item(ui, icon::ARROWS_DOWN_UP, c.orange, &label, "", !marks.dirty)
+                                .on_disabled_hover_text("Save go.mod first");
+                            if item.clicked() {
+                                module = Some(action);
+                                ui.close();
+                            }
+                        }
+                        if menu_item(ui, icon::ARROWS_CLOCKWISE, c.cyan, "Check for newer versions", "", true)
+                            .clicked()
+                        {
+                            module = Some(modules::ModAction::Check);
+                            ui.close();
+                        }
+                        ui.separator();
+                    }
                     submenu(ui, icon::NAVIGATION_ARROW, c.text_dim, "Go To", |ui| {
                         roomy(ui);
                         let here = menu.lookup.as_ref().is_some_and(|l| l.is_definition);
@@ -1715,6 +1766,19 @@ pub fn show(
                     }
                 }
                 if row.last
+                    && let Some(mark) = view.modules.as_ref().and_then(|m| m.at(row.line))
+                    && !mark.hint.is_empty()
+                {
+                    let end = text_left + row.cell(&core.buffer, row.chars.end, tab) as f32 * cw;
+                    painter.text(
+                        pos2(end + cw * 2.0, y + pad),
+                        Align2::LEFT_TOP,
+                        &mark.hint,
+                        font.clone(),
+                        c.comment,
+                    );
+                }
+                if row.last
                     && let Some(fold) = core.folds.at(row.line)
                 {
                     let pill = placeholder(core, &row, y);
@@ -1843,6 +1907,7 @@ pub fn show(
             );
             painter.rect_filled(gutter, CornerRadius::ZERO, c.island_bg);
             let lanes = Gutter::new(buf.len_lines(), cw);
+            let mut mod_clicked = false;
             for (line, y) in numbers {
                 if view.annotate && (line + 1 < buf.len_lines() || buf.rope().line(line).len_chars() > 0) {
                     let base = super::changes::head_line(&view.changes, line);
@@ -1867,7 +1932,22 @@ pub fn show(
                     visible_left + blame_w + (lanes.run.0 + lanes.run.1) / 2.0,
                     y + rh / 2.0,
                 );
-                if core.breakpoints.lines.contains(&line) {
+                if let Some(mark) = view.modules.as_ref().and_then(|m| m.at(line)).cloned() {
+                    // A newer module version (#94): click for its popup.
+                    let size = (rh * 0.62).min(16.0);
+                    let hot = view.mod_popup.is_some_and(|(l, _)| l == line);
+                    modules::draw(&painter, run_centre, size, &mark, hot);
+                    let hit = Rect::from_center_size(run_centre, vec2(size + 6.0, rh));
+                    let label = mark.label.clone();
+                    let response = ui
+                        .interact(hit, id.with(("module", line)), Sense::click())
+                        .on_hover_text(&mark.tip);
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+                    if response.clicked() {
+                        view.mod_popup = Some((line, pos2(text_left, y + rh + 2.0)));
+                        mod_clicked = true;
+                    }
+                } else if core.breakpoints.lines.contains(&line) {
                     painter.circle_filled(run_centre, (rh * 0.28).min(5.5), c.red);
                 } else if view.exec_line != Some(line)
                     && let Some((glyph, colour)) = marker_icon(&buf.line_text(line))
@@ -2057,6 +2137,41 @@ pub fn show(
                 }
             }
 
+            // A "!" clicked open (#94): what's newer, and Update.
+            if let Some((line, at)) = view.mod_popup {
+                let mark = view.modules.as_ref().and_then(|m| m.at(line)).cloned();
+                match (mark, view.modules.clone()) {
+                    (Some(mark), Some(marks)) => {
+                        let mut close = ui.input(|i| i.key_pressed(Key::Escape));
+                        let area = egui::Area::new(id.with("module_popup"))
+                            .order(egui::Order::Foreground)
+                            .fixed_pos(at)
+                            .show(ui.ctx(), |ui| {
+                                egui::Frame::popup(ui.style())
+                                    .show(ui, |ui| modules::popup(ui, &mark, &marks, &font))
+                                    .inner
+                            });
+                        let (action, closed) = area.inner;
+                        close |= closed;
+                        if action.is_some() {
+                            module = action;
+                        }
+                        if ui.input(|i| i.pointer.any_pressed())
+                            && !mod_clicked
+                            && ui
+                                .input(|i| i.pointer.interact_pos())
+                                .is_some_and(|p| !area.response.rect.contains(p))
+                        {
+                            close = true;
+                        }
+                        if close {
+                            view.mod_popup = None;
+                        }
+                    }
+                    _ => view.mod_popup = None,
+                }
+            }
+
             if let Some(menu) = &mut view.popup
                 && !menu.list.items.is_empty()
             {
@@ -2125,6 +2240,7 @@ pub fn show(
         edit_prompts,
         run_plugin,
         edit_plugins,
+        module,
     }
 }
 

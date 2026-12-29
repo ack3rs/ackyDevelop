@@ -577,6 +577,13 @@ impl Doc {
         Ok(changed)
     }
 
+    /// Newer module versions to show in this tab (#94).
+    pub fn set_modules(&mut self, marks: Option<crate::editor::view::modules::Marks>) {
+        if self.view.modules != marks {
+            self.view.modules = marks;
+        }
+    }
+
     /// Replace the text with what is on disk, dropping unsaved edits.
     pub fn reload(&mut self) -> Result<(), String> {
         let path = self.path.clone().ok_or("This file has no name yet")?;
@@ -659,6 +666,8 @@ pub struct EditorState {
     /// A plugin picked there this frame, and Plugin Editor… picked.
     pub run_plugin: Option<crate::plugins::Id>,
     pub edit_plugins: bool,
+    /// A "!" popup or the right-click menu asked to update modules (#94).
+    pub module_action: Option<crate::editor::view::modules::ModAction>,
     /// Breakpoints of tabs closed without saving, back on the saved text.
     closed_breakpoints: Vec<(PathBuf, BTreeSet<usize>)>,
     /// Fold version last saved, per tab id.
@@ -1479,6 +1488,9 @@ pub fn show(ui: &mut Ui, state: &mut EditorState, settings: &Settings) -> Option
     state.edit_plugins |= output.edit_plugins;
     if output.run_plugin.is_some() {
         state.run_plugin = output.run_plugin;
+    }
+    if output.module.is_some() {
+        state.module_action = output.module;
     }
     if let (Some(line), Some(path)) = (breakpoint, state.docs[state.active].path.clone()) {
         state.breakpoint_toggle = Some((path, line));

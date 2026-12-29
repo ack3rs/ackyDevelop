@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use super::check::{self, Found, Report, Source};
+use super::check::{self, Answer, Report, Source};
 use super::parse::{self, GoMod};
 
 /// Runs `go` for updates; tests use a fake.
@@ -17,6 +17,15 @@ pub trait GoRunner: Send + Sync {
 }
 
 pub struct RealGo;
+
+/// For tests that don't give their own: never runs anything.
+struct NoGo;
+
+impl GoRunner for NoGo {
+    fn run(&self, _: &Path, _: &[&str]) -> Result<String, String> {
+        Err("go isn't run in tests".into())
+    }
+}
 
 impl GoRunner for RealGo {
     fn run(&self, dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -59,8 +68,6 @@ pub struct Summary {
     /// The project's go.work, if it has one.
     pub work: Option<PathBuf>,
 }
-
-type Answer = (&'static str, Result<HashMap<String, Found>, String>);
 
 /// A check in progress for one module.
 struct Round {
@@ -139,7 +146,12 @@ fn read_project(mods: &[PathBuf], work: Option<&Path>) -> Vec<(PathBuf, GoMod, H
         .iter()
         .map(|p| (p.clone(), parse::parse_mod(&read(p))))
         .collect();
-    let work = work.map(|w| (w.parent().unwrap_or(Path::new("")).to_path_buf(), parse::parse_work(&read(w))));
+    let work = work.map(|w| {
+        (
+            w.parent().unwrap_or(Path::new("")).to_path_buf(),
+            parse::parse_work(&read(w)),
+        )
+    });
     let member = |gomod: &Path| {
         work.as_ref().is_some_and(|(root, w)| {
             let dir = gomod.parent().unwrap_or(Path::new(""));
@@ -182,11 +194,34 @@ impl Modules {
         }
     }
 
+    /// The real sources and `go`. In tests: none, and a `go` that says
+    /// no, so nothing reaches the network.
     pub fn real() -> Self {
+        if cfg!(test) {
+            return Self::new(Vec::new(), Arc::new(NoGo));
+        }
         Self::new(
             vec![Arc::new(check::Latest), Arc::new(check::Outdated)],
             Arc::new(RealGo),
         )
+    }
+
+    /// The go.mod in `dir` as last read for checking.
+    pub fn gomod(&self, dir: &Path) -> Option<&GoMod> {
+        self.entries.get(dir).map(|e| &e.gomod)
+    }
+
+    /// Each (path, newer version) to update in the go.mod in `dir`.
+    pub fn pending(&self, dir: &Path) -> Vec<(String, String)> {
+        let (Some(entry), Some(report)) = (self.entries.get(dir), self.report(dir)) else {
+            return Vec::new();
+        };
+        entry
+            .gomod
+            .requires
+            .iter()
+            .filter_map(|r| Some((r.path.clone(), report.updates.get(&r.path)?.version.clone())))
+            .collect()
     }
 
     /// Take in what the workers have found.
@@ -199,7 +234,9 @@ impl Modules {
         }
         let root = self.root.clone();
         for (dir, entry) in &mut self.entries {
-            let Some(round) = &mut entry.round else { continue };
+            let Some(round) = &mut entry.round else {
+                continue;
+            };
             while let Ok(answer) = round.answers.try_recv() {
                 round.got.push(answer);
             }
@@ -248,13 +285,21 @@ impl Modules {
         let entry = self.entries.entry(dir.to_path_buf()).or_default();
         entry.gomod = gomod;
         entry.skip = skip;
-        let due = entry.stale || entry.checked_at.is_none_or(|at| at.elapsed() >= self.max_age);
+        let due = entry.stale
+            || entry
+                .checked_at
+                .is_none_or(|at| at.elapsed() >= self.max_age);
         if !due || entry.round.is_some() {
             return;
         }
         entry.stale = false;
         let (send, answers) = mpsc::channel();
-        let paths: Vec<String> = entry.gomod.requires.iter().map(|r| r.path.clone()).collect();
+        let paths: Vec<String> = entry
+            .gomod
+            .requires
+            .iter()
+            .map(|r| r.path.clone())
+            .collect();
         for source in &self.sources {
             let (source, send, dir, paths, ctx) = (
                 source.clone(),
@@ -323,14 +368,12 @@ impl Modules {
         self.found = Some(found);
     }
 
-    /// The project's go.mod files and go.work, as last found.
-    pub fn project(&self) -> Option<&(Vec<PathBuf>, Option<PathBuf>)> {
-        self.found.as_ref()
-    }
-
     /// What to leave unmarked in the go.mod in `dir`, as last read.
     pub fn skip(&self, dir: &Path) -> HashSet<String> {
-        self.entries.get(dir).map(|e| e.skip.clone()).unwrap_or_default()
+        self.entries
+            .get(dir)
+            .map(|e| e.skip.clone())
+            .unwrap_or_default()
     }
 
     pub fn summary(&self) -> Summary {
@@ -349,11 +392,15 @@ impl Modules {
         s.work.clone_from(work);
         for gomod in mods {
             let dir = gomod.parent().unwrap_or(Path::new(""));
-            let Some(entry) = self.entries.get(dir) else { continue };
+            let Some(entry) = self.entries.get(dir) else {
+                continue;
+            };
             if entry.shown.is_none() && entry.round.is_some() {
                 s.checking = true;
             }
-            let Some(report) = self.report(dir) else { continue };
+            let Some(report) = self.report(dir) else {
+                continue;
+            };
             let (mut direct, mut indirect) = (0, 0);
             for require in &entry.gomod.requires {
                 if report.updates.contains_key(&require.path) {
@@ -391,8 +438,10 @@ impl Modules {
         let total = work.iter().map(|(_, items)| items.len()).sum();
         for (dir, items) in &work {
             for (path, _) in items {
-                self.lines
-                    .insert((dir.clone(), path.clone()), (LineState::Busy, Instant::now()));
+                self.lines.insert(
+                    (dir.clone(), path.clone()),
+                    (LineState::Busy, Instant::now()),
+                );
             }
         }
         let (send, events) = mpsc::channel();
@@ -458,7 +507,8 @@ impl Modules {
                 ),
                 Event::Done(dir, path) => {
                     run.done += 1;
-                    self.lines.insert((dir, path), (LineState::Done, Instant::now()));
+                    self.lines
+                        .insert((dir, path), (LineState::Done, Instant::now()));
                 }
                 Event::Failed(dir, path, why) => {
                     run.done += 1;
@@ -468,7 +518,10 @@ impl Modules {
                 }
                 Event::TidyFailed(dir, why) => activity::warn(
                     Kind::Language,
-                    format!("go mod tidy failed in {}: {why}", show(&dir, root.as_deref())),
+                    format!(
+                        "go mod tidy failed in {}: {why}",
+                        show(&dir, root.as_deref())
+                    ),
                 ),
                 Event::Finished(dir) => {
                     if let Some(entry) = self.entries.get_mut(&dir) {
@@ -521,92 +574,7 @@ fn show(path: &Path, root: Option<&Path>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    /// A source that answers `answer`, after `gate` lets it (if any).
-    struct Fake {
-        name: &'static str,
-        answer: Result<HashMap<String, Found>, String>,
-        gate: Option<Mutex<Receiver<()>>>,
-        asked: Mutex<usize>,
-    }
-
-    impl Fake {
-        fn new(name: &'static str, pairs: &[(&str, &str)]) -> Arc<Self> {
-            Arc::new(Self::plain(name, pairs))
-        }
-
-        fn plain(name: &'static str, pairs: &[(&str, &str)]) -> Self {
-            Self {
-                name,
-                answer: Ok(pairs
-                    .iter()
-                    .map(|(p, v)| {
-                        (
-                            p.to_string(),
-                            Found {
-                                version: v.to_string(),
-                                time: None,
-                            },
-                        )
-                    })
-                    .collect()),
-                gate: None,
-                asked: Mutex::new(0),
-            }
-        }
-
-        fn gated(name: &'static str, pairs: &[(&str, &str)]) -> (Arc<Self>, mpsc::Sender<()>) {
-            let (send, recv) = mpsc::channel();
-            let mut fake = Self::plain(name, pairs);
-            fake.gate = Some(Mutex::new(recv));
-            (Arc::new(fake), send)
-        }
-    }
-
-    impl Source for Fake {
-        fn name(&self) -> &'static str {
-            self.name
-        }
-        fn ask(&self, _: &Path, _: &[String]) -> Result<HashMap<String, Found>, String> {
-            *self.asked.lock().unwrap() += 1;
-            if let Some(gate) = &self.gate {
-                let _ = gate.lock().unwrap().recv();
-            }
-            self.answer.clone()
-        }
-    }
-
-    /// Records each command; fails `go get` for paths in `fail`, and tidy
-    /// when `tidy_fails`. A failing `go get` scribbles on go.mod first, as
-    /// a half-done one might.
-    #[derive(Default)]
-    struct FakeGo {
-        ran: Mutex<Vec<(PathBuf, String)>>,
-        fail: Vec<String>,
-        tidy_fails: bool,
-    }
-
-    impl GoRunner for FakeGo {
-        fn run(&self, dir: &Path, args: &[&str]) -> Result<String, String> {
-            self.ran
-                .lock()
-                .unwrap()
-                .push((dir.to_path_buf(), args.join(" ")));
-            match args {
-                ["get", what] => {
-                    let path = what.split('@').next().unwrap();
-                    if self.fail.iter().any(|f| f == path) {
-                        std::fs::write(dir.join("go.mod"), "broken").unwrap();
-                        return Err(format!("go: {path}: no matching versions"));
-                    }
-                    Ok(String::new())
-                }
-                ["mod", "tidy"] if self.tidy_fails => Err("tidy: build failed".into()),
-                _ => Ok(String::new()),
-            }
-        }
-    }
+    use crate::gomod::testing::{Fake, FakeGo};
 
     const GOMOD: &str = "module example.com/shop\n\nrequire (\n\tgolang.org/x/text v0.14.0\n\tgithub.com/google/uuid v1.6.0\n\tgolang.org/x/sync v0.6.0 // indirect\n)\n";
 
@@ -648,7 +616,9 @@ mod tests {
         let mut m = Modules::new(vec![a, b], Arc::new(FakeGo::default()));
         let dir = PathBuf::from("/p");
         m.want(&dir, parse::parse_mod(GOMOD), HashSet::new(), &ctx());
-        until(&mut m, |m| m.report(&dir).is_some_and(|r| !r.updates.is_empty()));
+        until(&mut m, |m| {
+            m.report(&dir).is_some_and(|r| !r.updates.is_empty())
+        });
         assert_eq!(
             versions(&m.report(&dir).unwrap()),
             [("golang.org/x/text".into(), "v0.31.0".into())]
@@ -678,7 +648,9 @@ mod tests {
         }
         assert_eq!(m.report(&dir).unwrap().updates.len(), 1, "old result kept");
         open.send(()).unwrap();
-        until(&mut m, |m| m.report(&dir).is_some_and(|r| r.updates.is_empty()));
+        until(&mut m, |m| {
+            m.report(&dir).is_some_and(|r| r.updates.is_empty())
+        });
     }
 
     #[test]
@@ -709,7 +681,9 @@ mod tests {
         let dir = PathBuf::from("/p");
         let skip = HashSet::from(["golang.org/x/text".to_owned()]);
         m.want(&dir, parse::parse_mod(GOMOD), skip, &ctx());
-        until(&mut m, |m| m.report(&dir).is_some_and(|r| r.sources.len() == 1));
+        until(&mut m, |m| {
+            m.report(&dir).is_some_and(|r| r.sources.len() == 1)
+        });
         assert!(m.report(&dir).unwrap().updates.is_empty());
     }
 
@@ -728,7 +702,11 @@ mod tests {
         let ran: Vec<String> = go.ran.lock().unwrap().iter().map(|r| r.1.clone()).collect();
         assert_eq!(
             ran,
-            ["get golang.org/x/text@v0.31.0", "get golang.org/x/sync@v0.18.0", "mod tidy"]
+            [
+                "get golang.org/x/text@v0.31.0",
+                "get golang.org/x/sync@v0.18.0",
+                "mod tidy"
+            ]
         );
         assert_eq!(m.line_state(&dir, "golang.org/x/text"), LineState::Done);
         assert_eq!(m.take_finished(), vec![dir.clone()]);
@@ -749,7 +727,11 @@ mod tests {
         ];
         m.update(vec![(dir.clone(), items)], None, &ctx());
         until(&mut m, |m| m.progress().is_none());
-        assert_eq!(std::fs::read_to_string(dir.join("go.mod")).unwrap(), GOMOD);
+        // The failed one was put back; the one after it went in.
+        assert_eq!(
+            std::fs::read_to_string(dir.join("go.mod")).unwrap(),
+            GOMOD.replace("golang.org/x/sync v0.6.0", "golang.org/x/sync v0.18.0")
+        );
         assert_eq!(
             m.line_state(&dir, "golang.org/x/text"),
             LineState::Failed("go: golang.org/x/text: no matching versions".into())
@@ -768,7 +750,10 @@ mod tests {
         });
         let mut m = Modules::new(vec![], go);
         m.update(
-            vec![(dir.clone(), vec![("golang.org/x/text".into(), "v0.31.0".into())])],
+            vec![(
+                dir.clone(),
+                vec![("golang.org/x/text".into(), "v0.31.0".into())],
+            )],
             None,
             &ctx(),
         );
@@ -787,8 +772,14 @@ mod tests {
         let root = std::env::temp_dir();
         m.update(
             vec![
-                (a.clone(), vec![("golang.org/x/text".into(), "v0.31.0".into())]),
-                (b.clone(), vec![("golang.org/x/sync".into(), "v0.18.0".into())]),
+                (
+                    a.clone(),
+                    vec![("golang.org/x/text".into(), "v0.31.0".into())],
+                ),
+                (
+                    b.clone(),
+                    vec![("golang.org/x/sync".into(), "v0.18.0".into())],
+                ),
             ],
             Some(root.clone()),
             &ctx(),
@@ -817,7 +808,10 @@ mod tests {
         std::fs::write(root.join("go.work"), "use ./api\n").unwrap();
         let (mut mods, work) = discover(&root);
         mods.sort();
-        assert_eq!(mods, vec![root.join("api/go.mod"), root.join("worker/go.mod")]);
+        assert_eq!(
+            mods,
+            vec![root.join("api/go.mod"), root.join("worker/go.mod")]
+        );
         assert_eq!(work, Some(root.join("go.work")));
         let _ = std::fs::remove_dir_all(root);
     }

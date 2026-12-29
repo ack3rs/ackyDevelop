@@ -229,9 +229,18 @@ mod tests {
         assert_eq!(
             w.uses,
             vec![
-                Use { dir: "./api".into(), line: 3 },
-                Use { dir: "./internal/shared".into(), line: 4 },
-                Use { dir: "./tools".into(), line: 6 },
+                Use {
+                    dir: "./api".into(),
+                    line: 3
+                },
+                Use {
+                    dir: "./internal/shared".into(),
+                    line: 4
+                },
+                Use {
+                    dir: "./tools".into(),
+                    line: 6
+                },
             ]
         );
         assert!(w.replaced.contains("example.com/x"));

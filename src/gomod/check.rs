@@ -32,6 +32,9 @@ pub trait Source: Send + Sync {
 pub struct Latest;
 pub struct Outdated;
 
+/// One source's answer: its name, and what it found or why it failed.
+pub type Answer = (&'static str, Result<HashMap<String, Found>, String>);
+
 /// What the sources found, merged.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
@@ -56,8 +59,15 @@ pub fn parse_list_json(out: &str, update: bool) -> HashMap<String, Found> {
         let Some(path) = value.get("Path").and_then(|p| p.as_str()) else {
             continue;
         };
-        let source = if update { value.get("Update") } else { Some(&value) };
-        let Some(version) = source.and_then(|s| s.get("Version")).and_then(|v| v.as_str()) else {
+        let source = if update {
+            value.get("Update")
+        } else {
+            Some(&value)
+        };
+        let Some(version) = source
+            .and_then(|s| s.get("Version"))
+            .and_then(|v| v.as_str())
+        else {
             continue;
         };
         let time = source
@@ -78,11 +88,7 @@ pub fn parse_list_json(out: &str, update: bool) -> HashMap<String, Found> {
 /// Per module, the newest version any source found that is newer than the
 /// one required. Paths in `skip` (replaced, workspace members) are left
 /// out; a failed source only has its error noted.
-pub fn merge(
-    requires: &[Require],
-    skip: &HashSet<String>,
-    answers: &[(&'static str, Result<HashMap<String, Found>, String>)],
-) -> Report {
+pub fn merge(requires: &[Require], skip: &HashSet<String>, answers: &[Answer]) -> Report {
     let mut report = Report::default();
     for (name, answer) in answers {
         report
@@ -112,7 +118,12 @@ fn go_executable() -> PathBuf {
 }
 
 /// Run `go` in `dir`.
-pub fn go(dir: &Path, args: &[&str], env: &[(&str, &str)], timeout: Duration) -> Result<String, String> {
+pub fn go(
+    dir: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<String, String> {
     run(dir, &go_executable(), args, env, timeout)
 }
 
@@ -281,7 +292,10 @@ mod tests {
         let got = parse_list_json(OUTDATED, true);
         assert_eq!(got.len(), 1);
         assert_eq!(got["golang.org/x/text"].version, "v0.32.0");
-        assert_eq!(got["golang.org/x/text"].time.as_deref(), Some("2025-12-01T00:00:00Z"));
+        assert_eq!(
+            got["golang.org/x/text"].time.as_deref(),
+            Some("2025-12-01T00:00:00Z")
+        );
     }
 
     #[test]
@@ -316,15 +330,28 @@ mod tests {
             ("example.com/lib".to_owned(), found("v1.0.0")),
         ]);
         let skip = HashSet::from(["example.com/lib".to_owned()]);
-        let report = merge(&requires, &skip, &[("A", Ok(a)), ("B", Err("no network".into()))]);
-        assert_eq!(report.updates.keys().collect::<Vec<_>>(), ["golang.org/x/text"]);
+        let report = merge(
+            &requires,
+            &skip,
+            &[("A", Ok(a)), ("B", Err("no network".into()))],
+        );
+        assert_eq!(
+            report.updates.keys().collect::<Vec<_>>(),
+            ["golang.org/x/text"]
+        );
         assert_eq!(report.sources[1], ("B", Err("no network".into())));
     }
 
     #[test]
     fn a_slow_command_is_stopped() {
         let start = Instant::now();
-        let got = run(Path::new("/"), Path::new("/bin/sleep"), &["5"], &[], Duration::from_millis(200));
+        let got = run(
+            Path::new("/"),
+            Path::new("/bin/sleep"),
+            &["5"],
+            &[],
+            Duration::from_millis(200),
+        );
         assert!(got.is_err());
         assert!(start.elapsed() < Duration::from_secs(2));
     }

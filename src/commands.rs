@@ -75,6 +75,9 @@ pub enum Cmd {
     Build,
     Stop,
     OpenMakefile,
+    UpdateModule,
+    UpdateAllModules,
+    CheckModuleUpdates,
     // Git
     ToggleCommit,
     ToggleStructure,
@@ -267,6 +270,19 @@ pub const COMMANDS: &[Command] = &[
     c(C::Build, "run.build", "Build", Some("Cmd+B")),
     c(C::Stop, "run.stop", "Stop", Some("Cmd+.")),
     c(C::OpenMakefile, "run.makefile", "Open Makefile", None),
+    c(C::UpdateModule, "run.update_module", "Update Module", None),
+    c(
+        C::UpdateAllModules,
+        "run.update_all_modules",
+        "Update All Modules",
+        None,
+    ),
+    c(
+        C::CheckModuleUpdates,
+        "run.check_modules",
+        "Check for Newer Module Versions",
+        None,
+    ),
     c(C::PluginEditor, "plugins.editor", "Plugin Editor…", None),
     c(
         C::Branches,
@@ -522,6 +538,8 @@ pub struct State {
     /// tab, ⌘F searches its scrollback.
     pub terminal_focused: bool,
     pub recent_projects: bool,
+    /// The tab is a go.mod or go.work (#94).
+    pub module_file: bool,
 }
 
 /// Whether `cmd` can run now; `Err` explains why not (for the palette).
@@ -535,6 +553,8 @@ pub fn available(cmd: Cmd, s: &State) -> Result<(), &'static str> {
         // Text commands go to whatever has focus (editor, terminal, fields).
         C::Cut | C::Copy | C::Paste | C::SelectAll => Ok(()),
         C::ClearRecent => need(s.recent_projects, "No recent projects"),
+        C::UpdateModule | C::UpdateAllModules => need(s.module_file, "Open a go.mod or go.work"),
+        C::CheckModuleUpdates => need(s.workspace, NO_PROJECT),
         C::NewFile | C::NewTerminal | C::OpenMakefile | C::PluginEditor => {
             need(s.workspace, NO_PROJECT)
         }
@@ -691,6 +711,27 @@ mod tests {
         assert_eq!(tooltip(Cmd::ToggleTerminal), "Terminal (⌃`)");
         assert_eq!(tooltip(Cmd::ToggleProject), "Project (⌘1)");
         assert_eq!(by_id("file.save").map(|c| c.cmd), Some(Cmd::Save));
+    }
+
+    #[test]
+    fn module_commands_need_a_go_mod_or_go_work() {
+        let editing = State {
+            workspace: true,
+            has_doc: true,
+            ..Default::default()
+        };
+        let why = Err("Open a go.mod or go.work");
+        assert_eq!(available(Cmd::UpdateModule, &editing), why);
+        assert_eq!(available(Cmd::UpdateAllModules, &editing), why);
+        assert!(available(Cmd::CheckModuleUpdates, &editing).is_ok());
+        let module = State {
+            module_file: true,
+            ..editing
+        };
+        assert!(available(Cmd::UpdateModule, &module).is_ok());
+        assert!(available(Cmd::UpdateAllModules, &module).is_ok());
+        assert_eq!(get(Cmd::UpdateAllModules).title, "Update All Modules");
+        assert_eq!(category(Cmd::CheckModuleUpdates), "Run");
     }
 
     #[test]

@@ -42,7 +42,12 @@ fn compare_pre(a: &str, b: &str) -> Ordering {
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some(x), Some(y)) => {
-                let num = |s: &str| s.bytes().all(|c| c.is_ascii_digit()).then(|| s.parse::<u128>().ok()).flatten();
+                let num = |s: &str| {
+                    s.bytes()
+                        .all(|c| c.is_ascii_digit())
+                        .then(|| s.parse::<u128>().ok())
+                        .flatten()
+                };
                 let order = match (num(x), num(y)) {
                     (Some(x), Some(y)) => x.cmp(&y),
                     (Some(_), None) => Ordering::Less,
@@ -121,7 +126,10 @@ mod tests {
     #[test]
     fn incompatible_and_invalid() {
         assert_eq!(compare("v2.0.0+incompatible", "v2.0.0"), Ordering::Equal);
-        assert_eq!(compare("v2.1.0+incompatible", "v2.0.0+incompatible"), Ordering::Greater);
+        assert_eq!(
+            compare("v2.1.0+incompatible", "v2.0.0+incompatible"),
+            Ordering::Greater
+        );
         assert_eq!(compare("garbage", "v0.0.1"), Ordering::Less);
         assert_eq!(compare("v1.2", "v1.1.9"), Ordering::Greater);
     }

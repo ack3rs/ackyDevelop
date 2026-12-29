@@ -318,6 +318,14 @@ pub struct Workspace {
     pub pull_requests: crate::panels::pull_requests::PullRequests,
     /// Open pull requests and issues for the status bar (#92).
     pub github_counts: crate::github::counts::Counts,
+    /// Newer module versions in the project's go.mod files (#94).
+    pub modules: crate::gomod::Modules,
+    /// The project's go.mod files are being watched.
+    pub modules_watched: bool,
+    /// go.mod and go.work tabs with unsaved edits, to notice a save.
+    modules_dirty: std::collections::HashSet<u64>,
+    /// The status bar's module menu: open, and where the item is.
+    pub modules_menu: (bool, egui::Rect),
     /// Notifications in the corner (#15), each also in the Activity log.
     pub notices: crate::panels::notices::Notices,
     /// The code suggestion error last said in Activity, so it's said once.
@@ -620,6 +628,7 @@ mod actions;
 mod draw;
 mod frame;
 mod git_ops;
+mod modules;
 mod targets;
 mod windows;
 mod workspace;

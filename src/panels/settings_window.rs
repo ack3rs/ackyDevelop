@@ -858,6 +858,11 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
                     "The Go debugger. Empty looks on your PATH, then in ~/go/bin",
                     text_field(&mut languages.dlv_path, "dlv"),
                 ),
+                check(
+                    "Check go.mod for newer versions",
+                    "A ! beside modules with a newer version. Asks your Go module proxy, as go get does",
+                    &mut languages.check_module_updates,
+                ),
             ],
         },
         Group {
