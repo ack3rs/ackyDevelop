@@ -194,3 +194,33 @@ fn switch_off_shows_nothing() {
     assert!(h.button_starting("golang.org/x/text").is_none());
     assert!(h.button_starting("2 newer").is_none());
 }
+
+#[test]
+fn the_menus_buttons_are_centred_in_it() {
+    let (mut h, _) = modules_project("gomod-centred", &[("go.mod", GOMOD)]);
+    let status = h.button_starting("2 newer module versions").unwrap();
+    h.click(&status);
+    let bounds = |h: &Harness, id: accesskit::NodeId| {
+        h.nodes
+            .iter()
+            .find(|(i, _)| *i == id)
+            .and_then(|(_, n)| n.bounds())
+            .unwrap()
+    };
+    let title = h
+        .nodes
+        .iter()
+        .find(|(_, n)| {
+            n.label() == Some("Newer module versions") || n.value() == Some("Newer module versions")
+        })
+        .and_then(|(_, n)| n.bounds())
+        .expect("the title");
+    for label in ["Update all (2)", "Check for newer versions"] {
+        let b = bounds(&h, h.button(label).unwrap());
+        assert!(
+            (b.x0 - title.x0).abs() < 1.0,
+            "{label} starts with the menu"
+        );
+        assert!(b.width() >= 339.0, "{label} spans the menu: {}", b.width());
+    }
+}
