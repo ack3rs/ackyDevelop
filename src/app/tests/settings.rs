@@ -699,7 +699,6 @@ fn suggestions_pick_a_profile() {
 fn prompt_picks_its_own_profile() {
     let mut h = Harness::new("prompt-profile");
     h.app.settings.ai_profiles = three_profiles();
-    h.app.settings.ai.profile = "qwen-instruct".into();
     h.app.settings.ai.prompts.push(crate::ai_prompts::Prompt {
         title: "New Web Function".into(),
         prompt: "Write a handler".into(),
@@ -707,14 +706,16 @@ fn prompt_picks_its_own_profile() {
     });
     let i = h.app.settings.ai.prompts.len() - 1;
     prompts_page(&mut h);
-    assert!(h.has_text("DEFAULT PROFILE"));
+    assert!(!h.has_text("DEFAULT PROFILE"), "each prompt picks its own");
+    assert!(!h.has_button("Default profile"));
     h.click("New Web Function");
     assert!(h.has_text("MODEL"));
-    assert_eq!(
-        value_of(&h, "Profile").as_deref(),
-        Some("Default · Qwen Instruct")
-    );
+    assert_eq!(value_of(&h, "Profile").as_deref(), Some("Choose a profile"));
     h.click("Profile");
+    assert!(
+        !h.has_button("Default · none chosen"),
+        "no default to fall back on"
+    );
     h.click("Grok");
     assert_eq!(h.app.settings.ai.prompts[i].profile, "grok");
     assert!(h.has_text("Code this prompt sends goes to api.x.ai"));
@@ -723,12 +724,6 @@ fn prompt_picks_its_own_profile() {
         Some("Function · in the AI panel · Grok"),
         "the list says so"
     );
-    h.click("Profile");
-    h.click("Default · Qwen Instruct");
-    assert_eq!(h.app.settings.ai.prompts[i].profile, "");
-    h.click("Default profile");
-    h.click("Grok");
-    assert_eq!(h.app.settings.ai.profile, "grok");
 }
 
 #[test]
@@ -736,17 +731,56 @@ fn completion_profiles_are_not_offered_for_prompts() {
     let mut h = Harness::new("prompt-profile-fim");
     h.app.settings.ai_profiles = three_profiles();
     prompts_page(&mut h);
-    h.click("Default profile");
+    h.click("Profile");
     let fast = h.button("Qwen Fast").expect("listed");
     assert!(h.is_disabled(fast), "it only completes code");
     assert!(
         value_of(&h, "Qwen Fast").is_some_and(|v| v.starts_with("Only completes code")),
         "says why"
     );
+    assert!(
+        h.has_text(
+            "Greyed profiles only complete code. For prompts on this Mac, set up a profile with an Instruct model (Quick or Better)."
+        ),
+        "says what to do"
+    );
     let instruct = h.button("Qwen Instruct").expect("listed");
     assert!(!h.is_disabled(instruct));
     h.click("Qwen Fast");
-    assert_eq!(h.app.settings.ai.profile, "", "not chosen");
+    assert!(
+        h.app
+            .settings
+            .ai
+            .prompts
+            .iter()
+            .all(|p| p.profile.is_empty()),
+        "not chosen"
+    );
+}
+
+#[test]
+fn the_never_sent_note_can_be_closed_for_good() {
+    const NOTE: &str = "Never sent, whatever a prompt asks for: .env and other secret files. Lines that look like secrets are hidden from a cloud provider.";
+    let mut h = Harness::new("prompt-note");
+    prompts_page(&mut h);
+    assert!(h.has_text(NOTE));
+    h.click("Close note");
+    assert!(!h.has_text(NOTE));
+    assert!(
+        h.app
+            .settings
+            .dismissed
+            .contains(&"ai-prompts-never-sent".to_owned())
+    );
+    let saved =
+        crate::settings::Settings::from_toml(&toml::to_string_pretty(&h.app.settings).unwrap())
+            .unwrap();
+    assert!(
+        saved
+            .dismissed
+            .contains(&"ai-prompts-never-sent".to_owned()),
+        "kept"
+    );
 }
 
 #[test]
@@ -1381,4 +1415,56 @@ fn the_profile_list_has_no_reorder_note() {
         !h.has_text("Drag to reorder"),
         "grouped by where they run, not by hand"
     );
+}
+
+impl Harness {
+    /// Click the middle of a button with the mouse, as a person would.
+    fn mouse_click(&mut self, label: &str) {
+        let id = self.button(label).unwrap_or_else(|| panic!("no {label}"));
+        let b = self
+            .nodes
+            .iter()
+            .find(|(i, _)| *i == id)
+            .and_then(|(_, n)| n.bounds())
+            .unwrap();
+        let pos = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        self.mouse(pos, egui::PointerButton::Primary, 1);
+    }
+}
+
+#[test]
+fn profiles_can_be_picked_with_the_mouse() {
+    let mut h = Harness::new("profiles-mouse");
+    h.app.settings.ai_profiles = three_profiles();
+    // The list on AI Profiles.
+    profiles_page(&mut h);
+    h.mouse_click("Grok");
+    assert_eq!(
+        value_of(&h, "Runs on").as_deref(),
+        Some("OpenAI-compatible"),
+        "Grok shown"
+    );
+    h.mouse_click("Qwen Instruct");
+    assert!(value_of(&h, "Runs on").is_some_and(|v| v.starts_with("On this Mac")));
+    // Code Suggestions' field.
+    suggestions_page(&mut h);
+    h.mouse_click("Profile");
+    h.mouse_click("Qwen Fast");
+    assert_eq!(h.app.settings.suggestions.profile, "qwen-fast");
+    h.mouse_click("Profile");
+    h.mouse_click("Grok");
+    assert_eq!(h.app.settings.suggestions.profile, "grok");
+    // A prompt's field.
+    prompts_page(&mut h);
+    h.mouse_click("Profile");
+    h.mouse_click("Qwen Instruct");
+    let builtin = h
+        .app
+        .settings
+        .ai
+        .prompts
+        .iter()
+        .find(|p| p.builtin)
+        .unwrap();
+    assert_eq!(builtin.profile, "qwen-instruct");
 }

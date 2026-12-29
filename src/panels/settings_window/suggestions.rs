@@ -77,8 +77,7 @@ pub(super) fn groups<'a>(
             "Profile",
             "The AI profile suggestions use. Set up in AI Profiles",
             move |ui: &mut Ui| {
-                if super::ai_profiles::profile_field(ui, "Profile", profiles, profile, None, false)
-                {
+                if super::ai_profiles::profile_field(ui, "Profile", profiles, profile, false) {
                     *set_up = true;
                 }
             },
@@ -804,14 +803,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
             egui::TextFormat::simple(text_font(HELP_SIZE), c.accent),
         );
         rows.row(ui, "Profile", help, 320.0, |ui| {
-            set_up = super::ai_profiles::profile_field(
-                ui,
-                "Profile",
-                profiles,
-                &mut chosen,
-                None,
-                false,
-            );
+            set_up = super::ai_profiles::profile_field(ui, "Profile", profiles, &mut chosen, false);
         });
     });
     if set_up || state.suggest.set_up_profiles {

@@ -431,8 +431,7 @@ fn dot(ui: &Ui, center: egui::Pos2, colour: Color32) {
 }
 
 /// The profile field (320 wide: a dot, the name, a chevron) and its list,
-/// Local then Cloud. `default` is AI Prompts' default profile, offered
-/// first as "Default · {name}" (value ""). With `only_chat`, profiles that
+/// Local then Cloud. With `only_chat`, profiles that
 /// only complete code are shown faded and can't be picked. True when "Set
 /// up profiles…" is clicked.
 pub(super) fn profile_field(
@@ -440,21 +439,13 @@ pub(super) fn profile_field(
     label: &str,
     profiles: &[Profile],
     chosen: &mut String,
-    default: Option<&str>,
     only_chat: bool,
 ) -> bool {
     let c = theme::c();
     let find = |id: &str| profiles.iter().find(|p| !id.is_empty() && p.id == id);
-    let default_text = default.map(|id| match find(id) {
-        Some(p) => format!("Default · {}", p.name),
-        None => "Default · none chosen".to_owned(),
-    });
-    let (text, shown) = match (find(chosen), &default_text) {
-        (Some(p), _) => (p.name.clone(), colour(p)),
-        (None, Some(d)) if chosen.is_empty() => {
-            (d.clone(), default.and_then(find).map_or(c.text_dim, colour))
-        }
-        _ => ("Choose a profile".to_owned(), c.text_dim),
+    let (text, shown) = match find(chosen) {
+        Some(p) => (p.name.clone(), colour(p)),
+        None => ("Choose a profile".to_owned(), c.text_dim),
     };
     let (rect, response) = ui.allocate_exact_size(vec2(320.0, 34.0), Sense::click());
     let fill = if response.hovered() {
@@ -493,15 +484,6 @@ pub(super) fn profile_field(
         .width(380.0)
         .show(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            if let Some(d) = &default_text {
-                let p = default.and_then(find);
-                let about = p.map_or("Set one under Default profile".to_owned(), |p| p.summary());
-                let dot = p.map_or(c.text_dim, colour);
-                if choice(ui, d, &about, dot, p.is_some(), chosen.is_empty()) {
-                    chosen.clear();
-                }
-                crate::widgets::popup_divider(ui);
-            }
             for (local, name, group) in [
                 (true, "Local · stays on this Mac", c.green),
                 (false, "Cloud · sends your code", c.orange),
@@ -522,6 +504,19 @@ pub(super) fn profile_field(
                     }
                 }
                 crate::widgets::popup_divider(ui);
+            }
+            if only_chat && profiles.iter().any(|p| !p.can_chat()) {
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.add(
+                        egui::Label::new(help_rich(
+                            "Greyed profiles only complete code. For prompts on this Mac, set up a profile with an Instruct model (Quick or Better).",
+                        ))
+                        .wrap()
+                        .selectable(false),
+                    );
+                });
+                ui.add_space(4.0);
             }
             if profiles.is_empty() {
                 ui.add_space(6.0);
