@@ -1,12 +1,11 @@
 name: Build
 
-# make check on every pull request and every push to master, so a change is
-# checked before it's merged (#100). The Release workflow also calls it for
-# a tag from `make release`: only then is the app packaged.
+# make check, then the app packaged, for a release only: a version tag from
+# `make release`, which the Release workflow also calls this for. Pull
+# requests and pushes to master aren't built; run `make check` before one.
 on:
-  pull_request:
   push:
-    branches: [master]
+    tags: ['v*']
   workflow_call:
 
 permissions:
