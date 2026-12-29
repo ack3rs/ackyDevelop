@@ -1467,6 +1467,9 @@ fn profiles_can_be_picked_with_the_mouse() {
         .find(|p| p.builtin)
         .unwrap();
     assert_eq!(builtin.profile, "qwen-instruct");
+}
+
+#[test]
 fn where_code_goes_can_be_closed_for_each_host() {
     use crate::settings::ProviderKind;
     let mut h = Harness::new("sent-banner");
