@@ -50,7 +50,7 @@ pub(super) fn groups<'a>(
     let google_query = query(s, ProviderKind::Google);
     // What On this Mac still needs, or None when it can run.
     let local_status = s.missing().map(|m| {
-        m.trim_end_matches(" in Settings › Code Suggestions")
+        m.trim_end_matches(" in Settings › AI Profiles")
             .to_owned()
     });
     let Suggestions {
@@ -1289,7 +1289,7 @@ fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highli
     use crate::suggestions::catalog;
     let c = theme::c();
     let status = s.missing().map(|m| {
-        m.trim_end_matches(" in Settings › Code Suggestions")
+        m.trim_end_matches(" in Settings › AI Profiles")
             .to_owned()
     });
     let local = &mut s.local;

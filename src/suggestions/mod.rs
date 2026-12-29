@@ -449,7 +449,7 @@ pub mod tests {
             .build()
             .unwrap();
         let client = reqwest::Client::new();
-        let want = Err("Choose a provider in Settings › Code Suggestions".to_owned());
+        let want = Err("Choose a profile in Settings › Code Suggestions".to_owned());
         let r = request("main.go", "x := ", "");
         assert_eq!(runtime.block_on(p.complete(&client, &r)), want);
         let user = serde_json::json!({});
@@ -532,12 +532,12 @@ pub mod tests {
         config.local.custom_path = "/nowhere/model.gguf".into();
         assert_eq!(
             suggest(&config, request("main.go", "x := ", "")),
-            Err("Choose a GGUF file in Settings › Code Suggestions".into())
+            Err("Choose a GGUF file in Settings › AI Profiles".into())
         );
         config.local.model = "gone".into();
         assert_eq!(
             suggest(&config, request("main.go", "x := ", "")),
-            Err("Choose a model in Settings › Code Suggestions".into())
+            Err("Choose a model in Settings › AI Profiles".into())
         );
     }
 

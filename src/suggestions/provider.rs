@@ -4,7 +4,7 @@ use super::{Request, SYSTEM_PROMPT, anthropic, chat, clean, fim, google, server,
 use crate::settings::{Local, ProviderKind, Remote, Server, Suggestions};
 use serde_json::Value;
 
-const NO_PROVIDER: &str = "Choose a provider in Settings › Code Suggestions";
+const NO_PROVIDER: &str = "Choose a profile in Settings › Code Suggestions";
 
 /// The chosen provider, with its own settings.
 pub enum Provider {
@@ -229,7 +229,7 @@ pub(crate) fn local_job(local: &Local, r: &Request) -> Result<super::local::Job,
 
 /// The GGUF file On this Mac runs: a downloaded model, or your own.
 fn local_model(local: &Local) -> Result<std::path::PathBuf, String> {
-    const WHERE: &str = "in Settings › Code Suggestions";
+    const WHERE: &str = "in Settings › AI Profiles";
     if local.model == "custom" {
         let path = std::path::PathBuf::from(local.custom_path.trim());
         return if path.is_file() {

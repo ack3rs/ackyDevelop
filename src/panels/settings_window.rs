@@ -732,6 +732,7 @@ fn groups<'a>(s: &'a mut Settings, suggest: &'a mut suggestions::State) -> Vec<G
         git,
         github,
         suggestions,
+        ai_profiles: _,
         mcp,
         ai: _,
         suggestion_usage,

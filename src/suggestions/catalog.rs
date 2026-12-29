@@ -23,6 +23,8 @@ pub struct Pinned {
     pub sha256: &'static str,
     /// About how much memory it takes running, in bytes.
     pub memory: u64,
+    /// An instruct model, which follows AI Prompts; else it completes code.
+    pub follows_prompts: bool,
 }
 
 /// Base Qwen2.5-Coder in the llama.cpp project's own GGUF builds, and
@@ -39,6 +41,7 @@ pub const CATALOG: [Pinned; 3] = [
         size: 531_068_128,
         sha256: "d0f8cd6c49bab52a0abdbe47948518b1f4d9b1a8a2a6825099cea31cea10ac56",
         memory: 700_000_000,
+        follows_prompts: false,
     },
     Pinned {
         id: "qwen2.5-coder-1.5b",
@@ -51,6 +54,7 @@ pub const CATALOG: [Pinned; 3] = [
         size: 1_646_573_056,
         sha256: "29871c94d15727a6e243f79a37113d4ae625a6215b5e800bf41a23af2da32832",
         memory: 2_000_000_000,
+        follows_prompts: false,
     },
     Pinned {
         id: "mellum-4b",
@@ -63,6 +67,7 @@ pub const CATALOG: [Pinned; 3] = [
         size: 4_274_519_360,
         sha256: "f8a8ae8f8b02cd992716e8849fe0424184bc7a26c2b829131ed558567307c5b2",
         memory: 5_000_000_000,
+        follows_prompts: false,
     },
 ];
 
@@ -386,6 +391,7 @@ mod tests {
             size: DATA.len() as u64,
             sha256: Box::leak(sha256.into_boxed_str()),
             memory: 1,
+            follows_prompts: false,
         }))
     }
 

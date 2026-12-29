@@ -115,7 +115,7 @@ pub async fn complete(
 ) -> Result<String, String> {
     let model = server.model.trim();
     if model.is_empty() {
-        return Err("Choose a model in Settings › Code Suggestions".into());
+        return Err("Choose a model in Settings › AI Profiles".into());
     }
     let template = fim::Template::for_model(model);
     let base = server.address();
@@ -252,7 +252,7 @@ mod tests {
         });
         assert_eq!(
             suggest(&not_yet, request("a.go", "x", "")).unwrap_err(),
-            "Allow your code to go to api.x.ai in Settings › Code Suggestions"
+            "Allow your code to go to api.x.ai in Settings › AI Profiles"
         );
         assert_eq!(
             provider("http://localhost:11434/v1").kind(),
@@ -451,6 +451,6 @@ mod tests {
             request("a.go", "x", ""),
         )
         .unwrap_err();
-        assert_eq!(error, "Choose a model in Settings › Code Suggestions");
+        assert_eq!(error, "Choose a model in Settings › AI Profiles");
     }
 }

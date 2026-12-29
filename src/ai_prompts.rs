@@ -116,6 +116,8 @@ pub struct Prompt {
     pub answer: Reply,
     /// AI Comments, which Reset puts back.
     pub builtin: bool,
+    /// The AI profile it runs on, by id; empty for AI Prompts' default.
+    pub profile: String,
 }
 
 impl Default for Prompt {
@@ -131,6 +133,7 @@ impl Default for Prompt {
             whole_file: false,
             answer: Reply::Panel,
             builtin: false,
+            profile: String::new(),
         }
     }
 }
@@ -167,12 +170,15 @@ pub fn starters() -> Vec<Prompt> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ai {
+    /// The AI profile prompts use unless they choose their own, by id.
+    pub profile: String,
     pub prompts: Vec<Prompt>,
 }
 
 impl Default for Ai {
     fn default() -> Self {
         Self {
+            profile: String::new(),
             prompts: starters(),
         }
     }
@@ -186,8 +192,19 @@ impl Ai {
             problems.push("ai should be a table".to_owned());
             return Self::default();
         };
+        let profile = match table.remove("profile") {
+            Some(toml::Value::String(id)) => id,
+            Some(_) => {
+                problems.push("ai.profile should be a profile's id".to_owned());
+                String::new()
+            }
+            None => String::new(),
+        };
         let Some(prompts) = table.remove("prompts") else {
-            return Self::default();
+            return Self {
+                profile,
+                ..Self::default()
+            };
         };
         let toml::Value::Array(prompts) = prompts else {
             problems.push("ai.prompts should be a list of [[ai.prompts]]".to_owned());
@@ -206,7 +223,7 @@ impl Ai {
                 }
             })
             .collect();
-        Self { prompts }
+        Self { profile, prompts }
     }
 }
 
@@ -445,6 +462,7 @@ mod tests {
             whole_file: false,
             answer: Reply::Panel,
             builtin: false,
+            profile: String::new(),
         }
     }
 

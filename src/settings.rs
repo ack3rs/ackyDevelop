@@ -38,6 +38,9 @@ pub struct Settings {
     /// The GitHub integration: Welcome badges and the Pull Requests panel.
     pub github: GitHub,
     pub suggestions: Suggestions,
+    /// Your AI profiles: each a model and how to reach it, chosen by name
+    /// by Code Suggestions and AI Prompts. Keys included, only here.
+    pub ai_profiles: Vec<crate::ai_profiles::Profile>,
     pub mcp: Mcp,
     /// Your AI prompts (#29), for Right-click › AI.
     pub ai: crate::ai_prompts::Ai,
@@ -92,6 +95,7 @@ impl Default for Settings {
             approved_plugin_scripts: BTreeMap::new(),
             never_send: String::new(),
             suggestions: Suggestions::default(),
+            ai_profiles: Vec::new(),
             mcp: Mcp::default(),
             ai: crate::ai_prompts::Ai::default(),
             themes: built_in_themes().collect(),
@@ -426,6 +430,8 @@ pub struct Local {
 #[serde(default)]
 pub struct Suggestions {
     pub enabled: bool,
+    /// The AI profile suggestions use, by id; empty until you choose one.
+    pub profile: String,
     /// Ask after a pause in typing. Off: only the trigger shortcut asks.
     pub automatic: bool,
     /// None until you choose one (or, from before providers (#13), a chat
@@ -452,6 +458,7 @@ impl Default for Suggestions {
     fn default() -> Self {
         Self {
             enabled: false,
+            profile: String::new(),
             automatic: true,
             provider: None,
             cloud_ok: false,
@@ -495,11 +502,11 @@ impl Suggestions {
     /// What the chosen provider still needs before it can be asked, said
     /// as the fix; None when it's ready.
     pub fn missing(&self) -> Option<String> {
-        const WHERE: &str = "in Settings › Code Suggestions";
+        const WHERE: &str = "in Settings › AI Profiles";
         let blank = |s: &str| s.trim().is_empty();
         let configure = || Some(format!("Configure an endpoint and model {WHERE}"));
         let Some(kind) = self.provider() else {
-            return Some(format!("Choose a provider {WHERE}"));
+            return Some("Choose a profile in Settings › Code Suggestions".to_owned());
         };
         match kind {
             ProviderKind::Local if self.local.model == "custom" => {
@@ -1367,10 +1374,10 @@ mod tests {
         s.local.custom_path = "/nowhere/model.gguf".into();
         assert_eq!(
             s.missing().as_deref(),
-            Some("Choose a GGUF file in Settings › Code Suggestions")
+            Some("Choose a GGUF file in Settings › AI Profiles")
         );
         let configure =
-            Some("Configure an endpoint and model in Settings › Code Suggestions".to_owned());
+            Some("Configure an endpoint and model in Settings › AI Profiles".to_owned());
         s.choose(ProviderKind::Chat);
         assert_eq!(s.missing(), configure);
         s.choose(ProviderKind::Fim);
@@ -1378,7 +1385,7 @@ mod tests {
         s.choose(ProviderKind::Anthropic);
         assert_eq!(
             s.missing().as_deref(),
-            Some("Add your Anthropic API key in Settings › Code Suggestions")
+            Some("Add your Anthropic API key in Settings › AI Profiles")
         );
         s.anthropic.api_key = "k".into();
         assert_eq!(s.missing(), None, "a default model");
@@ -1386,7 +1393,7 @@ mod tests {
         s.google.api_key = "k".into();
         assert_eq!(
             s.missing().as_deref(),
-            Some("Choose a Google model in Settings › Code Suggestions")
+            Some("Choose a Google model in Settings › AI Profiles")
         );
         s.choose(ProviderKind::Chat);
         s.endpoint = "http://localhost:11434/v1".into();
@@ -1397,7 +1404,7 @@ mod tests {
         s.cloud_ok = false;
         assert_eq!(
             s.missing().as_deref(),
-            Some("Allow your code to go to api.x.ai in Settings › Code Suggestions")
+            Some("Allow your code to go to api.x.ai in Settings › AI Profiles")
         );
         s.cloud_ok = true;
         assert_eq!(s.missing(), None);
@@ -1452,7 +1459,7 @@ mod tests {
         assert_eq!(s.local.model, "");
         assert_eq!(
             s.missing().as_deref(),
-            Some("Choose a provider in Settings › Code Suggestions")
+            Some("Choose a profile in Settings › Code Suggestions")
         );
         let s: Settings = toml::from_str("[suggestions]\nenabled = true\n").unwrap();
         assert_eq!(s.suggestions.provider(), None);
@@ -1461,7 +1468,7 @@ mod tests {
         s.choose(ProviderKind::Local);
         assert_eq!(
             s.missing().as_deref(),
-            Some("Choose a model in Settings › Code Suggestions")
+            Some("Choose a model in Settings › AI Profiles")
         );
     }
 
