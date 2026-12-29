@@ -334,29 +334,20 @@ pub fn modules_menu(
             egui::TextFormat::simple(font.clone(), tint),
         );
         job.append(label, 0.0, egui::TextFormat::simple(font, theme::c().text));
+        // Every row spans the menu with its words at the left, so the
+        // icons and words line up down the menu (#113); a go.mod row's
+        // count sits at the far right. The empty right text is what pushes
+        // the words left: alone, a wide button centres them.
+        let (text, colour) = right.unwrap_or_default();
+        let width = ui.available_width();
         let response = ui
             .add_enabled_ui(enabled, |ui| {
-                ui.horizontal(|ui| {
-                    // The actions span the menu, so their words sit in its
-                    // middle (#113); a go.mod row leaves room for its count.
-                    let width = if right.is_some() {
-                        300.0
-                    } else {
-                        ui.available_width()
-                    };
-                    let button = ui.add(
-                        egui::Button::new(job)
-                            .frame_when_inactive(false)
-                            .min_size(egui::vec2(width, 0.0)),
-                    );
-                    if let Some((text, colour)) = right {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(egui::RichText::new(text).color(colour).small());
-                        });
-                    }
-                    button
-                })
-                .inner
+                ui.add(
+                    egui::Button::new(job)
+                        .right_text(egui::RichText::new(text).color(colour).small())
+                        .frame_when_inactive(false)
+                        .min_size(egui::vec2(width, 0.0)),
+                )
             })
             .inner;
         let name = label.to_owned();
