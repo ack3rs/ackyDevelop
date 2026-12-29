@@ -196,7 +196,7 @@ fn switch_off_shows_nothing() {
 }
 
 #[test]
-fn the_menus_buttons_are_centred_in_it() {
+fn every_row_of_the_menu_lines_up() {
     let (mut h, _) = modules_project("gomod-centred", &[("go.mod", GOMOD)]);
     let status = h.button_starting("2 newer module versions").unwrap();
     h.click(&status);
@@ -215,6 +215,26 @@ fn the_menus_buttons_are_centred_in_it() {
         })
         .and_then(|(_, n)| n.bounds())
         .expect("the title");
+    // Each row is the menu's width, its words starting at its left: the
+    // go.mod row too, with its count at the far right.
+    // go.mod is in the project tree too: the menu's is just under its title.
+    let row = h
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == accesskit::Role::Button && n.label() == Some("go.mod"))
+        .filter_map(|(_, n)| n.bounds())
+        .filter(|b| b.y0 >= title.y1)
+        .min_by(|a, b| a.y0.total_cmp(&b.y0))
+        .expect("the go.mod row");
+    assert!(
+        (row.x0 - title.x0).abs() < 1.0,
+        "go.mod starts with the menu"
+    );
+    assert!(
+        row.width() >= 339.0,
+        "go.mod spans the menu: {}",
+        row.width()
+    );
     for label in ["Update all (2)", "Check for newer versions"] {
         let b = bounds(&h, h.button(label).unwrap());
         assert!(
