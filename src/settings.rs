@@ -1104,6 +1104,19 @@ impl Settings {
             settings.ai_profiles =
                 crate::ai_profiles::migrate(&mut settings.suggestions, &mut settings.ai);
         }
+        // Each prompt picks its own profile: a default from before goes onto
+        // the prompts that didn't.
+        let default = std::mem::take(&mut settings.ai.profile);
+        if !default.is_empty() {
+            for p in settings
+                .ai
+                .prompts
+                .iter_mut()
+                .filter(|p| p.profile.is_empty())
+            {
+                p.profile = default.clone();
+            }
+        }
         settings.themes.clear();
         match raw_themes {
             Some(toml::Value::Table(themes)) => {
@@ -1674,7 +1687,10 @@ mod tests {
             "consent was for the cloud, not this Mac"
         );
         assert_eq!(s.suggestions.profile, "qwen2-5-coder-0-5b");
-        assert_eq!(s.ai.profile, "grok");
+        assert!(
+            s.ai.prompts.iter().all(|p| p.profile == "grok"),
+            "prompts run on the chat provider"
+        );
         let config = s.suggestions_config();
         assert_eq!(config.provider(), Some(ProviderKind::Local));
         assert!(config.enabled);
@@ -1717,6 +1733,21 @@ mod tests {
     }
 
     #[test]
+    fn a_default_profile_moves_onto_the_prompts() {
+        let s = Settings::from_toml(
+            "ai_profiles = []\n[ai]\nprofile = \"grok\"\n[[ai.prompts]]\ntitle = \"Mine\"\nprompt = \"x\"\nprofile = \"claude\"\n[[ai.prompts]]\ntitle = \"Plain\"\nprompt = \"y\"\n",
+        )
+        .unwrap();
+        let picked: Vec<_> =
+            s.ai.prompts
+                .iter()
+                .map(|p| (p.title.as_str(), p.profile.as_str()))
+                .collect();
+        assert_eq!(picked, [("Mine", "claude"), ("Plain", "grok")]);
+        assert_eq!(s.ai.profile, "", "no default any more");
+    }
+
+    #[test]
     fn migrates_only_once() {
         let s = Settings::from_toml(
             "[[ai_profiles]]\nid = \"mine\"\nname = \"Mine\"\nkind = \"apple\"\n[suggestions]\nendpoint = \"https://api.x.ai/v1\"\n",
@@ -1745,7 +1776,10 @@ mod tests {
         let again = Settings::from_toml(&text).unwrap();
         assert_eq!(again.ai_profiles, s.ai_profiles);
         assert_eq!(again.suggestions.profile, "anthropic");
-        assert_eq!(again.ai.profile, "anthropic");
+        assert!(
+            again.ai.prompts.iter().all(|p| p.profile == "anthropic"),
+            "the prompts kept it"
+        );
     }
 
     #[test]

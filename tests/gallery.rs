@@ -442,8 +442,8 @@ fn code_suggestions() {
         .unwrap();
     editor.press("Escape");
     editor.click("AI Prompts");
-    editor.wait_for("the page", |s| s.says("DEFAULT PROFILE"));
-    editor.click("Default profile");
+    editor.wait_for("the page", |s| s.says("MODEL"));
+    editor.click("Profile");
     std::thread::sleep(std::time::Duration::from_millis(500));
     editor
         .picture(&to.join("settings-ai-prompts-profiles.png"))

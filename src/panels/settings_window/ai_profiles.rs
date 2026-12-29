@@ -21,7 +21,6 @@ enum ListOp {
     New,
     Duplicate(usize),
     Delete(usize),
-    Move(usize, usize),
 }
 
 /// Apply `op`; the profile to show after it.
@@ -47,11 +46,6 @@ fn apply(list: &mut Vec<Profile>, op: ListOp) -> usize {
         ListOp::Delete(i) => {
             list.remove(i);
             i.min(list.len().saturating_sub(1))
-        }
-        ListOp::Move(from, to) => {
-            let p = list.remove(from);
-            list.insert(to, p);
-            to
         }
     }
 }
@@ -165,8 +159,8 @@ fn group_caption(ui: &mut Ui, name: &str, colour: Color32) {
     ui.add_space(4.0);
 }
 
-/// The list: local profiles, then cloud ones. Drag a row to reorder.
-fn profile_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Profile], op: &mut Option<ListOp>) {
+/// The list: local profiles, then cloud ones.
+fn profile_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Profile]) {
     let c = theme::c();
     for (local, name, colour) in [
         (true, "LOCAL · STAYS ON THIS MAC", c.green),
@@ -180,13 +174,7 @@ fn profile_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Profile], op: &mut 
             if p.on_this_mac() != local {
                 continue;
             }
-            let row = profile_row(ui, Sense::click_and_drag(), state.profile_selected == i, p);
-            row.dnd_set_drag_payload(i);
-            if let Some(from) = row.dnd_release_payload::<usize>()
-                && *from != i
-            {
-                *op = Some(ListOp::Move(*from, i));
-            }
+            let row = profile_row(ui, Sense::click(), state.profile_selected == i, p);
             if row.clicked() {
                 state.profile_selected = i;
             }
@@ -203,17 +191,7 @@ fn profile_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Profile], op: &mut 
             );
         });
         ui.add_space(10.0);
-        return;
     }
-    let y = ui.cursor().top();
-    ui.painter()
-        .hline(ui.max_rect().x_range(), y, Stroke::new(1.0, c.hairline));
-    ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        ui.add(egui::Label::new(help_rich("Drag to reorder")).selectable(false));
-    });
-    ui.add_space(4.0);
 }
 
 pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
@@ -241,7 +219,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
         ui.vertical(|ui| {
             ui.set_width(LIST_WIDTH);
             card(ui, true, |ui| {
-                profile_list(ui, state, &settings.ai_profiles, &mut op);
+                profile_list(ui, state, &settings.ai_profiles);
             });
         });
         if state.profile_selected < settings.ai_profiles.len() {
@@ -453,8 +431,7 @@ fn dot(ui: &Ui, center: egui::Pos2, colour: Color32) {
 }
 
 /// The profile field (320 wide: a dot, the name, a chevron) and its list,
-/// Local then Cloud. `default` is AI Prompts' default profile, offered
-/// first as "Default · {name}" (value ""). With `only_chat`, profiles that
+/// Local then Cloud. With `only_chat`, profiles that
 /// only complete code are shown faded and can't be picked. True when "Set
 /// up profiles…" is clicked.
 pub(super) fn profile_field(
@@ -462,21 +439,13 @@ pub(super) fn profile_field(
     label: &str,
     profiles: &[Profile],
     chosen: &mut String,
-    default: Option<&str>,
     only_chat: bool,
 ) -> bool {
     let c = theme::c();
     let find = |id: &str| profiles.iter().find(|p| !id.is_empty() && p.id == id);
-    let default_text = default.map(|id| match find(id) {
-        Some(p) => format!("Default · {}", p.name),
-        None => "Default · none chosen".to_owned(),
-    });
-    let (text, shown) = match (find(chosen), &default_text) {
-        (Some(p), _) => (p.name.clone(), colour(p)),
-        (None, Some(d)) if chosen.is_empty() => {
-            (d.clone(), default.and_then(find).map_or(c.text_dim, colour))
-        }
-        _ => ("Choose a profile".to_owned(), c.text_dim),
+    let (text, shown) = match find(chosen) {
+        Some(p) => (p.name.clone(), colour(p)),
+        None => ("Choose a profile".to_owned(), c.text_dim),
     };
     let (rect, response) = ui.allocate_exact_size(vec2(320.0, 34.0), Sense::click());
     let fill = if response.hovered() {
@@ -515,15 +484,6 @@ pub(super) fn profile_field(
         .width(380.0)
         .show(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            if let Some(d) = &default_text {
-                let p = default.and_then(find);
-                let about = p.map_or("Set one under Default profile".to_owned(), |p| p.summary());
-                let dot = p.map_or(c.text_dim, colour);
-                if choice(ui, d, &about, dot, p.is_some(), chosen.is_empty()) {
-                    chosen.clear();
-                }
-                crate::widgets::popup_divider(ui);
-            }
             for (local, name, group) in [
                 (true, "Local · stays on this Mac", c.green),
                 (false, "Cloud · sends your code", c.orange),
@@ -544,6 +504,19 @@ pub(super) fn profile_field(
                     }
                 }
                 crate::widgets::popup_divider(ui);
+            }
+            if only_chat && profiles.iter().any(|p| !p.can_chat()) {
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.add(
+                        egui::Label::new(help_rich(
+                            "Greyed profiles only complete code. For prompts on this Mac, set up a profile with an Instruct model (Quick or Better).",
+                        ))
+                        .wrap()
+                        .selectable(false),
+                    );
+                });
+                ui.add_space(4.0);
             }
             if profiles.is_empty() {
                 ui.add_space(6.0);

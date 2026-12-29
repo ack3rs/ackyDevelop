@@ -292,8 +292,8 @@ impl Settings {
         }
     }
 
-    /// What uses profile `id`: "Code Suggestions", "Default for AI
-    /// Prompts" and each prompt that chose it, by title.
+    /// What uses profile `id`: "Code Suggestions" and each prompt that
+    /// chose it, by title.
     pub fn used_by(&self, id: &str) -> Vec<String> {
         let mut out = Vec::new();
         if id.is_empty() {
@@ -301,9 +301,6 @@ impl Settings {
         }
         if self.suggestions.profile == id {
             out.push("Code Suggestions".to_owned());
-        }
-        if self.ai.profile == id {
-            out.push("Default for AI Prompts".to_owned());
         }
         for p in &self.ai.prompts {
             if p.profile == id {
@@ -553,7 +550,6 @@ mod tests {
         };
         assert!(settings.used_by("grok").is_empty());
         settings.suggestions.profile = "grok".into();
-        settings.ai.profile = "grok".into();
         settings.ai.prompts.push(Prompt {
             title: "New Web Function".into(),
             profile: "grok".into(),
@@ -561,11 +557,7 @@ mod tests {
         });
         assert_eq!(
             settings.used_by("grok"),
-            [
-                "Code Suggestions",
-                "Default for AI Prompts",
-                "New Web Function"
-            ]
+            ["Code Suggestions", "New Web Function"]
         );
     }
 

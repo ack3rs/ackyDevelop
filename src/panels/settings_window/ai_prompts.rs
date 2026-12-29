@@ -528,6 +528,57 @@ fn rows(
     }
 }
 
+/// A note with a × at its right: true when it's clicked.
+fn closable_note(ui: &mut Ui, glyph: &str, colour: Color32, text: &str) -> bool {
+    use crate::panels::plugin_editor::Labelled;
+    let c = theme::c();
+    let mut closed = false;
+    Frame::new()
+        .fill(theme::mix(c.island_bg, colour, 0.12))
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.label(
+                    RichText::new(glyph)
+                        .font(theme::interface_icons(3.0))
+                        .color(colour),
+                );
+                // The × first from the right, so the words wrap before it.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let close = egui::Button::new(
+                        RichText::new(icon::X)
+                            .font(theme::interface_icons(1.0))
+                            .color(c.text_dim),
+                    )
+                    .frame(false);
+                    if ui
+                        .add(close)
+                        .labelled("Close note")
+                        .on_hover_text("Close: you won't see it again")
+                        .clicked()
+                    {
+                        closed = true;
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(text)
+                                    .font(text_font(0.0))
+                                    .color(theme::mix(colour, c.text, 0.5)),
+                            )
+                            .wrap()
+                            .selectable(false),
+                        );
+                    });
+                });
+            });
+        });
+    closed
+}
+
 /// A note in a tinted box, as the design's green ones.
 fn note(ui: &mut Ui, glyph: &str, colour: Color32, text: &str) {
     let c = theme::c();
@@ -569,39 +620,25 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
         ));
         ui.label(words("AI", c.text));
         ui.label(words(
-            " menu, in this order. They use the default profile below unless they pick their own.",
+            " menu, in this order. Each runs on the AI profile you choose for it.",
             c.text_dim,
         ));
     });
-    ui.add_space(8.0);
-    note(
-        ui,
-        icon::SHIELD_CHECK,
-        c.green,
-        "Never sent, whatever a prompt asks for: .env and other secret files. Lines that look like secrets are hidden from a cloud provider.",
-    );
+    const NEVER_SENT: &str = "ai-prompts-never-sent";
+    if !settings.dismissed.iter().any(|d| d == NEVER_SENT) {
+        ui.add_space(8.0);
+        if closable_note(
+            ui,
+            icon::SHIELD_CHECK,
+            c.green,
+            "Never sent, whatever a prompt asks for: .env and other secret files. Lines that look like secrets are hidden from a cloud provider.",
+        ) {
+            settings.dismissed.push(NEVER_SENT.to_owned());
+        }
+    }
     let profiles = &settings.ai_profiles;
     let ai = &mut settings.ai;
     let mut set_up = false;
-    caption(ui, "DEFAULT PROFILE");
-    card(ui, false, |ui| {
-        Rows::new(&mut state.highlight).row(
-            ui,
-            "Default profile",
-            help_rich("For prompts that don't pick their own. Only profiles that follow prompts"),
-            320.0,
-            |ui| {
-                set_up |= super::ai_profiles::profile_field(
-                    ui,
-                    "Default profile",
-                    profiles,
-                    &mut ai.profile,
-                    None,
-                    true,
-                );
-            },
-        );
-    });
     ui.add_space(16.0);
     let default = ai.profile.clone();
     let list = &mut ai.prompts;
@@ -810,7 +847,6 @@ fn editor(
                     "Profile",
                     profiles,
                     &mut p.profile,
-                    Some(default),
                     true,
                 );
             },
