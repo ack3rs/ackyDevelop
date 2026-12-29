@@ -461,6 +461,39 @@ enough: `class="` lists every class straight away, and `hx-get="` every
 route. Settings › Go, HTML & HTMX turns
 **HTMX completions** and **Index CSS classes** on or off separately.
 
+### Newer module versions
+
+In a **go.mod**, a small **!** in the gutter marks each `require` whose
+module has a newer version: orange for direct dependencies, dim for
+`// indirect` ones. A faint `→ v0.31.0` follows the line. Click the **!**
+for what changes (MINOR or PATCH, when it was released) and **Update** or
+**Update all**. Only versions in the same major version are offered (v5 to
+v5.x, never v6). Modules with a `replace`, and modules of the same go.work
+workspace, are never marked.
+
+In a **go.work**, each `use` line with updates gets a **!** and a count;
+its popup lists them, with **Update ./api**, **Update workspace** and
+**Open go.mod**.
+
+The status bar's **↑ 7 updates** counts every go.mod in the project,
+whatever file is open. Hover for each go.mod's count; click to open one,
+update them all, or check again. The same commands are on the right-click
+menu, the Run menu and the palette: **Update Module**, **Update All
+Modules** and **Check for Newer Module Versions**.
+
+Updating runs `go get path@version` for each module, then `go mod tidy`
+(and `go work sync` for a workspace). If a `go get` fails, go.mod and
+go.sum are put back and that line keeps its **!** with Go's message. The
+open go.mod takes the new text as one edit, so ⌘Z undoes it. Save go.mod
+first: Update is greyed out while it has unsaved edits.
+
+Two checks run in the background, `go list -m path@latest` and
+`go list -m -u all`, and the newest version either finds is shown, so one
+failing (a private module, no network) hides nothing. They ask your Go
+module proxy, as `go get` does, and respect `GOPROXY`, `GOPRIVATE` and
+`GOFLAGS`. Results are kept for an hour and checked again when you save.
+Settings › Go › **Check go.mod for newer versions** turns it off.
+
 ## Git change markers
 
 In a Git repository, the gutter marks lines that differ from the last

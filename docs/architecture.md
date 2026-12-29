@@ -112,6 +112,11 @@ src/
   recent_files.rs    files shown lately, for ⌘E (#64)
   project_files.rs   project walker (skip rules, stamps); shared by scanners
   godoc.rs           Go package documentation worker and per-project cache
+  gomod.rs           newer module versions (#94): parse go.mod/go.work, Go
+                     version order, two `go list` sources merged, a
+                     per-workspace service (cache, rounds, updates);
+                     app/modules.rs turns it into editor marks,
+                     editor/view/modules.rs draws the "!" and popup
   bookmarks.rs       BOOKMARK/TODO/LINK parsing, index, background scanner
   terminal/          Terminal panel: session (PTY + Ghostty), input, mouse, view, tabs
   new_project.rs     Clone Repository and New Project jobs (#69)

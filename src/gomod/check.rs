@@ -355,4 +355,24 @@ mod tests {
         assert!(got.is_err());
         assert!(start.elapsed() < Duration::from_secs(2));
     }
+
+    /// Asks the real Go module proxy: run with `cargo test -- --ignored real_go`.
+    #[test]
+    #[ignore = "uses go and the network"]
+    fn real_go_finds_an_update() {
+        let dir = std::env::temp_dir().join(format!("acky-real-go-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("go.mod"),
+            "module example.com/t\n\ngo 1.22\n\nrequire golang.org/x/text v0.3.0\n",
+        )
+        .unwrap();
+        let paths = vec!["golang.org/x/text".to_owned()];
+        let latest = Latest.ask(&dir, &paths).unwrap();
+        assert!(version::newer("v0.3.0", &latest["golang.org/x/text"].version));
+        let outdated = Outdated.ask(&dir, &paths).unwrap();
+        assert!(version::newer("v0.3.0", &outdated["golang.org/x/text"].version));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
