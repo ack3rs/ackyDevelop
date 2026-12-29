@@ -1168,9 +1168,9 @@ fn the_menu_shows_each_prompts_profile() {
             .find(|(n, _)| *n == id)
             .and_then(|(_, n)| n.value().map(str::to_owned))
     };
-    assert_eq!(value(&h, id).as_deref(), Some("function · Grok"));
+    assert_eq!(value(&h, id).as_deref(), Some("profile: Grok"));
     let id = h.button("AI Comments").unwrap();
-    assert_eq!(value(&h, id).as_deref(), Some("function · Fixture"));
+    assert_eq!(value(&h, id).as_deref(), Some("profile: Fixture"));
 }
 
 #[test]

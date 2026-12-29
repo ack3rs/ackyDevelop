@@ -26,15 +26,6 @@ pub enum WorksOn {
 impl WorksOn {
     pub const ALL: [Self; 3] = [Self::Function, Self::Selection, Self::File];
 
-    /// As the menu shows it, next to each prompt.
-    pub fn short(self) -> &'static str {
-        match self {
-            Self::Function => "function",
-            Self::Selection => "selection",
-            Self::File => "whole file",
-        }
-    }
-
     /// As Settings shows it.
     pub fn label(self) -> &'static str {
         match self {

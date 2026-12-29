@@ -1358,8 +1358,8 @@ pub fn show(
                             let target =
                                 prompt_target(view, &menu, p, &config, selection.clone(), len);
                             let beside = match &config {
-                                Ok((_, name)) => format!("{} · {name}", p.works_on.short()),
-                                Err(_) => p.works_on.short().to_owned(),
+                                Ok((_, name)) => format!("profile: {name}"),
+                                Err(_) => String::new(),
                             };
                             let mut button = ui.add_enabled(
                                 target.is_ok(),
