@@ -1507,3 +1507,24 @@ fn a_host_not_yet_allowed_cannot_be_closed() {
     assert!(h.has_button("Allow"));
     assert!(!h.has_button("Close warning"), "it must be answered");
 }
+
+#[test]
+fn where_a_prompt_sends_code_can_be_closed() {
+    let mut h = Harness::new("prompt-sent-note");
+    h.app.settings.ai_profiles = three_profiles();
+    h.app.settings.ai.prompts[0].profile = "grok".into();
+    prompts_page(&mut h);
+    assert!(h.has_text("Code this prompt sends goes to api.x.ai"));
+    h.click("Close warning");
+    assert!(!h.has_text("Code this prompt sends goes to api.x.ai"));
+    assert!(
+        h.app
+            .settings
+            .dismissed
+            .contains(&"sent-to:api.x.ai".to_owned())
+    );
+    // The same host is closed on Code Suggestions too.
+    h.app.settings.suggestions.profile = "grok".into();
+    suggestions_page(&mut h);
+    assert!(!h.has_text("Code you edit is sent to api.x.ai"));
+}

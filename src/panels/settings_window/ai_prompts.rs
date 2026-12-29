@@ -529,7 +529,16 @@ fn rows(
 }
 
 /// A note with a × at its right: true when it's clicked.
-fn closable_note(ui: &mut Ui, glyph: &str, colour: Color32, text: &str) -> bool {
+/// A tinted note with an × that returns true when clicked; `label` and
+/// `hover` name the ×.
+fn closable_note(
+    ui: &mut Ui,
+    glyph: &str,
+    colour: Color32,
+    text: &str,
+    label: &str,
+    hover: &str,
+) -> bool {
     use crate::panels::plugin_editor::Labelled;
     let c = theme::c();
     let mut closed = false;
@@ -554,12 +563,7 @@ fn closable_note(ui: &mut Ui, glyph: &str, colour: Color32, text: &str) -> bool 
                             .color(c.text_dim),
                     )
                     .frame(false);
-                    if ui
-                        .add(close)
-                        .labelled("Close note")
-                        .on_hover_text("Close: you won't see it again")
-                        .clicked()
-                    {
+                    if ui.add(close).labelled(label).on_hover_text(hover).clicked() {
                         closed = true;
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -632,11 +636,14 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
             icon::SHIELD_CHECK,
             c.green,
             "Never sent, whatever a prompt asks for: .env and other secret files. Lines that look like secrets are hidden from a cloud provider.",
+            "Close note",
+            "Close: you won't see it again",
         ) {
             settings.dismissed.push(NEVER_SENT.to_owned());
         }
     }
     let profiles = &settings.ai_profiles;
+    let dismissed = &mut settings.dismissed;
     let ai = &mut settings.ai;
     let mut set_up = false;
     ui.add_space(16.0);
@@ -658,7 +665,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
             ui.vertical(|ui| {
                 // Less the list, the gap and the scroll bar.
                 ui.set_width((total - LIST_WIDTH - 20.0 - 16.0).max(360.0));
-                set_up |= editor(ui, list, i, state, profiles, &default, &mut op);
+                set_up |= editor(ui, list, i, state, profiles, dismissed, &mut op);
             });
         }
     });
@@ -692,7 +699,7 @@ fn editor(
     i: usize,
     state: &mut SettingsUi,
     profiles: &[Profile],
-    default: &str,
+    dismissed: &mut Vec<String>,
     op: &mut Option<ListOp>,
 ) -> bool {
     let c = theme::c();
@@ -852,23 +859,25 @@ fn editor(
             },
         );
     });
-    let id = if p.profile.is_empty() {
-        default
-    } else {
-        p.profile.as_str()
-    };
+    let id = p.profile.as_str();
     if let Some(host) = profiles
         .iter()
         .find(|x| !id.is_empty() && x.id == id)
         .and_then(|x| x.config(&Default::default()).sends_to())
+        .filter(|host| !dismissed.contains(&format!("sent-to:{host}")))
     {
+        // Closed per host, the same as Code Suggestions' warning.
         ui.add_space(12.0);
-        note(
+        if closable_note(
             ui,
             icon::CLOUD_ARROW_UP,
             c.orange,
             &format!("Code this prompt sends goes to {host}"),
-        );
+            "Close warning",
+            &format!("Close: you won't see this again for {host}"),
+        ) {
+            dismissed.push(format!("sent-to:{host}"));
+        }
     }
 
     let count = p.prompt.chars().count();
