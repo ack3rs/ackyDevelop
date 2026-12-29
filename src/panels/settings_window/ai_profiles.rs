@@ -346,7 +346,7 @@ fn editor(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings, op: &mut
     });
     let kind = settings.ai_profiles[i].kind;
     if let Some(host) = s.sends_to()
-        && suggestions::banner(ui, &host, s.cloud_agreed())
+        && suggestions::banner(ui, &host, s.cloud_agreed(), &mut settings.dismissed)
     {
         state.profile_suggest.confirm = Some(kind);
     }
