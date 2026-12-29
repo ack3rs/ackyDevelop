@@ -1032,7 +1032,10 @@ impl Settings {
         };
         match Self::from_toml(&text) {
             // Problems are said in Activity when a window opens.
-            Ok(settings) => settings,
+            Ok(settings) => {
+                keep_pre_profiles_copy(file, &text, &settings);
+                settings
+            }
             Err(err) => {
                 crate::activity::error(
                     crate::activity::Kind::Info,
@@ -1073,7 +1076,10 @@ impl Settings {
         // Your AI prompts (#29), one at a time: a mistake in one leaves it
         // out, never the whole file.
         let raw_ai = table.remove("ai");
-        let had_profiles = table.contains_key("ai_profiles");
+        // Profiles one at a time too: a mistake in one, typed by hand,
+        // leaves out that profile, not every key in the file.
+        let raw_profiles = table.remove("ai_profiles");
+        let had_profiles = raw_profiles.is_some();
         if let Some(toml::Value::Table(s)) = table.get_mut("suggestions") {
             move_local_server(s);
         }
@@ -1081,6 +1087,18 @@ impl Settings {
         let mut settings: Self = toml::Value::Table(table).try_into()?;
         if let Some(raw) = raw_ai {
             settings.ai = crate::ai_prompts::Ai::from_toml(raw, &mut problems);
+        }
+        match raw_profiles {
+            Some(toml::Value::Array(list)) => {
+                for (n, value) in list.into_iter().enumerate() {
+                    match value.try_into::<crate::ai_profiles::Profile>() {
+                        Ok(p) => settings.ai_profiles.push(p),
+                        Err(e) => problems.push(format!("ai_profiles[{n}] left out: {e}")),
+                    }
+                }
+            }
+            Some(_) => problems.push("ai_profiles should be a list of profiles".to_owned()),
+            None => {}
         }
         if !had_profiles {
             settings.ai_profiles =
@@ -1216,6 +1234,20 @@ impl Settings {
 /// The file holds keys and tokens, so only its owner may read it (even one
 /// an earlier version left readable by others). Replaced whole, so a crash
 /// part-way can't lose every setting.
+/// The first time settings become AI profiles, a copy of the file as it
+/// was, beside it: an older ackyDevelop drops profiles when it saves, and
+/// the keys would go with them. Private, as it holds keys.
+fn keep_pre_profiles_copy(file: &Path, text: &str, settings: &Settings) {
+    let had = toml::from_str::<toml::Table>(text).is_ok_and(|t| t.contains_key("ai_profiles"));
+    if had || settings.ai_profiles.is_empty() {
+        return;
+    }
+    let copy = file.with_file_name("settings.pre-profiles.toml");
+    if !copy.exists() {
+        let _ = write_private(&copy, text);
+    }
+}
+
 fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
     crate::safe_write::replace(file, text.as_bytes(), crate::safe_write::Access::Private)
 }
@@ -1637,11 +1669,51 @@ mod tests {
         assert_eq!(grok.model, "grok-4.7");
         assert!(grok.cloud_ok);
         assert_eq!(s.ai_profiles[0].name, "Qwen2.5-Coder 0.5B");
+        assert!(
+            !s.ai_profiles[0].cloud_ok,
+            "consent was for the cloud, not this Mac"
+        );
         assert_eq!(s.suggestions.profile, "qwen2-5-coder-0-5b");
         assert_eq!(s.ai.profile, "grok");
         let config = s.suggestions_config();
         assert_eq!(config.provider(), Some(ProviderKind::Local));
         assert!(config.enabled);
+    }
+
+    #[test]
+    fn a_profile_with_a_mistake_leaves_the_rest_of_the_file() {
+        let s = Settings::from_toml(
+            "[[ai_profiles]]\nid = \"bad\"\nkind = \"ollama\"\n[[ai_profiles]]\nid = \"good\"\nname = \"Good\"\nkind = \"apple\"\n[editor]\ntab_width = 8\n",
+        )
+        .unwrap();
+        let ids: Vec<_> = s.ai_profiles.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["good"]);
+        assert_eq!(s.editor.tab_width, 8, "the rest is kept");
+        assert!(
+            s.problems.iter().any(|p| p.contains("ai_profiles")),
+            "{:?}",
+            s.problems
+        );
+    }
+
+    #[test]
+    fn migrating_keeps_a_copy_of_the_old_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.toml");
+        let old = "[suggestions]\nendpoint = \"https://api.x.ai/v1\"\napi_key = \"k\"\n";
+        std::fs::write(&file, old).unwrap();
+        let s = Settings::load_from(&file);
+        assert_eq!(s.ai_profiles.len(), 1);
+        let copy = dir.path().join("settings.pre-profiles.toml");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), old);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "only you can read it: it holds keys");
+        // Already migrated: no new copy.
+        std::fs::remove_file(&copy).unwrap();
+        std::fs::write(&file, "ai_profiles = []\n").unwrap();
+        Settings::load_from(&file);
+        assert!(!copy.exists());
     }
 
     #[test]

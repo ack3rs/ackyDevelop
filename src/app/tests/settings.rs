@@ -793,7 +793,7 @@ fn a_first_cloud_provider_can_be_cancelled() {
 }
 
 #[test]
-fn choosing_a_cloud_provider_asks_once() {
+fn choosing_a_cloud_provider_asks_first() {
     use crate::settings::ProviderKind;
     let mut h = Harness::new("provider-cloud");
     one_profile(&mut h, ProviderKind::Local);
@@ -808,10 +808,13 @@ fn choosing_a_cloud_provider_asks_once() {
     h.click("Use Anthropic");
     assert_eq!(the_profile(&h).kind, ProviderKind::Anthropic);
     assert!(the_profile(&h).cloud_ok);
+    // Agreed for Anthropic only: Google asks for itself.
     h.click("Runs on");
     h.click("Google");
-    assert!(!h.has_text("Send your code to Google?"), "asked once");
+    assert!(h.has_text("Send your code to Google?"));
+    h.click("Use Google");
     assert_eq!(the_profile(&h).kind, ProviderKind::Google);
+    assert!(the_profile(&h).cloud_ok);
 }
 
 #[test]
@@ -1305,4 +1308,65 @@ fn renaming_a_profile_keeps_what_uses_it() {
     h.app.settings.ai_profiles[0].name = "Renamed".into();
     h.frame(vec![]);
     assert_eq!(h.app.settings.ai.profile, "a");
+}
+
+#[test]
+fn a_new_kind_asks_again_before_sending() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("profiles-consent");
+    let mut p = profile("p", "P", ProviderKind::Anthropic);
+    p.api_key = "a".into();
+    p.cloud_ok = true;
+    h.app.settings.ai_profiles = vec![p];
+    profiles_page(&mut h);
+    h.click("Runs on");
+    h.click("Google");
+    assert!(
+        h.has_text("Send your code to Google?"),
+        "agreed for Anthropic only"
+    );
+    h.click("Keep Anthropic");
+    assert_eq!(the_profile(&h).kind, ProviderKind::Anthropic);
+    assert!(the_profile(&h).cloud_ok, "still agreed for Anthropic");
+    h.click("Runs on");
+    h.click("On this Mac");
+    h.frame(vec![]);
+    assert!(!the_profile(&h).cloud_ok);
+}
+
+#[test]
+fn switching_kind_and_back_keeps_the_key() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("profiles-key");
+    let mut p = profile("grok", "Grok", ProviderKind::Chat);
+    p.endpoint = "https://api.x.ai/v1".into();
+    p.api_key = "xai-key".into();
+    p.model = "grok-4.7".into();
+    p.cloud_ok = true;
+    h.app.settings.ai_profiles = vec![p];
+    // Left over in memory from before profiles: never put into a profile.
+    h.app.settings.suggestions.api_key = "legacy".into();
+    h.app.settings.suggestions.anthropic.api_key = "legacy".into();
+    profiles_page(&mut h);
+    h.click("Runs on");
+    h.click("On this Mac");
+    h.frame(vec![]);
+    assert_eq!(the_profile(&h).kind, ProviderKind::Local);
+    h.click("Runs on");
+    h.click("OpenAI-compatible");
+    h.frame(vec![]);
+    let p = the_profile(&h);
+    assert_eq!(p.kind, ProviderKind::Chat);
+    assert_eq!(p.api_key, "xai-key");
+    assert_eq!(p.endpoint, "https://api.x.ai/v1");
+    assert_eq!(p.model, "grok-4.7");
+    h.click("Runs on");
+    h.click("Anthropic");
+    h.click("Use Anthropic");
+    assert_eq!(the_profile(&h).kind, ProviderKind::Anthropic);
+    assert_eq!(
+        the_profile(&h).api_key,
+        "",
+        "not the xAI key, nor a stale one"
+    );
 }

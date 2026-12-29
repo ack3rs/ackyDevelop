@@ -8,7 +8,7 @@ use super::suggestions::{
 };
 use super::*;
 use crate::ai_profiles::{Profile, unique_id};
-use crate::settings::ProviderKind;
+use crate::settings::{ProviderKind, Suggestions};
 use egui::{Color32, CornerRadius, Stroke};
 
 /// The list's card, as wide as AI Prompts'.
@@ -302,7 +302,19 @@ fn editor(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings, op: &mut
     });
 
     caption(ui, "PROFILE");
-    let base = settings.suggestions.clone();
+    let before = settings.ai_profiles[i].clone();
+    // Timing from Code Suggestions, but no provider's fields: those left in
+    // memory from before profiles must never land in a new kind.
+    let base = Suggestions {
+        endpoint: String::new(),
+        api_key: String::new(),
+        model: String::new(),
+        fim: Default::default(),
+        anthropic: Default::default(),
+        google: Default::default(),
+        local: Default::default(),
+        ..settings.suggestions.clone()
+    };
     let mut s = settings.ai_profiles[i].config(&base);
     card(ui, false, |ui| {
         let mut rows = Rows::new(&mut state.highlight);
@@ -351,7 +363,21 @@ fn editor(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings, op: &mut
         ),
     }
     suggestions::after(ui.ctx(), &mut state.profile_suggest, &mut s);
-    settings.ai_profiles[i].take(&s);
+    let p = &mut settings.ai_profiles[i];
+    p.take(&s);
+    if p.kind != before.kind {
+        let id = p.id.clone();
+        if let Some(back) = state.profile_stash.remove(&(id.clone(), p.kind.title())) {
+            p.endpoint = back.endpoint;
+            p.api_key = back.api_key;
+            p.model = back.model;
+            p.template = back.template;
+            p.local = back.local;
+        }
+        state
+            .profile_stash
+            .insert((id, before.kind.title()), before);
+    }
 
     caption(ui, "USED BY");
     card(ui, false, |ui| {

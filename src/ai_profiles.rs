@@ -228,7 +228,9 @@ pub fn migrate(s: &mut Suggestions, ai: &mut crate::ai_prompts::Ai) -> Vec<Profi
         };
         let mut slot = s.clone();
         slot.provider = Some(kind);
-        slot.cloud_ok = cloud_ok;
+        // You agreed to the cloud: not a reason to send from a profile on
+        // this Mac if it's ever switched to one.
+        slot.cloud_ok = cloud_ok && kind.is_cloud();
         p.take(&slot);
         profiles.push(p);
     }

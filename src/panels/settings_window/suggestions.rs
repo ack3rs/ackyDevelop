@@ -23,7 +23,20 @@ pub(in crate::panels) struct State {
     pub(super) confirm: Option<ProviderKind>,
     /// "Set up profiles…" was clicked in a search result's Profile field.
     pub(super) set_up_profiles: bool,
+    /// Agreeing to send code covers one kind only: AI Profiles, where a
+    /// profile's kind can change.
+    pub(super) consent_per_kind: bool,
     server: ServerState,
+}
+
+impl State {
+    /// For AI Profiles: agreeing to send covers one kind only.
+    pub(in crate::panels) fn per_kind() -> Self {
+        Self {
+            consent_per_kind: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// What Ollama or LM Studio said, for the server it was asked of.
@@ -1504,10 +1517,14 @@ pub(super) fn after(ctx: &egui::Context, st: &mut State, s: &mut Suggestions) {
     if let Some(k) = st.picked.take()
         && Some(k) != s.provider()
     {
+        let agreed = s.cloud_agreed() && !st.consent_per_kind;
         // OpenAI-compatible has no address yet: it asks from its banner.
-        if k.is_cloud() && k != ProviderKind::Chat && !s.cloud_agreed() {
+        if k.is_cloud() && k != ProviderKind::Chat && !agreed {
             st.confirm = Some(k);
         } else {
+            if st.consent_per_kind {
+                s.cloud_ok = false;
+            }
             s.choose(k);
         }
     }
