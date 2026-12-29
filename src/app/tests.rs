@@ -18,6 +18,7 @@ use crate::panels::editor::External;
 mod editor;
 mod floating;
 mod git;
+mod gomod;
 mod layout;
 mod mcp;
 mod plugins;

@@ -286,6 +286,9 @@ impl AckyDevelop {
                     git: ws.git.is_repo() == Some(true),
                     running: ws.running() || ws.debugging(),
                     recent_projects,
+                    module_file: doc
+                        .and_then(|d| d.path.as_deref())
+                        .is_some_and(|p| crate::gomod::is_go_mod(p) || crate::gomod::is_go_work(p)),
                 }
             }
         }
@@ -360,6 +363,27 @@ impl AckyDevelop {
             (Cmd::NewWindow, _) => actions.push(Action::NewWindow),
             (Cmd::CloseWindow, _) => actions.push(Action::CloseWindow),
             (Cmd::OpenMakefile, _) => actions.push(Action::OpenMakefile),
+            (Cmd::UpdateModule, Some(ws)) => {
+                // The caret's line (the status bar's line is 1-based).
+                if let Some(doc) = ws.editor.active_doc() {
+                    let line = doc.cursor.0.saturating_sub(1);
+                    ws.editor.module_action =
+                        Some(crate::editor::view::modules::ModAction::Update(line));
+                }
+            }
+            (Cmd::UpdateAllModules, Some(ws)) => {
+                let work = ws
+                    .editor
+                    .active_doc()
+                    .and_then(|d| d.path.as_deref())
+                    .is_some_and(crate::gomod::is_go_work);
+                ws.editor.module_action = Some(if work {
+                    crate::editor::view::modules::ModAction::UpdateWorkspace
+                } else {
+                    crate::editor::view::modules::ModAction::UpdateAll
+                });
+            }
+            (Cmd::CheckModuleUpdates, Some(ws)) => ws.modules.refresh_all(ctx),
             (Cmd::PluginEditor, _) => actions.push(Action::PluginEditor),
             (Cmd::ClearRecent, _) => {
                 let paths: Vec<PathBuf> = self

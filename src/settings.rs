@@ -976,6 +976,8 @@ pub struct Languages {
     pub dlv_path: String,
     pub htmx_completions: bool,
     pub index_css_classes: bool,
+    /// Ask the Go module proxy for newer versions of go.mod's modules (#94).
+    pub check_module_updates: bool,
 }
 
 impl Default for Languages {
@@ -986,6 +988,7 @@ impl Default for Languages {
             dlv_path: String::new(),
             htmx_completions: true,
             index_css_classes: true,
+            check_module_updates: true,
         }
     }
 }

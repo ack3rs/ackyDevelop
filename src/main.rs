@@ -17,6 +17,7 @@ mod fuzzy;
 mod git;
 mod github;
 mod godoc;
+mod gomod;
 mod gotmpl;
 #[cfg(debug_assertions)]
 mod headless;
