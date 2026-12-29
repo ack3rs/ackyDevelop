@@ -29,6 +29,7 @@ fn apply(list: &mut Vec<Profile>, op: ListOp) -> usize {
         ListOp::New => {
             let name = new_name("New Profile", list);
             let id = unique_id(&name, list);
+            log(format!("Added AI profile {name}"));
             list.push(Profile {
                 id,
                 name,
@@ -40,13 +41,44 @@ fn apply(list: &mut Vec<Profile>, op: ListOp) -> usize {
             let mut copy = list[i].clone();
             copy.name = new_name(&format!("{} copy", copy.name), list);
             copy.id = unique_id(&copy.name, list);
+            log(format!(
+                "Added AI profile {}, a copy of {}",
+                copy.name, list[i].name
+            ));
             list.insert(i + 1, copy);
             i + 1
         }
         ListOp::Delete(i) => {
-            list.remove(i);
+            let gone = list.remove(i);
+            log(format!("Deleted AI profile {}", gone.name));
             i.min(list.len().saturating_sub(1))
         }
+    }
+}
+
+/// A line in Activity about AI profiles.
+fn log(text: String) {
+    crate::activity::note(crate::activity::Kind::Ai, text);
+}
+
+/// Log what changed in a profile that's worth a line: what it runs on, its
+/// model on this Mac, and leave to send code to a cloud host. Typing in a
+/// field isn't: that would be a line a key.
+fn log_changes(before: &Profile, after: &Profile) {
+    let name = &after.name;
+    if after.kind != before.kind {
+        log(format!("{name} now runs on {}", after.kind.title()));
+    } else if after.kind == ProviderKind::Local && after.local.model != before.local.model {
+        let model = match crate::suggestions::catalog::find(&after.local.model) {
+            Some(m) => m.title.to_owned(),
+            None => "a GGUF file of your own".to_owned(),
+        };
+        log(format!("{name} now uses {model}"));
+    }
+    if after.cloud_ok && !before.cloud_ok {
+        let host = after.config(&Suggestions::default()).sends_to();
+        let host = host.unwrap_or_else(|| after.kind.title().to_owned());
+        log(format!("{name} may send your code to {host}"));
     }
 }
 
@@ -141,12 +173,23 @@ fn profile_row(ui: &mut Ui, sense: Sense, selected: bool, p: &Profile) -> egui::
         painter.layout_job(job)
     };
     let title = line(name, LABEL_SIZE, c.text);
-    let what = line(&p.summary(), HELP_SIZE, c.text_dim);
+    // A model on this Mac that only completes code says so: AI Prompts
+    // can't use it.
+    let summary = if p.on_this_mac() && !p.can_chat() {
+        format!("Suggestions only · {}", p.summary())
+    } else {
+        p.summary()
+    };
+    let what = line(&summary, HELP_SIZE, c.text_dim);
     let top = rect.center().y - (title.size().y + what.size().y + 3.0) / 2.0;
     let height = title.size().y;
     painter.galley(egui::pos2(x, top), title, c.text);
     painter.galley(egui::pos2(x, top + height + 3.0), what, c.text_dim);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::selected(egui::Role::Button, true, selected, name);
+        info.current_text_value = Some(summary.clone());
+        info
+    });
     response
 }
 
@@ -417,6 +460,7 @@ fn editor(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings, op: &mut
     suggestions::after(ui.ctx(), &mut state.profile_suggest, &mut s);
     let p = &mut settings.ai_profiles[i];
     p.take(&s);
+    let was = before.clone();
     if p.kind != before.kind {
         let id = p.id.clone();
         if let Some(back) = state.profile_stash.remove(&(id.clone(), p.kind.title())) {
@@ -430,6 +474,7 @@ fn editor(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings, op: &mut
             .profile_stash
             .insert((id, before.kind.title()), before);
     }
+    log_changes(&was, &settings.ai_profiles[i]);
 
     caption(ui, "USED BY");
     card(ui, false, |ui| {
@@ -505,9 +550,9 @@ fn dot(ui: &Ui, center: egui::Pos2, colour: Color32) {
 }
 
 /// The profile field (320 wide: a dot, the name, a chevron) and its list,
-/// Local then Cloud. With `only_chat`, profiles that
-/// only complete code are shown faded and can't be picked. True when "Set
-/// up profiles…" is clicked.
+/// Local then Cloud. With `only_chat`, profiles that only complete code
+/// are left out, and a group with none left isn't shown. True when "Set up
+/// profiles…" is clicked.
 pub(super) fn profile_field(
     ui: &mut Ui,
     label: &str,
@@ -558,41 +603,28 @@ pub(super) fn profile_field(
         .width(380.0)
         .show(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
+            // For a prompt, only profiles that follow instructions: one that
+            // only completes code would carry on the code, not do as asked.
+            let offered: Vec<&Profile> = profiles
+                .iter()
+                .filter(|p| !only_chat || p.can_chat())
+                .collect();
             for (local, name, group) in [
                 (true, "Local · stays on this Mac", c.green),
                 (false, "Cloud · sends your code", c.orange),
             ] {
-                if !profiles.iter().any(|p| p.on_this_mac() == local) {
+                if !offered.iter().any(|p| p.on_this_mac() == local) {
                     continue;
                 }
                 crate::widgets::popup_caption(ui, name, group);
-                for p in profiles.iter().filter(|p| p.on_this_mac() == local) {
-                    let enabled = !only_chat || p.can_chat();
-                    let about = if enabled {
-                        p.summary()
-                    } else {
-                        format!("Only completes code · {}", p.summary())
-                    };
-                    if choice(ui, &p.name, &about, colour(p), enabled, *chosen == p.id) {
+                for p in offered.iter().filter(|p| p.on_this_mac() == local) {
+                    if choice(ui, &p.name, &p.summary(), colour(p), true, *chosen == p.id) {
                         *chosen = p.id.clone();
                     }
                 }
                 crate::widgets::popup_divider(ui);
             }
-            if only_chat && profiles.iter().any(|p| !p.can_chat()) {
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.add(
-                        egui::Label::new(help_rich(
-                            "Greyed profiles only complete code. For prompts on this Mac, set up a profile with an Instruct model (Quick or Better).",
-                        ))
-                        .wrap()
-                        .selectable(false),
-                    );
-                });
-                ui.add_space(4.0);
-            }
-            if profiles.is_empty() {
+            if offered.is_empty() {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add_space(12.0);

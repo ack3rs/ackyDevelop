@@ -57,11 +57,13 @@ brew install --cask ack3rs/tap/ackydevelop
 
 ![The Plugin Editor: a list of plugins and a Python script that formats JSON](docs/screenshots/plugin-editor.png)
 
-**AI prompts**: your own prompts in the editor's right-click AI menu, each saying what code it's sent and whether the answer is shown, replaces the code, goes below it or is copied. `.env` files and keys are never sent.
+**AI profiles**: set up your models once in Settings › AI Profiles, on this Mac or in the cloud, then choose one for code suggestions and one for each prompt. Models on this Mac are marked for what they can do: the small ones only complete code, the Instruct ones follow prompts too. **Test** checks a profile in a second and gives the provider's own reason when it fails, and Activity logs downloads and changes.
 
-**AI profiles**: set up your models once in Settings › AI Profiles, on this Mac or in the cloud, then choose one for code suggestions and one for each prompt. A small Qwen2.5-Coder Instruct model can answer simple prompts on this Mac while a bigger cloud model takes the hard ones.
+![Settings › AI Profiles: two profiles on this Mac, Ollama, Grok and Claude, and the models on this Mac marked Suggestions only or AI prompts too](docs/screenshots/settings-ai-profiles.png)
 
-![Right-click › AI listing AI Comments, Explain, Find Bugs and Tidy Selection](docs/screenshots/ai-menu.png)
+**AI prompts**: your own prompts in the editor's right-click AI menu, each on the profile you choose for it, saying what code it's sent and whether the answer is shown, replaces the code, goes below it or is copied. A Qwen2.5-Coder Instruct model on this Mac can comment a function while a bigger cloud model looks for bugs, and Activity says what each changed (**AI Comments: +3 lines**). `.env` files and keys are never sent.
+
+![Right-click › AI: AI Comments and Tidy Selection on Ollama, Explain and Find Bugs on Grok](docs/screenshots/ai-menu.png)
 
 **Several windows**: a project in each, all in one app with one Dock icon; switch between them from the Window menu.
 

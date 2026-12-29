@@ -1,9 +1,16 @@
 # Inline code suggestions
 
-Turn on **Settings › Code Suggestions** and choose one **Provider** (#13).
-Suggestions start off, with no provider and no model chosen: nothing is
-downloaded and no code goes anywhere until you set it up. The picker
-groups providers by where your code goes:
+Code suggestions and AI Prompts run on **AI profiles**. A profile is one
+model and how to reach it, set up once in **Settings › AI Profiles** and
+shared by every project. Set up as many as you like: a small model on this
+Mac for suggestions, an Instruct model on this Mac for simple prompts, a
+cloud model for the hard ones. Then turn on **Settings › Code Suggestions**
+and choose its **Profile**; each AI Prompt chooses its own in **Settings ›
+AI Prompts**. Suggestions start off, with no profile and no model chosen:
+nothing is downloaded and no code goes anywhere until you set it up.
+
+The AI Profiles page lists your profiles grouped by where your code goes,
+and **Runs on** says what each one uses (#13):
 
 **Local · stays on this Mac**
 
@@ -16,6 +23,15 @@ groups providers by where your code goes:
   | Ultra-lightweight | Qwen2.5-Coder 0.5B (Q8_0) | 531 MB | about 0.6 GB | 47% | 0.12 s |
   | Balanced | Qwen2.5-Coder 1.5B (Q8_0) | 1.6 GB | about 1.7 GB | 60% | 0.35 s |
   | Higher quality | Mellum 4B base (Q8_0) | 4.3 GB | about 5 GB | 65% | 1.2 s |
+  | Quick | Qwen2.5-Coder 1.5B Instruct (Q8_0) | 1.9 GB | about 2.4 GB | | |
+  | Better | Qwen2.5-Coder 7B Instruct (Q4_K_M) | 4.7 GB | about 6 GB | | |
+
+  The first three only complete code, and are marked **SUGGESTIONS ONLY**:
+  they finish the code at the caret, but asked to follow an instruction
+  they'd only carry on the code. Quick and Better are Instruct models,
+  marked **AI PROMPTS TOO**: they follow instructions, so they can answer
+  AI Prompts as well. A profile on this Mac that can't follow prompts says
+  **Suggestions only** in the list, and isn't offered for prompts.
 
   The last three columns come from the [suggestion
   benchmark](suggestion-benchmark.md) (GitHub issue 21): 600 lines of real
@@ -28,13 +44,14 @@ groups providers by where your code goes:
   SHA-256 (`suggestions/catalog.rs`). Downloads go to
   `~/Library/Application Support/ackyDevelop/models/`, resume where they
   stopped (Download again), and a file whose SHA-256 doesn't match is
-  deleted. **Remove** deletes a model; **Show in Finder** opens the folder.
+  deleted. Activity logs each download as it starts and ends (finished and
+  checked, cancelled, or why it failed). **Remove** deletes a model; **Show in Finder** opens the folder.
   **Custom** runs a GGUF file of your own, which isn't checked against a
   known hash. The model loads on the first suggestion and unloads after
   five idle minutes. It reads up to 2,048 tokens around the caret (at most
   256 after it), keeps what it has already read while the start of the
   prompt is unchanged, and stops at the end of the line or 64 tokens. A
-  newer request stops the one before. All three models are Apache 2.0.
+  newer request stops the one before. All five models are Apache 2.0.
 - **Apple Intelligence** (#22): Apple's on-device model, through the `fm`
   tool macOS ships (`/usr/bin/fm`). Nothing leaves this Mac: only the
   on-device `system` model is used, never Private Cloud Compute. It can be
@@ -85,18 +102,28 @@ groups providers by where your code goes:
   Sent to `api.anthropic.com` with the system prompt cached.
 - **Google** (#16): a key and a Gemini model.
 
-The first time you choose a cloud provider, ackyDevelop asks: **Send your
-code to …?** with **Keep** (what you had) and **Use**. OpenAI-compatible
-asks once its endpoint is off this Mac, from **Allow** in its banner. After **Use** it
-doesn't ask again (`cloud_ok = true`). While a cloud provider is chosen,
-its group says where code goes (**Code you edit is sent to
-api.anthropic.com**). Local providers have a 200 ms **Suggestion delay** by
-default and cloud ones 650 ms; choosing a provider moves the delay only if
-you haven't changed it.
+The first time a profile runs on a cloud provider, ackyDevelop asks: **Send
+your code to …?** with **Keep** (what you had) and **Use**. OpenAI-compatible
+asks once its endpoint is off this Mac, from **Allow** in its banner. The
+answer belongs to that profile (`cloud_ok = true`) and doesn't carry over
+when it switches to another provider. Once allowed, a banner says where code
+goes (**Code you edit is sent to api.anthropic.com**); its × closes it for
+that host, on every page. Profiles on this Mac suit a 200 ms **Suggestion
+delay** and cloud ones 650 ms; choosing a profile for Code Suggestions moves
+the delay only if you haven't changed it.
 
-**AI Prompts** (right-click › AI) use the same provider, so they need one
-that can chat: OpenAI-compatible (Ollama and LM Studio too), Anthropic,
-Google or Apple Intelligence.
+**Test**, at the top of a profile, sends it a one-line request, never your
+code: a model that follows prompts is asked to reply OK, one that only
+completes code gets a tiny Go function to finish. It shows how long the
+answer took, or the provider's own reason it failed ("HTTP 400: Incorrect
+API key provided"), and logs it to Activity. Activity also logs a profile
+added, copied or deleted, what it runs on, its model on this Mac, and leave
+given to send code to a cloud host.
+
+**AI Prompts** (right-click › AI) each choose their own profile, and their
+list offers only profiles that follow prompts: OpenAI-compatible (Ollama and
+LM Studio too), Anthropic, Google, Apple Intelligence, and Quick or Better
+on this Mac. When no profile on this Mac can, the list has no Local group.
 
 Keys are saved only in your global `settings.toml`, never in a project's
 `.acky/` folder, and the fields are masked. The file is at
@@ -107,33 +134,49 @@ Keys are saved only in your global `settings.toml`, never in a project's
 ```toml
 [suggestions]
 enabled = true
-provider = "local"   # local, apple, chat (OpenAI-compatible), fim, anthropic, google
-cloud_ok = false
+profile = "qwen-fast"   # an [[ai_profiles]] id; empty until you choose one
 delay_ms = 200
 trigger_shortcut = ""
 automatic = true
 lines_before = 80
 lines_after = 20
 
-[suggestions.local]
-model = "qwen2.5-coder-0.5b"   # qwen2.5-coder-1.5b, mellum-4b, or custom
-custom_path = ""
+[[ai_profiles]]
+id = "qwen-fast"        # what Code Suggestions and prompts name: a rename keeps them
+name = "Qwen Fast"
+kind = "local"          # local, apple, chat (OpenAI-compatible), fim, anthropic, google
+local = { model = "qwen2.5-coder-0.5b" }
+# qwen2.5-coder-1.5b, mellum-4b, qwen2.5-coder-1.5b-instruct,
+# qwen2.5-coder-7b-instruct, or "custom" with custom_path
 
-[suggestions.anthropic]
-api_key = ""
-model = "claude-haiku-5-5"
+[[ai_profiles]]
+id = "grok"
+name = "Grok"
+kind = "chat"
+endpoint = "https://api.x.ai/v1"   # Ollama: "http://localhost:11434/v1"
+api_key = "…"
+model = "grok-4.3"
+cloud_ok = true         # you allowed code to go to api.x.ai
+# fim adds template; anthropic and google need no endpoint
 
-# chat keeps its old top-level fields: endpoint, api_key, model
-# (Ollama: endpoint = "http://localhost:11434/v1", model = "qwen2.5-coder:1.5b")
-# [suggestions.fim] and [suggestions.google]: endpoint, api_key, model, template
+[[ai.prompts]]
+title = "AI Comments"
+profile = "qwen-instruct"
 ```
 
-**Settings from before #13** have an endpoint and no `provider`: they stay
-on OpenAI-compatible and nothing is asked. Settings with neither
-have nothing chosen: the page shows **Choose a provider** and nothing
-else until you pick one, and a suggestion or AI Prompt asked for says
-"Choose a provider in Settings › Code Suggestions". On this Mac, once
-picked, has no model until you choose one.
+**Settings from before AI profiles** had one provider under `[suggestions]`
+(`provider`, `[suggestions.local]`, `[suggestions.anthropic]` and so on).
+They become profiles the first time they're read: one for each provider
+you'd set up, keys and leave to send included. The one in use is chosen
+for Code Suggestions, and for prompts too if it can follow them (if not,
+the first that can). Nothing is asked again, and the file as it was is
+kept beside it as `settings.pre-profiles.toml`.
+An endpoint with no `provider` (from before #13) becomes an
+OpenAI-compatible profile. Settings with neither have nothing chosen:
+Code Suggestions shows **Choose a profile**, and a suggestion asked for
+says "Choose a profile in Settings › Code Suggestions"; a prompt with none
+says "Choose a profile in Settings › AI Prompts". On this Mac, once picked,
+has no model until you choose one.
 
 After the configured pause following an edit (the provider's delay), the
 editor sends, besides the language name:
@@ -181,15 +224,16 @@ provider, local ones included.
   be sent. Code that only *names* one (`os.Getenv("GROK_API_KEY")`) is
   fine.
 
-With a cloud provider, Settings › Code Suggestions says where code goes,
-under the provider (**Code you edit is sent to api.anthropic.com**), and
-the page opens by saying what's never sent.
+With a cloud profile, Settings › Code Suggestions and the profile itself
+say where code goes (**Code you edit is sent to api.anthropic.com**), a
+prompt on one says **Code this prompt sends goes to api.x.ai**, and AI
+Prompts opens by saying what's never sent.
 
 It's enforced twice: suggestions are switched off in those tabs
 (`panels/editor.rs`), and `suggestions::refuse` checks every request just
 before it's sent, so nothing slips through another path.
 
-The provider you choose receives this code. Source context and credentials
+The profile you choose receives this code. Source context and credentials
 are excluded from request logs. The editor also excludes its own global
 settings file from suggestions.
 

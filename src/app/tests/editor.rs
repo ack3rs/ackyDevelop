@@ -1168,9 +1168,9 @@ fn the_menu_shows_each_prompts_profile() {
             .find(|(n, _)| *n == id)
             .and_then(|(_, n)| n.value().map(str::to_owned))
     };
-    assert_eq!(value(&h, id).as_deref(), Some("function · Grok"));
+    assert_eq!(value(&h, id).as_deref(), Some("profile: Grok"));
     let id = h.button("AI Comments").unwrap();
-    assert_eq!(value(&h, id).as_deref(), Some("function · Fixture"));
+    assert_eq!(value(&h, id).as_deref(), Some("profile: Fixture"));
 }
 
 #[test]
@@ -1225,6 +1225,13 @@ fn ai_comments_adds_comments_to_the_function_as_one_undo_step() {
     assert!(user.contains("func Add(a, b int) int"), "{user}");
     assert!(!user.contains("package main"), "only the function: {user}");
     server.join().unwrap();
+    h.frame(vec![]);
+    let said = h.ws().notices.said.last().cloned().unwrap();
+    assert_eq!(
+        (said.title.as_str(), said.body.as_str()),
+        ("AI Comments", "+2 lines"),
+        "Activity says what changed"
+    );
     h.menu(Cmd::Undo);
     assert_eq!(h.doc_text(), COMMENT_ME);
 }
@@ -1267,10 +1274,19 @@ fn ai_comments_that_change_the_code_are_refused() {
     h.click("AI");
     h.click("AI Comments");
     h.until("the refusal", |h| {
-        h.ws().notices.said.iter().any(|t| t.title == "AI Comments")
+        h.ws()
+            .notices
+            .said
+            .iter()
+            .any(|t| t.title == "AI Comments" && t.error)
     });
     server.join().unwrap();
     assert_eq!(h.doc_text(), COMMENT_ME);
+    let said = h.ws().notices.said.last().cloned().unwrap();
+    assert_eq!(
+        said.body,
+        "Not applied: the model rewrote a line of code (return b + a) instead of only adding comments. Your code is as it was"
+    );
 }
 
 /// A prompt that works on `works_on` and shows its answer in the panel.

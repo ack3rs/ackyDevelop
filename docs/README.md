@@ -282,15 +282,10 @@ Turn on Settings › Code Suggestions for dim previews after a pause in
 typing, or on an optional shortcut. A preview can finish the line or go
 on for a few lines, pushing the code below down while it shows. Tab
 accepts all of it as one undo step, and Esc dismisses.
-Suggestions start with nothing chosen and nothing downloaded.
-[Choose one provider](suggestions.md): **On this Mac** runs a
-small coding model you pick here on the GPU, downloaded once and checked against
-its SHA-256 ([how the models compare](suggestion-benchmark.md)); **Apple Intelligence** uses Apple's on-device model through
-the `fm` tool macOS ships; **OpenAI-compatible** takes any endpoint, with
-**Ollama** and **LM Studio** a click away and kept on this Mac; cloud
-endpoints (OpenAI-compatible elsewhere, FIM endpoints, Anthropic, Google)
-send nearby code to them, and ackyDevelop asks before the first. Keys stay in
-your global settings file.
+Suggestions start with nothing chosen and nothing downloaded. Choose the
+**Profile** they use: one of your [AI profiles](#ai-profiles), set up
+once in Settings › AI Profiles. A small model on this Mac suits them best
+([how the models compare](suggestion-benchmark.md)).
 
 **Secrets never go to a cloud provider.** Env files, keys, credentials,
 kubeconfig and Terraform state are never sent at all; Settings › About lists
@@ -299,6 +294,47 @@ line that looks like it holds a secret (`apiKey = "sk-…"`, `password: …`) is
 replaced with a marker before the code goes, and put back in the answer, so a
 suggestion or a rewrite never loses it. Activity says when lines were hidden.
 Nothing is hidden from a model on this Mac, as nothing leaves it.
+
+## AI profiles
+
+A profile is one model and how to reach it. Set them up once in
+**Settings › AI Profiles**; they're shared by every project and kept only
+in your own settings.toml, keys included. Code Suggestions uses one, and
+each AI prompt chooses its own, so a small model on this Mac can comment a
+function while a bigger cloud model looks for bugs ([the details](suggestions.md)).
+
+The list groups profiles by where your code goes: **Local · stays on this
+Mac** and **Cloud · sends your code**. **New Profile**, **Duplicate** and
+**Delete** manage them (a profile in use can't be deleted: hover to see
+what uses it). Each profile **runs on** one of:
+
+- **On this Mac**: a coding model ackyDevelop runs itself on the GPU,
+  downloaded once and checked against its SHA-256. Each model is marked
+  for what it can do: **SUGGESTIONS ONLY** (the fast models that complete
+  code) or **AI PROMPTS TOO** (the Instruct models, Quick and Better, which
+  follow instructions). A profile on a completion-only model says
+  **Suggestions only** in the list.
+- **Apple Intelligence**: Apple's on-device model, through the `fm` tool
+  macOS ships.
+- **OpenAI-compatible**: any endpoint, with **Ollama** and **LM Studio**
+  a click away and kept on this Mac, or a cloud one such as Grok or OpenAI.
+- **FIM endpoint**, **Anthropic** or **Google**, with your own key.
+
+A profile in the cloud sends nothing until you agree to send your code to
+its host. Then a banner says where code goes (**Code you edit is sent to
+api.x.ai**); close it with its × and it stays closed for that host.
+
+**Test**, at the top of a profile, sends it a one-line request (never your
+code) and says how long the answer took, or the provider's own reason it
+failed, such as "HTTP 400: Incorrect API key provided". Every error from a
+provider now carries that reason, not only its HTTP status.
+
+Activity logs what happens to your profiles: one added, copied or deleted,
+what it runs on, its model on this Mac, leave given to send code to a
+cloud host, each model download as it starts and ends, and a model
+removed.
+
+![Settings › AI Profiles: two profiles on this Mac, Ollama, Grok and Claude, and the models on this Mac marked Suggestions only or AI prompts too](screenshots/settings-ai-profiles.png)
 
 ## MCP server
 
@@ -371,11 +407,14 @@ it isn't on your PATH or in `~/go/bin`). It gives:
 - **Select Function**: right-click inside a function (Go, JavaScript,
   Python, shell) to select the whole function and copy it to the clipboard.
 - **AI prompts**: right-click › **AI** lists your prompts, set up in
-  Settings › **AI Prompts**, using the Code Suggestions provider (greyed out
-  until Code Suggestions is on with a provider that can chat:
-  OpenAI-compatible (Ollama and LM Studio too), Anthropic, Google or Apple
-  Intelligence). Each prompt has
+  Settings › **AI Prompts**, each with the profile it runs on beside it
+  (**profile: Grok**). A prompt is greyed out, with the reason on hover,
+  until it has a profile that can follow prompts. Each prompt has
   a title, a description shown on hover, and the prompt itself, and says:
+  - which **profile** answers it: one of your [AI profiles](#ai-profiles).
+    Its list offers only profiles that follow prompts; those that only
+    complete code aren't shown. A cloud profile says where the prompt's
+    code goes (**Code this prompt sends goes to api.x.ai**);
   - what it **works on**: the function you clicked in, the selection, or
     the whole file;
   - what else is **sent**: lines before and after it, the file's imports
@@ -384,23 +423,35 @@ it isn't on your PATH or in `~/go/bin`). It gives:
     bottom panel (with Copy, Insert below and Ask again), put in place of
     the code it was sent, inserted on the lines below it, or copied to the
     clipboard. Replace and Insert are one undo (⌘Z) each, and are refused
-    if the code changed while the answer was written.
+    if the code changed while the answer was written. Activity says what
+    each one did, in lines: **Rewrite: +5 lines -2 lines**.
 
-  Drag prompts to reorder the menu; **+ New**, **Duplicate** and **Delete**
-  manage them, and the page shows what would be sent for the file in front
-  of you. Prompts live only in your own settings.toml, as `[[ai.prompts]]`.
-  Everything sent has the same checks as suggestions: never `.env` or key
-  files, and lines that hold a key or password are hidden from a cloud
-  provider and put back in the answer.
+  Drag prompts to reorder the menu; **New Prompt**, **Duplicate** and
+  **Delete** manage them, and the page shows what would be sent for the
+  file in front of you. Prompts live only in your own settings.toml, as
+  `[[ai.prompts]]`. Everything sent has the same checks as suggestions:
+  never `.env` or key files, and lines that hold a key or password are
+  hidden from a cloud provider and put back in the answer. The page's note
+  saying so has an ×: close it and it stays closed.
 
   **AI Comments** is the built-in prompt: it adds a comment above the
-  function's signature and short comments in its body, and its answer is
-  used only if it adds whole comment lines and leaves every line of code
-  exactly as it was. You can change it; **Reset** puts it back.
+  function's signature and short comments in its body, and nothing else.
+  Its answer is used only if every line of your code comes back, in order,
+  and every new line is a comment. Small models often re-indent, leave
+  trailing spaces, add blank lines or put a comment at the end of a line;
+  none of that stops it. Your own lines are what's written back, each new
+  comment indented like the code below it, an end-of-line comment moved
+  above its line, and added blank lines dropped. An answer that rewrites
+  code is refused with the line it changed ("Not applied: the model rewrote
+  a line of code (return b + a) instead of only adding comments. Your code
+  is as it was"). Activity says what it added: **AI Comments: +3 lines**.
+  You can change the prompt; **Restore Original** puts it back.
 
-  ![Right-click › AI with four prompts](screenshots/ai-menu.png)
+  ![Right-click › AI: AI Comments and Tidy Selection on Ollama, Explain and Find Bugs on Grok](screenshots/ai-menu.png)
 
-  ![Settings › AI Prompts with Explain chosen](screenshots/settings-ai-prompts.png)
+  ![Settings › AI Prompts with Explain chosen, on Grok](screenshots/settings-ai-prompts.png)
+
+  ![A prompt's Profile list: only profiles that follow prompts, on this Mac and in the cloud](screenshots/settings-ai-prompt-profile.png)
 - **Errors**: errors and warnings for the whole project in the Errors
   tab (grouped by file, errors first; click one to go there), wavy
   underlines in the editor (red errors, orange warnings; hover for the

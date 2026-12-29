@@ -280,21 +280,40 @@ fn structure_folded() {
 fn ai_prompts() {
     let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/gallery");
     std::fs::create_dir_all(&to).unwrap();
+    // Each prompt on the profile that suits it: a model on this Mac for
+    // the small jobs, a cloud one for the hard ones. No real keys.
     let settings = r#"
 [suggestions]
 enabled = true
 automatic = false
-endpoint = "http://127.0.0.1:9/v1"
-model = "local-model"
+profile = "ollama"
+
+[[ai_profiles]]
+id = "ollama"
+name = "Ollama"
+kind = "chat"
+endpoint = "http://localhost:11434/v1"
+model = "qwen2.5-coder:7b"
+
+[[ai_profiles]]
+id = "grok"
+name = "Grok"
+kind = "chat"
+endpoint = "https://api.x.ai/v1"
+api_key = "gallery-key"
+model = "grok-4.7"
+cloud_ok = true
 
 [[ai.prompts]]
 title = "AI Comments"
 builtin = true
 answer = "comments"
 prompt = "Comment the function."
+profile = "ollama"
 
 [[ai.prompts]]
 title = "Explain"
+profile = "grok"
 description = "Says what the code does, in plain words"
 prompt = "Explain what this code does for someone new to the project."
 works_on = "function"
@@ -304,11 +323,13 @@ imports = true
 
 [[ai.prompts]]
 title = "Find Bugs"
+profile = "grok"
 prompt = "Find bugs in this file."
 works_on = "file"
 
 [[ai.prompts]]
 title = "Tidy Selection"
+profile = "ollama"
 prompt = "Tidy this code."
 works_on = "selection"
 answer = "replace"
@@ -331,7 +352,10 @@ answer = "replace"
     editor.wait_for("the page", |s| s.says("WHAT WOULD BE SENT"));
     editor.click("Explain");
     std::thread::sleep(std::time::Duration::from_millis(500));
-    editor.picture(&to.join("settings-ai-prompts.png")).unwrap();
+    // Not settings-ai-prompts.png: the every-page tour makes that one.
+    editor
+        .picture(&to.join("settings-ai-prompts-explain.png"))
+        .unwrap();
     editor.click("Works on");
     std::thread::sleep(std::time::Duration::from_millis(500));
     editor

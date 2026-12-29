@@ -262,6 +262,12 @@ fn replace_puts_the_answer_in_place_as_one_undo() {
     h.until("replaced", |h| h.doc_text().contains("b + a"));
     assert_eq!(h.doc_text(), format!("package main\n\n{answer}\n"));
     server.1.join().unwrap();
+    h.frame(vec![]);
+    let said = h.ws().notices.said.last().cloned().unwrap();
+    assert_eq!(
+        (said.title.as_str(), said.body.as_str()),
+        ("Rewrite", "+1 line -1 line")
+    );
     h.menu(Cmd::Undo);
     assert_eq!(h.doc_text(), COMMENT_ME);
 }
@@ -278,6 +284,12 @@ fn insert_below_adds_after_the_function() {
         format!("package main\n\nfunc Add(a, b int) int {{\n\treturn a + b\n}}\n{answer}\n")
     );
     server.1.join().unwrap();
+    h.frame(vec![]);
+    let said = h.ws().notices.said.last().cloned().unwrap();
+    assert_eq!(
+        (said.title.as_str(), said.body.as_str()),
+        ("Rewrite", "+1 line")
+    );
 }
 
 #[test]
@@ -732,30 +744,47 @@ fn completion_profiles_are_not_offered_for_prompts() {
     h.app.settings.ai_profiles = three_profiles();
     prompts_page(&mut h);
     h.click("Profile");
-    let fast = h.button("Qwen Fast").expect("listed");
-    assert!(h.is_disabled(fast), "it only completes code");
     assert!(
-        value_of(&h, "Qwen Fast").is_some_and(|v| v.starts_with("Only completes code")),
-        "says why"
+        !h.has_button("Qwen Fast"),
+        "it only completes code: not listed"
     );
+    assert!(h.has_button("Qwen Instruct"), "it follows prompts");
+    assert!(h.has_button("Grok"));
+    assert!(h.has_text("LOCAL · STAYS ON THIS MAC"));
     assert!(
-        h.has_text(
-            "Greyed profiles only complete code. For prompts on this Mac, set up a profile with an Instruct model (Quick or Better)."
-        ),
-        "says what to do"
+        !h.has_text("Greyed profiles only complete code"),
+        "nothing is greyed"
     );
-    let instruct = h.button("Qwen Instruct").expect("listed");
-    assert!(!h.is_disabled(instruct));
-    h.click("Qwen Fast");
+}
+
+#[test]
+fn with_no_local_model_that_chats_prompts_list_no_local_group() {
+    let mut h = Harness::new("prompt-profile-no-local");
+    h.app.settings.ai_profiles = three_profiles();
+    h.app
+        .settings
+        .ai_profiles
+        .retain(|p| p.id != "qwen-instruct");
+    prompts_page(&mut h);
+    h.click("Profile");
     assert!(
-        h.app
-            .settings
-            .ai
-            .prompts
-            .iter()
-            .all(|p| p.profile.is_empty()),
-        "not chosen"
+        !h.has_text("LOCAL · STAYS ON THIS MAC"),
+        "nothing local can run a prompt"
     );
+    assert!(!h.has_button("Qwen Fast"));
+    assert!(h.has_button("Grok"));
+}
+
+#[test]
+fn code_suggestions_still_lists_every_profile() {
+    let mut h = Harness::new("suggest-profile-all");
+    h.app.settings.ai_profiles = three_profiles();
+    suggestions_page(&mut h);
+    h.click("Profile");
+    for name in ["Qwen Fast", "Qwen Instruct", "Grok"] {
+        let b = h.button(name).unwrap_or_else(|| panic!("{name} listed"));
+        assert!(!h.is_disabled(b), "{name}");
+    }
 }
 
 #[test]
@@ -1420,7 +1449,13 @@ fn the_profile_list_has_no_reorder_note() {
 impl Harness {
     /// Click the middle of a button with the mouse, as a person would.
     fn mouse_click(&mut self, label: &str) {
-        let id = self.button(label).unwrap_or_else(|| panic!("no {label}"));
+        let id = self
+            .button(label)
+            .or_else(|| {
+                let found = self.nodes.iter().find(|(_, n)| n.label() == Some(label));
+                found.map(|(i, _)| *i)
+            })
+            .unwrap_or_else(|| panic!("no {label}"));
         let b = self
             .nodes
             .iter()
@@ -1527,6 +1562,9 @@ fn where_a_prompt_sends_code_can_be_closed() {
     h.app.settings.suggestions.profile = "grok".into();
     suggestions_page(&mut h);
     assert!(!h.has_text("Code you edit is sent to api.x.ai"));
+}
+
+#[test]
 fn a_profile_can_be_tested_and_says_why_it_failed() {
     use crate::settings::ProviderKind;
     let (base, _seen) = crate::suggestions::tests::serve(|_| {
@@ -1563,4 +1601,89 @@ fn a_profile_can_be_tested_and_says_why_it_failed() {
     h.frame(vec![]);
     h.frame(vec![]);
     assert!(!h.has_text(why));
+}
+
+#[test]
+fn a_new_local_profile_with_an_instruct_model_can_run_ai_comments() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("instruct-profile");
+    let mut mellum = profile("local-high", "Local High", ProviderKind::Local);
+    mellum.local.model = "mellum-4b".into();
+    h.app.settings.ai_profiles = vec![mellum];
+    profiles_page(&mut h);
+    h.mouse_click("New Profile");
+    let i = h.app.settings.ai_profiles.len() - 1;
+    // As the user did: On this Mac, then the Quick Instruct model.
+    h.app.settings.ai_profiles[i].kind = ProviderKind::Local;
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h.mouse_click("Quick · Qwen2.5-Coder 1.5B Instruct");
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(
+        h.app.settings.ai_profiles[i].local.model, "qwen2.5-coder-1.5b-instruct",
+        "the pick sticks"
+    );
+    assert!(h.app.settings.ai_profiles[i].can_chat());
+    let name = h.app.settings.ai_profiles[i].name.clone();
+    prompts_page(&mut h);
+    h.mouse_click("AI Comments");
+    h.mouse_click("Profile");
+    let item = h.button(&name).expect("listed");
+    assert!(!h.is_disabled(item), "{name} can be picked");
+    h.mouse_click(&name);
+    let id = h.app.settings.ai_profiles[i].id.clone();
+    assert_eq!(h.app.settings.ai.prompts[0].profile, id);
+}
+
+#[test]
+fn local_models_say_what_they_can_be_used_for() {
+    let mut h = Harness::new("local-uses");
+    h.app.settings.ai_profiles = three_profiles();
+    profiles_page(&mut h);
+    let fast = value_of(&h, "Qwen Fast").unwrap_or_default();
+    assert!(fast.starts_with("Suggestions only · "), "{fast}");
+    let instruct = value_of(&h, "Qwen Instruct").unwrap_or_default();
+    assert!(!instruct.contains("Suggestions only"), "{instruct}");
+    h.click("Qwen Fast");
+    assert!(h.has_text(
+        "Code Suggestions can use any of these. AI Prompts need one marked AI PROMPTS TOO: the others only complete code."
+    ));
+}
+
+#[test]
+fn ai_profile_changes_are_logged_to_activity() {
+    let logged = |text: &str| {
+        crate::activity::newest_first()
+            .iter()
+            .any(|e| e.text == text && e.kind == crate::activity::Kind::Ai)
+    };
+    let mut h = Harness::new("profile-activity");
+    let mut grok = profile(
+        "logged-grok",
+        "Logged Grok",
+        crate::settings::ProviderKind::Chat,
+    );
+    grok.endpoint = "https://api.x.ai/v1".into();
+    grok.model = "grok-4.3".into();
+    h.app.settings.ai_profiles = vec![grok];
+    profiles_page(&mut h);
+    // Allowing code to go to a host.
+    h.click("Allow");
+    h.click("Use OpenAI-compatible");
+    assert!(logged("Logged Grok may send your code to api.x.ai"));
+    h.click("Duplicate");
+    assert!(logged(
+        "Added AI profile Logged Grok copy, a copy of Logged Grok"
+    ));
+    h.click("Delete");
+    assert!(logged("Deleted AI profile Logged Grok copy"));
+    h.click("New Profile");
+    let name = h.app.settings.ai_profiles.last().unwrap().name.clone();
+    assert!(logged(&format!("Added AI profile {name}")));
+    h.mouse_click("Quick · Qwen2.5-Coder 1.5B Instruct");
+    h.frame(vec![]);
+    assert!(logged(&format!(
+        "{name} now uses Qwen2.5-Coder 1.5B Instruct"
+    )));
 }

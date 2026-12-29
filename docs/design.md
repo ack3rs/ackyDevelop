@@ -245,6 +245,8 @@ turns suggestions on.
 built in; the chosen one on the right: title, description, prompt, what it works on, what
 else is sent, and what happens to the answer. Below, what would be sent for the file in
 front of you, then what is never sent.
+`settings-ai-prompts-explain.png` is the same page with Explain chosen, its prompts split
+between a profile on this Mac (Ollama) and a cloud one (Grok).
 
 ### Settings › MCP Server
 

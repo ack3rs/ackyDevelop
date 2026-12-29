@@ -112,6 +112,8 @@ fn query(s: &Suggestions, kind: ProviderKind) -> Suggestions {
         provider: Some(kind),
         endpoint: s.endpoint.clone(),
         api_key: s.api_key.clone(),
+        // Listing models sends the key to the host: only once it's allowed.
+        cloud_ok: s.cloud_ok,
         fim: s.fim.clone(),
         anthropic: s.anthropic.clone(),
         google: s.google.clone(),
@@ -1011,6 +1013,14 @@ pub(super) fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Op
         .map(|m| m.trim_end_matches(" in Settings › AI Profiles").to_owned());
     let local = &mut s.local;
     caption(ui, "MODEL ON THIS MAC");
+    ui.add(
+        egui::Label::new(help_rich(
+            "Code Suggestions can use any of these. AI Prompts need one marked AI PROMPTS TOO: the others only complete code.",
+        ))
+        .wrap()
+        .selectable(false),
+    );
+    ui.add_space(6.0);
     card(ui, true, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         for p in &catalog::CATALOG {
@@ -1069,9 +1079,9 @@ pub(super) fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Op
             );
             w.spacing_mut().item_spacing.y = 6.0;
             let (tag, tag_colour) = if p.follows_prompts {
-                ("   FOLLOWS PROMPTS", c.accent)
+                ("   AI PROMPTS TOO", c.accent)
             } else {
-                ("   COMPLETES CODE", c.green)
+                ("   SUGGESTIONS ONLY", c.green)
             };
             w.add(
                 egui::Label::new(job(&[
@@ -1647,5 +1657,41 @@ mod card_style_tests {
         assert_eq!(LABEL_SIZE, 1.0);
         assert_eq!(HELP_SIZE, -1.0);
         assert_eq!(super::super::github::SUB_INDENT, 22.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::suggestions::provider::Provider;
+
+    fn grok(cloud_ok: bool) -> Suggestions {
+        Suggestions {
+            provider: Some(ProviderKind::Chat),
+            endpoint: "https://api.x.ai/v1".into(),
+            api_key: "k".into(),
+            model: "grok-4.7".into(),
+            cloud_ok,
+            ..Suggestions::default()
+        }
+    }
+
+    #[test]
+    fn an_allowed_cloud_endpoint_can_list_its_models() {
+        let q = query(&grok(true), ProviderKind::Chat);
+        assert_eq!(q.missing_to_list(), None);
+        assert!(
+            matches!(Provider::from_settings(&q), Provider::Chat(_)),
+            "asked as allowed, not refused for want of a model"
+        );
+    }
+
+    #[test]
+    fn a_cloud_endpoint_not_yet_allowed_is_not_asked_for_models() {
+        let q = query(&grok(false), ProviderKind::Chat);
+        assert!(
+            q.missing_to_list().is_some(),
+            "nothing is sent, so no error"
+        );
     }
 }
