@@ -21,6 +21,8 @@ tracks cleanup of Git notifications, branch controls and the project tree.
 
 ## Done
 
+- #100 CI on pull requests (2026-12-29): the Build workflow runs `make check` on every pull request and every push to `master`, not only for a release tag; only a tag packages the app. A second job proves Cargo.toml's `rust-version = "1.96"` (the oldest Rust ghostty-vt builds with).
+
 - #94 Newer module versions (2026-12-29): a **!** in the gutter beside each go.mod `require` (dim for indirect ones) and each go.work `use` with a newer version, with **Update**, **Update all** and **Update workspace**. The status bar counts every go.mod in the project. Two `go list` checks are merged so one failing hides nothing; gopls's check_upgrades comes later behind a switch. See the [guide](README.md#newer-module-versions) and the [design](superpowers/specs/2026-12-29-gomod-updates-design.md). Follow-ups: #95. Also found: #96, a release test failing on master since #91.
 
 - Completion benchmark (issue 21 on GitHub, 2026-12-22): `make bench-completion` measures each suggestion model on 600 lines of real Go, Rust and TypeScript, built as the editor builds requests, and writes [suggestion-benchmark.md](suggestion-benchmark.md). On an M2 Max: Qwen 0.5B finishes 47% of lines exactly in 0.12 s, Qwen 1.5B 60% in 0.35 s, Mellum 4B 65% in 1.2 s, Apple Intelligence 2% in 1.0 s. It chose no default: suggestions start with nothing chosen (Decisions). The numbers go into the guide instead. It also found Apple Intelligence inserting an echoed `<CURSOR>` and repeating the word being typed; both are fixed.
