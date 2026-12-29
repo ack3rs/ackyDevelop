@@ -155,6 +155,16 @@ pub(super) fn show_workspace(
             if ws.bookmarks.index.ready {
                 items.extend(status_bar::marker_items(ws.bookmarks.index.counts()));
             }
+            let every = std::time::Duration::from_secs(
+                u64::from(settings.github.refresh_minutes.max(1)) * 60,
+            );
+            let github = ws
+                .github_counts
+                .tick(ui.ctx(), settings.github.status_bar_on(), every)
+                .cloned();
+            if let Some(open) = &github {
+                items.extend(status_bar::github_items(open, settings.github.panel_on()));
+            }
             items.push(status_bar::activity_item(ws.activity.open));
             if std::mem::take(&mut ws.editor.edit_prompts) {
                 actions.push(Action::AiPromptsSettings);
@@ -185,6 +195,18 @@ pub(super) fn show_workspace(
                         rect.left_top() - egui::vec2(0.0, 4.0),
                         true,
                     ))));
+                }
+                Some((status_bar::Click::PullRequests, _)) => {
+                    if settings.github.panel_on() {
+                        ws.layout.side = Some(SideTool::PullRequests);
+                    } else if let Some(url) = github.as_ref().and_then(|o| o.url("pulls")) {
+                        actions.push(Action::OpenUrl(url));
+                    }
+                }
+                Some((status_bar::Click::Issues, _)) => {
+                    if let Some(url) = github.as_ref().and_then(|o| o.url("issues")) {
+                        actions.push(Action::OpenUrl(url));
+                    }
                 }
                 None | Some((status_bar::Click::Index, _)) => {}
             }

@@ -694,7 +694,10 @@ pub struct GitHub {
     pub welcome_badges: bool,
     /// The Pull Requests tool in an open project's left strip.
     pub panel: bool,
-    /// How often an open Pull Requests panel checks again.
+    /// Open pull requests and issues in an open project's status bar (#92).
+    pub status_bar: bool,
+    /// How often an open Pull Requests panel, and the status bar's
+    /// counts, check again.
     pub refresh_minutes: u32,
     /// The merge last chosen in the Merge dialog.
     pub merge_method: MergeMethod,
@@ -706,6 +709,7 @@ impl Default for GitHub {
             enabled: true,
             welcome_badges: true,
             panel: true,
+            status_bar: true,
             refresh_minutes: 2,
             merge_method: MergeMethod::default(),
         }
@@ -721,6 +725,11 @@ impl GitHub {
     /// An open project has the Pull Requests panel.
     pub fn panel_on(&self) -> bool {
         self.enabled && self.panel
+    }
+
+    /// An open project's status bar counts its pull requests and issues.
+    pub fn status_bar_on(&self) -> bool {
+        self.enabled && self.status_bar
     }
 }
 

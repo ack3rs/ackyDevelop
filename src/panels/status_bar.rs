@@ -27,6 +27,10 @@ pub enum Click {
     ReadOnly,
     /// Open or close the Activity window.
     Activity,
+    /// The open pull requests: the Pull Requests panel, or GitHub (#92).
+    PullRequests,
+    /// The open issues, on GitHub (#92).
+    Issues,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +45,8 @@ pub struct Item {
     pub icon: Option<(&'static str, Color32)>,
     /// At the bar's left end, not with the others on the right.
     pub left: bool,
+    /// A thin line before it, parting it from the items before.
+    pub divider: bool,
 }
 
 impl Item {
@@ -53,6 +59,7 @@ impl Item {
             colour: None,
             icon: None,
             left: false,
+            divider: false,
         }
     }
 
@@ -167,6 +174,76 @@ pub fn marker_items(counts: [usize; 3]) -> Vec<Item> {
     .collect()
 }
 
+/// The open project's pull requests and issues on GitHub (#92), after the
+/// markers at the left end: icon and count, as on the Welcome screen's
+/// badges. A zero stays, dim, so the bar doesn't shift. A click opens the
+/// Pull Requests panel (`panel`), or else the repository's page on GitHub.
+pub fn github_items(open: &crate::github::counts::Open, panel: bool) -> Vec<Item> {
+    use crate::project_stats::gh_count_text;
+    let c = theme::c();
+    let mut out = Vec::new();
+    let plural = |n: usize, one: &str, many: &str| {
+        if n == 1 {
+            one.to_owned()
+        } else {
+            many.to_owned()
+        }
+    };
+    if let Some(n) = open.prs {
+        let what = plural(n, "pull request", "pull requests");
+        let (click, then) = if panel {
+            (
+                Some(Click::PullRequests),
+                "Click for the Pull Requests panel",
+            )
+        } else if open.url("pulls").is_some() {
+            (Some(Click::PullRequests), "Click to see them on GitHub")
+        } else {
+            (None, "")
+        };
+        out.push(Item {
+            icon: Some((
+                icon::GIT_PULL_REQUEST,
+                if n == 0 { c.text_dim } else { c.green },
+            )),
+            colour: (n > 0).then_some(c.text),
+            left: true,
+            click,
+            ..Item::plain(
+                gh_count_text(n),
+                format!("{} open {what} on GitHub\n{then}", gh_count_text(n))
+                    .trim_end()
+                    .to_owned(),
+            )
+        });
+    }
+    if let Some(n) = open.issues {
+        let what = plural(n, "issue", "issues");
+        let click = open.url("issues").is_some().then_some(Click::Issues);
+        let then = if click.is_some() {
+            "Click to see them on GitHub"
+        } else {
+            ""
+        };
+        out.push(Item {
+            icon: Some((icon::CIRCLE_DASHED, c.text_dim)),
+            colour: (n > 0).then_some(c.text),
+            left: true,
+            click,
+            ..Item::plain(
+                gh_count_text(n),
+                format!("{} open {what} on GitHub\n{then}", gh_count_text(n))
+                    .trim_end()
+                    .to_owned(),
+            )
+        });
+    }
+    if let Some(first) = out.first_mut() {
+        first.divider = true;
+    }
+    out
+}
+
 /// The Activity window's icon, at the far right: dim when all is quiet,
 /// orange or red when something worth a look was logged unseen.
 pub fn activity_item(open: bool) -> Item {
@@ -252,6 +329,11 @@ pub fn show(ui: &mut Ui, items: &[Item]) -> Option<(Click, Rect)> {
         // icons down the left.
         ui.add_space(theme::TOOL_STRIP_WIDTH);
         for item in items.iter().filter(|i| i.left) {
+            if item.divider {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 14.0), Sense::hover());
+                ui.painter().rect_filled(rect, 0.0, theme::c().hairline);
+                ui.add_space(8.0);
+            }
             draw(ui, item, &mut clicked);
             ui.add_space(8.0);
         }
@@ -357,4 +439,76 @@ pub fn indent_menu(
         *open = false;
     }
     choice
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::github::counts::Open;
+
+    fn open(prs: Option<usize>, issues: Option<usize>, repo: Option<&str>) -> Open {
+        Open {
+            prs,
+            issues,
+            repo: repo.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn github_counts_sit_at_the_left_after_a_divider() {
+        let items = github_items(&open(Some(3), Some(12), Some("a/b")), true);
+        let texts: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(texts, ["3", "12"]);
+        assert!(items.iter().all(|i| i.left));
+        assert!(items[0].divider && !items[1].divider);
+        assert_eq!(items[0].click, Some(Click::PullRequests));
+        assert_eq!(items[1].click, Some(Click::Issues));
+        assert_eq!(
+            items[0].tip,
+            "3 open pull requests on GitHub\nClick for the Pull Requests panel"
+        );
+        assert_eq!(
+            items[1].tip,
+            "12 open issues on GitHub\nClick to see them on GitHub"
+        );
+    }
+
+    #[test]
+    fn zero_stays_dim_and_a_full_list_is_100_plus() {
+        let c = theme::c();
+        let items = github_items(&open(Some(0), Some(100), None), true);
+        assert_eq!(items[0].text, "0");
+        assert_eq!(items[0].colour, None);
+        assert_eq!(items[0].icon.map(|i| i.1), Some(c.text_dim));
+        assert_eq!(
+            items[0].tip,
+            "0 open pull requests on GitHub\nClick for the Pull Requests panel"
+        );
+        assert_eq!(items[1].text, "100+");
+        assert_eq!(items[1].colour, Some(c.text));
+    }
+
+    #[test]
+    fn clicks_need_somewhere_to_go() {
+        // Panel off and no repository name: nothing to open.
+        let items = github_items(&open(Some(1), Some(1), None), false);
+        assert_eq!(items[0].click, None);
+        assert_eq!(items[1].click, None);
+        assert_eq!(items[0].tip, "1 open pull request on GitHub");
+        // Panel off, name known: the repository's pages.
+        let items = github_items(&open(Some(1), Some(1), Some("a/b")), false);
+        assert_eq!(items[0].click, Some(Click::PullRequests));
+        assert_eq!(
+            items[0].tip,
+            "1 open pull request on GitHub\nClick to see them on GitHub"
+        );
+    }
+
+    #[test]
+    fn a_missing_count_is_left_out() {
+        let items = github_items(&open(Some(2), None, Some("a/b")), true);
+        assert_eq!(items.len(), 1);
+        assert!(items[0].divider);
+        assert!(github_items(&open(None, None, None), true).is_empty());
+    }
 }

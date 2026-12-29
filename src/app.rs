@@ -316,6 +316,8 @@ pub struct Workspace {
     pub commit: crate::panels::commit::CommitPanel,
     /// The Pull Requests panel (GitHub).
     pub pull_requests: crate::panels::pull_requests::PullRequests,
+    /// Open pull requests and issues for the status bar (#92).
+    pub github_counts: crate::github::counts::Counts,
     /// Notifications in the corner (#15), each also in the Activity log.
     pub notices: crate::panels::notices::Notices,
     /// The code suggestion error last said in Activity, so it's said once.
