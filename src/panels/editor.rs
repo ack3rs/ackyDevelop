@@ -1959,7 +1959,7 @@ fn text_area(ui: &mut Ui, doc: &mut Doc, settings: &Settings) -> view::Output {
         indent: doc_indent,
         ..
     } = doc;
-    let mut suggestions = settings.suggestions.clone();
+    let mut suggestions = settings.suggestions_config();
     // Never for .env files, keys, credentials or our own settings, and
     // never for anything highlighted as an env file (Ackers: "NEVER send
     // a .env file").
@@ -1969,6 +1969,12 @@ fn text_area(ui: &mut Ui, doc: &mut Doc, settings: &Settings) -> view::Output {
     view_state.inline.configure(&suggestions);
     if view_state.prompts != settings.ai.prompts {
         view_state.prompts = settings.ai.prompts.clone();
+    }
+    if view_state.ai_setup.profiles != settings.ai_profiles
+        || view_state.ai_setup.default != settings.ai.profile
+        || view_state.ai_setup.base != settings.suggestions
+    {
+        view_state.ai_setup = settings.ai_setup();
     }
     view_state.line_height = settings.editor.line_height;
     view_state.nesting_guides = settings.editor.nesting_guides;

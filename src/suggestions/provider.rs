@@ -4,7 +4,7 @@ use super::{Request, SYSTEM_PROMPT, anthropic, chat, clean, fim, google, server,
 use crate::settings::{Local, ProviderKind, Remote, Server, Suggestions};
 use serde_json::Value;
 
-const NO_PROVIDER: &str = "Choose a provider in Settings › Code Suggestions";
+const NO_PROVIDER: &str = "Choose a profile in Settings › Code Suggestions";
 
 /// The chosen provider, with its own settings.
 pub enum Provider {
@@ -121,9 +121,18 @@ impl Provider {
     ) -> Result<String, String> {
         match self.kind() {
             None => return Err(self.not_ready()),
+            Some(ProviderKind::Local) => {
+                if let Self::Local(local) = self
+                    && !crate::ai_profiles::local_can_chat(local)
+                {
+                    return Err(
+                        "This model only completes code: choose one that follows prompts".into(),
+                    );
+                }
+            }
             Some(kind) if !kind.can_chat() => {
                 return Err(format!(
-                    "AI Prompts need a chat provider: Code Suggestions is set to {}",
+                    "{} only completes code: choose a profile that follows prompts",
                     kind.title()
                 ));
             }
@@ -139,6 +148,14 @@ impl Provider {
             }
             Self::Google(remote) => google::chat(client, remote, system, user, 8192, limit).await,
             Self::Apple => chat::chat(client, &super::apple::remote()?, system, user, limit).await,
+            Self::Local(local) => super::local::chat_engine()
+                .chat(super::local::ChatJob {
+                    model: local_model(local)?,
+                    system: system.to_owned(),
+                    user: user.to_string(),
+                })
+                .await
+                .map_err(|_| "The local model stopped".to_owned())?,
             _ => Err(self.not_ready()),
         }
     }
@@ -229,7 +246,7 @@ pub(crate) fn local_job(local: &Local, r: &Request) -> Result<super::local::Job,
 
 /// The GGUF file On this Mac runs: a downloaded model, or your own.
 fn local_model(local: &Local) -> Result<std::path::PathBuf, String> {
-    const WHERE: &str = "in Settings › Code Suggestions";
+    const WHERE: &str = "in Settings › AI Profiles";
     if local.model == "custom" {
         let path = std::path::PathBuf::from(local.custom_path.trim());
         return if path.is_file() {

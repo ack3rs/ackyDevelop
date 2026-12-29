@@ -59,6 +59,8 @@ brew install --cask ack3rs/tap/ackydevelop
 
 **AI prompts**: your own prompts in the editor's right-click AI menu, each saying what code it's sent and whether the answer is shown, replaces the code, goes below it or is copied. `.env` files and keys are never sent.
 
+**AI profiles**: set up your models once in Settings › AI Profiles, on this Mac or in the cloud, then choose one for code suggestions and one for each prompt. A small Qwen2.5-Coder Instruct model can answer simple prompts on this Mac while a bigger cloud model takes the hard ones.
+
 ![Right-click › AI listing AI Comments, Explain, Find Bugs and Tidy Selection](docs/screenshots/ai-menu.png)
 
 **Several windows**: a project in each, all in one app with one Dock icon; switch between them from the Window menu.

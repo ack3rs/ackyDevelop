@@ -89,6 +89,7 @@ const PAGES: &[&str] = &[
     "Editor",
     "Terminal",
     "Go, HTML & HTMX",
+    "AI Profiles",
     "Code Suggestions",
     "AI Prompts",
     "MCP Server",
@@ -355,45 +356,98 @@ answer = "replace"
         .unwrap();
 }
 
+/// Settings › AI Profiles with a profile of each kind (no real keys).
+const PROFILES: &str = r#"
+[suggestions]
+enabled = true
+profile = "qwen-fast"
+
+[ai]
+profile = "qwen-instruct"
+
+[[ai_profiles]]
+id = "qwen-fast"
+name = "Qwen Fast"
+kind = "local"
+local = { model = "qwen2.5-coder-0.5b" }
+
+[[ai_profiles]]
+id = "qwen-instruct"
+name = "Qwen Instruct"
+kind = "local"
+local = { model = "qwen2.5-coder-1.5b-instruct" }
+
+[[ai_profiles]]
+id = "ollama"
+name = "Ollama"
+kind = "chat"
+endpoint = "http://localhost:11434/v1"
+model = "qwen2.5-coder:7b"
+
+[[ai_profiles]]
+id = "grok"
+name = "Grok"
+kind = "chat"
+endpoint = "https://api.x.ai/v1"
+api_key = "gallery-key"
+model = "grok-4.7"
+cloud_ok = true
+
+[[ai_profiles]]
+id = "claude"
+name = "Claude"
+kind = "anthropic"
+api_key = "gallery-key"
+model = "claude-sonnet-5-5"
+cloud_ok = true
+"#;
+
+#[test]
+#[ignore = "makes pictures: run `make gallery`"]
+fn ai_profiles() {
+    let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/gallery");
+    std::fs::create_dir_all(&to).unwrap();
+    let mut editor = Editor::start_with("profiles", FILES, true, PROFILES, |_| {});
+    editor.run("app.settings");
+    editor.click("AI Profiles");
+    editor.wait_for("the list", |s| s.has_button("Qwen Instruct"));
+    editor.click("Qwen Instruct");
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    editor
+        .picture(&to.join("settings-ai-profiles-local.png"))
+        .unwrap();
+    editor.click("Grok");
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    editor
+        .picture(&to.join("settings-ai-profiles-cloud.png"))
+        .unwrap();
+}
+
 #[test]
 #[ignore = "makes pictures: run `make gallery`"]
 fn code_suggestions() {
     let to = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("dist/gallery");
     std::fs::create_dir_all(&to).unwrap();
-    for (name, settings) in [
-        (
-            "local",
-            "[suggestions]\nenabled = true\nprovider = \"local\"\n",
-        ),
-        (
-            "anthropic",
-            "[suggestions]\nenabled = true\nprovider = \"anthropic\"\ncloud_ok = true\ndelay_ms = 650\n",
-        ),
-        (
-            "server",
-            "[suggestions]\nenabled = true\nprovider = \"chat\"\nendpoint = \"http://localhost:11434/v1\"\ndelay_ms = 200\n",
-        ),
-    ] {
-        let mut editor = Editor::start_with("suggest", FILES, true, settings, |_| {});
-        editor.run("app.settings");
-        editor.click("Code Suggestions");
-        std::thread::sleep(std::time::Duration::from_millis(800));
-        editor
-            .picture(&to.join(format!("settings-suggestions-{name}.png")))
-            .unwrap();
-        if name == "local" {
-            editor.click("Provider");
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            editor
-                .picture(&to.join("settings-suggestions-picker.png"))
-                .unwrap();
-            editor.click("Anthropic");
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            editor
-                .picture(&to.join("settings-suggestions-confirm.png"))
-                .unwrap();
-        }
-    }
+    let mut editor = Editor::start_with("suggest", FILES, true, PROFILES, |_| {});
+    editor.run("app.settings");
+    editor.click("Code Suggestions");
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    editor
+        .picture(&to.join("settings-suggestions-local.png"))
+        .unwrap();
+    editor.click("Profile");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    editor
+        .picture(&to.join("settings-suggestions-picker.png"))
+        .unwrap();
+    editor.press("Escape");
+    editor.click("AI Prompts");
+    editor.wait_for("the page", |s| s.says("DEFAULT PROFILE"));
+    editor.click("Default profile");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    editor
+        .picture(&to.join("settings-ai-prompts-profiles.png"))
+        .unwrap();
 }
 
 /// The branch popup, with recent branches, folders and a remote.

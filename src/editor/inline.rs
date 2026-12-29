@@ -34,10 +34,6 @@ impl State {
         }
     }
     /// The settings in use (off for files never sent).
-    pub fn config(&self) -> &Suggestions {
-        &self.config
-    }
-
     /// Count `n` for the model that made the suggestion on show.
     fn tally(&mut self, n: Acceptance) {
         if let Some(model) = &self.shown_from {

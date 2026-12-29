@@ -1,11 +1,9 @@
 //! Settings › Code Suggestions: one provider at a time (#20). The picker
 //! splits Local from Cloud; each provider has its own group; the first
 //! switch to a cloud provider asks once.
-use super::{
-    Control, Group, ModelPicker, Pane, Row, acceptance_text, check, row, text_field, usage_text,
-};
+use super::{Group, ModelPicker, Pane, Row, acceptance_text, check, row, usage_text};
 use crate::settings::{
-    Acceptance, ProviderKind, Remote, Server, ServerKind, SuggestionAcceptance, SuggestionUsage,
+    Acceptance, ProviderKind, Server, ServerKind, SuggestionAcceptance, SuggestionUsage,
     Suggestions,
 };
 use crate::suggestions::apple;
@@ -20,10 +18,25 @@ use std::sync::mpsc::Receiver;
 pub(in crate::panels) struct State {
     pub(super) models: ModelPicker,
     /// A provider clicked in the picker, applied once the page is drawn.
-    picked: Option<ProviderKind>,
+    pub(super) picked: Option<ProviderKind>,
     /// A cloud provider waiting for an answer to "Send your code to …?".
-    confirm: Option<ProviderKind>,
+    pub(super) confirm: Option<ProviderKind>,
+    /// "Set up profiles…" was clicked in a search result's Profile field.
+    pub(super) set_up_profiles: bool,
+    /// Agreeing to send code covers one kind only: AI Profiles, where a
+    /// profile's kind can change.
+    pub(super) consent_per_kind: bool,
     server: ServerState,
+}
+
+impl State {
+    /// For AI Profiles: agreeing to send covers one kind only.
+    pub(in crate::panels) fn per_kind() -> Self {
+        Self {
+            consent_per_kind: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// What Ollama or LM Studio said, for the server it was asked of.
@@ -34,173 +47,64 @@ struct ServerState {
     found: Option<Result<Found, String>>,
 }
 
-/// The groups on the page, for the provider in use.
+/// The groups on the page, for search: the profile in use, how often
+/// its suggestions are taken, and when to ask. A profile's own settings
+/// are on Settings › AI Profiles.
 pub(super) fn groups<'a>(
     s: &'a mut Suggestions,
-    usage: &'a mut SuggestionUsage,
+    profiles: &'a [crate::ai_profiles::Profile],
     acceptance: &'a mut SuggestionAcceptance,
     st: &'a mut State,
 ) -> Vec<Group<'a>> {
-    let kind = s.provider();
-    let label = s.model_label();
-    let sends = s.sends_to();
-    let chat_query = query(s, ProviderKind::Chat);
-    let fim_query = query(s, ProviderKind::Fim);
-    let anthropic_query = query(s, ProviderKind::Anthropic);
-    let google_query = query(s, ProviderKind::Google);
-    // What On this Mac still needs, or None when it can run.
-    let local_status = s.missing().map(|m| {
-        m.trim_end_matches(" in Settings › Code Suggestions")
-            .to_owned()
-    });
+    let label = profiles
+        .iter()
+        .find(|p| !s.profile.is_empty() && p.id == s.profile)
+        .and_then(|p| p.config(s).model_label());
     let Suggestions {
         enabled,
         automatic,
-        endpoint,
-        api_key,
-        model,
         delay_ms,
         trigger_shortcut,
         lines_before,
         lines_after,
-        fim,
-        anthropic,
-        google,
-        local,
+        profile,
         ..
     } = s;
-    let State { models, picked, .. } = st;
-    let mut out = vec![Group {
-        pane: Pane::Suggestions,
-        title: Some("Inline code suggestions"),
-        rows: vec![
-            check("Enable suggestions", "Tab accepts; Esc dismisses", enabled),
-            row(
-                "Provider",
-                "Local providers keep your code on this Mac; cloud ones send it as you type",
-                move |ui: &mut Ui| picker(ui, kind, picked),
-            ),
-        ],
-    }];
-    let banner = |rows: &mut Vec<Row<'a>>| {
-        if let Some(host) = &sends {
-            rows.push(Row {
-                label: "Sends code to",
-                help: "",
-                control: Control::Banner(format!("Code you edit is sent to {host}")),
-            });
-        }
-    };
-    let mut rows = Vec::new();
-    let title = match kind {
-        None => None,
-        Some(ProviderKind::Chat) => {
-            banner(&mut rows);
-            rows.push(row(
-                "Endpoint",
-                ENDPOINT_HELP,
-                text_field(endpoint, "https://api.x.ai/v1"),
-            ));
-            rows.push(key_row(api_key));
-            rows.push(model_row(models, chat_query, model, "Choose a model"));
-            rows.push(tokens_row(usage));
-            Some("OpenAI-compatible")
-        }
-        Some(ProviderKind::Fim) => {
-            banner(&mut rows);
-            let Remote {
-                endpoint,
-                api_key,
-                model,
-                template,
-            } = fim;
-            rows.push(row(
-                "Endpoint",
-                "Base URL including /v1, or the full …/completions URL (Codestral: …/v1/fim/completions)",
-                text_field(endpoint, "https://codestral.mistral.ai/v1/fim/completions"),
-            ));
-            rows.push(key_row(api_key));
-            rows.push(model_row(models, fim_query, model, "Choose a model"));
-            rows.push(row(
-                "Template",
-                "How the code around the caret is laid out for the model",
-                move |ui: &mut Ui| template_picker(ui, template),
-            ));
-            rows.push(tokens_row(usage));
-            Some("FIM endpoint")
-        }
-        Some(ProviderKind::Anthropic) => {
-            banner(&mut rows);
-            rows.push(key_row(&mut anthropic.api_key));
-            rows.push(model_row(
-                models,
-                anthropic_query,
-                &mut anthropic.model,
-                crate::suggestions::anthropic::DEFAULT_MODEL,
-            ));
-            rows.push(tokens_row(usage));
-            Some("Anthropic")
-        }
-        Some(ProviderKind::Google) => {
-            banner(&mut rows);
-            rows.push(key_row(&mut google.api_key));
-            rows.push(model_row(
-                models,
-                google_query,
-                &mut google.model,
-                "Choose a model",
-            ));
-            rows.push(tokens_row(usage));
-            Some("Google")
-        }
-        Some(ProviderKind::Local) => {
-            rows.push(row(
-                "Model",
-                "Runs here on the GPU, with no account and no network. Downloaded from \
-                 Hugging Face only when you click, and checked against its SHA-256",
-                move |ui: &mut Ui| local_models(ui, local),
-            ));
-            rows.push(row(
-                "Status",
-                "Loads when a suggestion is first asked for, and unloads after five idle minutes",
-                move |ui: &mut Ui| {
-                    let c = theme::c();
-                    match &local_status {
-                        None => ui.label(RichText::new("● Ready · runs on Metal").color(c.green)),
-                        Some(need) => ui.label(RichText::new(format!("● {need}")).color(c.orange)),
-                    };
-                },
-            ));
-            rows.push(row("Storage", "", |ui: &mut Ui| storage(ui)));
-            Some("Model on this Mac")
-        }
-        Some(ProviderKind::Apple) => {
-            rows.push(row("Status", APPLE_HELP, |ui: &mut Ui| apple_status(ui)));
-            Some("Apple Intelligence")
-        }
-    };
+    let set_up = &mut st.set_up_profiles;
+    let mut rows = vec![
+        check("Enable suggestions", "Tab accepts; Esc dismisses", enabled),
+        row(
+            "Profile",
+            "The AI profile suggestions use. Set up in AI Profiles",
+            move |ui: &mut Ui| {
+                if super::ai_profiles::profile_field(ui, "Profile", profiles, profile, None, false)
+                {
+                    *set_up = true;
+                }
+            },
+        ),
+    ];
     if let Some(label) = label {
         rows.push(acceptance_row(acceptance, label));
     }
-    if let Some(title) = title {
-        out.push(Group {
+    vec![
+        Group {
             pane: Pane::Suggestions,
-            title: Some(title),
+            title: Some("Inline code suggestions"),
             rows,
-        });
-    }
-    out.push(Group {
-        pane: Pane::Suggestions,
-        title: Some("When to ask"),
-        rows: when_to_ask(
-            automatic,
-            delay_ms,
-            trigger_shortcut,
-            lines_before,
-            lines_after,
-        ),
-    });
-    out
+        },
+        Group {
+            pane: Pane::Suggestions,
+            title: Some("When to ask"),
+            rows: when_to_ask(
+                automatic,
+                delay_ms,
+                trigger_shortcut,
+                lines_before,
+                lines_after,
+            ),
+        },
+    ]
 }
 
 /// Settings holding just one provider's part, to list its models.
@@ -214,33 +118,6 @@ fn query(s: &Suggestions, kind: ProviderKind) -> Suggestions {
         google: s.google.clone(),
         ..Default::default()
     }
-}
-
-fn key_row(key: &mut String) -> Row<'_> {
-    row(
-        "API key",
-        "Kept only in your own settings.toml, never in the project",
-        move |ui: &mut Ui| {
-            ui.add(
-                egui::TextEdit::singleline(key)
-                    .password(true)
-                    .desired_width(220.),
-            );
-        },
-    )
-}
-
-fn model_row<'a>(
-    models: &'a mut ModelPicker,
-    query: Suggestions,
-    model: &'a mut String,
-    empty: &'static str,
-) -> Row<'a> {
-    row(
-        "Model",
-        "Best option favours code and fast text models",
-        move |ui: &mut Ui| models.show(ui, query, model, empty),
-    )
 }
 
 /// The model in use's acceptance, for search (#35).
@@ -259,24 +136,6 @@ fn acceptance_row(acceptance: &mut SuggestionAcceptance, model: String) -> Row<'
                 .clicked()
             {
                 acceptance.reset();
-            }
-        },
-    )
-}
-
-fn tokens_row(usage: &mut SuggestionUsage) -> Row<'_> {
-    row(
-        "Tokens used",
-        "As your provider reported them, including answers that came too late to show",
-        move |ui: &mut Ui| {
-            ui.label(widgets::dim(usage_text(usage)));
-            widgets::plain(ui);
-            if ui
-                .small_button("Reset")
-                .on_hover_text("Start counting again from zero")
-                .clicked()
-            {
-                usage.reset();
             }
         },
     )
@@ -331,82 +190,6 @@ fn when_to_ask<'a>(
     ]
 }
 
-/// The provider field: a dot (green local, orange cloud) and its name;
-/// clicked, the list grouped Local then Cloud.
-fn picker(ui: &mut Ui, kind: Option<ProviderKind>, picked: &mut Option<ProviderKind>) {
-    let c = theme::c();
-    let dot = |k: Option<ProviderKind>| match k {
-        Some(k) if k.is_cloud() => c.orange,
-        Some(_) => c.green,
-        None => c.text_dim,
-    };
-    let title = kind.map_or(NO_PROVIDER, ProviderKind::title);
-    let text = egui::text::LayoutJob::default();
-    let mut job = text;
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    job.append("● ", 0.0, egui::TextFormat::simple(font.clone(), dot(kind)));
-    job.append(title, 0.0, egui::TextFormat::simple(font.clone(), c.text));
-    job.append(
-        &format!("   {}", icon::CARET_DOWN),
-        0.0,
-        egui::TextFormat::simple(font, c.text_dim),
-    );
-    let button = ui.add(egui::Button::new(job).min_size(vec2(260.0, 0.0)));
-    button.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, "Provider");
-        info.current_text_value = Some(title.to_owned());
-        info
-    });
-    egui::Popup::menu(&button).show(|ui| {
-        ui.set_min_width(320.0);
-        let heading = |ui: &mut Ui, text: &str, colour| {
-            ui.label(RichText::new(text).small().color(colour));
-        };
-        heading(ui, "LOCAL · STAYS ON THIS MAC", c.green);
-        for k in [ProviderKind::Local, ProviderKind::Apple] {
-            option(ui, k, kind, picked);
-        }
-        ui.separator();
-        heading(ui, "CLOUD · SENDS YOUR CODE", c.orange);
-        for k in [
-            ProviderKind::Chat,
-            ProviderKind::Fim,
-            ProviderKind::Anthropic,
-            ProviderKind::Google,
-        ] {
-            option(ui, k, kind, picked);
-        }
-    });
-}
-
-fn option(
-    ui: &mut Ui,
-    k: ProviderKind,
-    current: Option<ProviderKind>,
-    picked: &mut Option<ProviderKind>,
-) {
-    let about = match k {
-        ProviderKind::Local => "A small coding model, downloaded once",
-        ProviderKind::Apple => &apple_about(),
-        ProviderKind::Chat => CHAT_ABOUT,
-        ProviderKind::Fim => "Fill-in-the-middle: Codestral, DeepSeek, llama-server",
-        ProviderKind::Anthropic => "Claude models",
-        ProviderKind::Google => "Gemini models",
-    };
-    let enabled = k != ProviderKind::Apple || apple::status().is_none();
-    let response = ui
-        .add_enabled(
-            enabled,
-            egui::Button::selectable(Some(k) == current, k.title()),
-        )
-        .on_hover_text(about);
-    ui.label(theme::help(about));
-    if response.clicked() {
-        *picked = Some(k);
-        ui.close();
-    }
-}
-
 fn template_picker(ui: &mut Ui, template: &mut String) {
     use crate::suggestions::fim::Template;
     let shown = Template::named(template).map_or("From the model name", |t| t.name());
@@ -418,108 +201,6 @@ fn template_picker(ui: &mut Ui, template: &mut String) {
                 ui.selectable_value(template, t.name().to_owned(), t.name());
             }
         });
-}
-
-/// The models On this Mac can run, each with its download.
-fn local_models(ui: &mut Ui, local: &mut crate::settings::Local) {
-    use crate::suggestions::catalog;
-    let c = theme::c();
-    ui.vertical(|ui| {
-        for p in &catalog::CATALOG {
-            ui.horizontal(|ui| {
-                let label = format!("{} · {}", p.tier, p.title);
-                if ui.radio(local.model == p.id, label).clicked() {
-                    local.model = p.id.to_owned();
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let going = catalog::progress(p.id);
-                    if catalog::is_installed(p) {
-                        if ui.small_button("Remove").clicked() {
-                            let _ = catalog::remove(p);
-                            catalog::forget(p.id);
-                        }
-                        ui.label(
-                            RichText::new(format!("{} Downloaded", icon::CHECK)).color(c.green),
-                        );
-                    } else if let Some(d) = going.as_ref().filter(|d| !d.finished) {
-                        if ui.small_button("Cancel").clicked() {
-                            catalog::cancel(p.id);
-                        }
-                        let share = d.done as f32 / d.total.max(1) as f32;
-                        ui.add(
-                            egui::ProgressBar::new(share)
-                                .desired_width(140.0)
-                                .text(format!("{} of {}", gigabytes(d.done), gigabytes(d.total))),
-                        );
-                    } else if ui.small_button("Download").clicked() {
-                        local.model = p.id.to_owned();
-                        catalog::start(p, ui.ctx().clone());
-                    }
-                });
-            });
-            let mut about = format!(
-                "{} · {} on disk · about {} memory · Apache 2.0",
-                p.about,
-                gigabytes(p.size),
-                gigabytes(p.memory)
-            );
-            if let Some(error) = catalog::progress(p.id).and_then(|d| d.error) {
-                about = error;
-            }
-            ui.label(theme::help(&about));
-            ui.add_space(4.0);
-        }
-        ui.horizontal(|ui| {
-            if ui
-                .radio(local.model == "custom", "Custom · a GGUF file on disk")
-                .clicked()
-            {
-                local.model = "custom".into();
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Choose File…").clicked()
-                    && let Some(file) = rfd::FileDialog::new()
-                        .add_filter("GGUF model", &["gguf"])
-                        .pick_file()
-                {
-                    local.custom_path = file.display().to_string();
-                    local.model = "custom".into();
-                }
-            });
-        });
-        let custom = if local.custom_path.is_empty() {
-            "Not checked against a known hash: use one you trust".to_owned()
-        } else {
-            format!(
-                "{} · not checked against a known hash: use one you trust",
-                local.custom_path
-            )
-        };
-        ui.label(theme::help(&custom));
-    });
-}
-
-/// Space the models take, and where.
-fn storage(ui: &mut Ui) {
-    use crate::suggestions::catalog;
-    let Some(dir) = catalog::dir() else { return };
-    let shown = match std::env::var_os("HOME") {
-        Some(home) => dir
-            .strip_prefix(&home)
-            .map_or(dir.display().to_string(), |rest| {
-                format!("~/{}", rest.display())
-            }),
-        None => dir.display().to_string(),
-    };
-    ui.label(widgets::dim(format!(
-        "{} in {shown}",
-        gigabytes(catalog::used_bytes())
-    )));
-    widgets::plain(ui);
-    if ui.small_button("Show in Finder").clicked() {
-        let _ = std::fs::create_dir_all(&dir);
-        crate::app::reveal(&dir);
-    }
 }
 
 // ---- The page, as designed (docs: the Code Suggestions boards, #20) ----
@@ -833,14 +514,12 @@ fn provider_text(s: &Suggestions) -> String {
 }
 
 /// The line under "Provider", for the one chosen.
-fn provider_help(kind: Option<ProviderKind>) -> &'static str {
+pub(super) fn provider_help(kind: Option<ProviderKind>) -> &'static str {
     let Some(kind) = kind else {
         return "None yet: suggestions stay off until you choose one and set it up";
     };
     match kind {
-        ProviderKind::Local => {
-            "Local: suggestions run here on the GPU, with no account and no network"
-        }
+        ProviderKind::Local => "Local: runs here on the GPU, with no account and no network",
         ProviderKind::Apple => "Local: Apple's on-device model, through macOS's fm tool",
         ProviderKind::Chat => {
             "Any OpenAI-compatible endpoint: in the cloud with your own API key, \
@@ -865,7 +544,12 @@ fn provider_about(k: ProviderKind) -> String {
 }
 
 /// The provider field (320 wide, a dot, the name, a chevron) and its list.
-fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind>) {
+pub(super) fn provider_field(
+    ui: &mut Ui,
+    s: &Suggestions,
+    picked: &mut Option<ProviderKind>,
+    label: &str,
+) {
     let c = theme::c();
     let kind = s.provider();
     let text = provider_text(s);
@@ -887,13 +571,12 @@ fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind
         egui::pos2(rect.left() + 14.0, rect.center().y),
         kind.map_or(c.text_dim, |k| dot_for(s, k)),
     );
-    ui.painter().text(
-        egui::pos2(rect.left() + 26.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        &text,
-        text_font(0.0),
-        c.text,
-    );
+    // Cut with "…" before the caret: a model's name can be long.
+    let mut words = LayoutJob::simple_singleline(text.clone(), text_font(0.0), c.text);
+    words.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 26.0 - 34.0);
+    let words = ui.painter().layout_job(words);
+    let at = egui::pos2(rect.left() + 26.0, rect.center().y - words.size().y / 2.0);
+    ui.painter().galley(at, words, c.text);
     ui.painter().text(
         egui::pos2(rect.right() - 14.0, rect.center().y),
         egui::Align2::RIGHT_CENTER,
@@ -902,7 +585,7 @@ fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind
         c.text_dim,
     );
     response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, "Provider");
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, label);
         info.current_text_value = Some(text.clone());
         info
     });
@@ -995,7 +678,7 @@ fn choice(
 /// "Code you edit is sent to api.anthropic.com".
 /// Where code goes. Until you agree, it says where it would go, with
 /// Allow: true when that was clicked.
-fn banner(ui: &mut Ui, host: &str, agreed: bool) -> bool {
+pub(super) fn banner(ui: &mut Ui, host: &str, agreed: bool) -> bool {
     let c = theme::c();
     let mut allow = false;
     ui.add_space(12.0);
@@ -1066,21 +749,17 @@ fn list_row(ui: &mut Ui, height: f32, selected: bool, label: &str) -> (egui::Res
 /// The page when not searching.
 pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::settings::Settings) {
     let c = theme::c();
-    let s = &mut settings.suggestions;
-    let usage = &mut settings.suggestion_usage;
-    let acceptance = &mut settings.suggestion_acceptance;
-    let st = &mut state.suggest;
-    let highlight = &mut state.highlight;
-    let kind = s.provider();
+    let mut config = settings.suggestions_config();
+    let kind = config.provider();
 
     ui.set_max_width(ui.available_width().min(900.0));
     ui.add(
         egui::Label::new(job(&[
-            ("Choose one provider. ", 0.0, c.text_dim),
+            ("Suggestions use one of your AI Profiles. ", 0.0, c.text_dim),
             ("Local", 0.0, c.green),
             (" ones keep your code on this Mac; ", 0.0, c.text_dim),
             ("cloud", 0.0, c.orange),
-            (" ones send it to them as you type.", 0.0, c.text_dim),
+            (" ones send it as you type.", 0.0, c.text_dim),
         ]))
         .wrap()
         .selectable(false),
@@ -1099,54 +778,78 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
     );
     ui.add_space(18.0);
 
+    let mut chosen = settings.suggestions.profile.clone();
+    let mut set_up = false;
     card(ui, false, |ui| {
-        let mut rows = Rows::new(highlight);
+        let mut rows = Rows::new(&mut state.highlight);
         rows.row(
             ui,
             "Enable suggestions",
             help_rich("Tab accepts; Esc dismisses"),
             40.0,
             |ui| {
-                toggle(ui, &mut s.enabled, "Enable suggestions");
+                toggle(ui, &mut settings.suggestions.enabled, "Enable suggestions");
             },
         );
-        let shown = s.clone();
-        rows.row(
-            ui,
-            "Provider",
-            help_rich(provider_help(kind)),
-            320.0,
-            |ui| {
-                provider_field(ui, &shown, &mut st.picked);
-            },
+        let profiles = &settings.ai_profiles;
+        let mut help = LayoutJob::default();
+        help.append(
+            "Set up in ",
+            0.0,
+            egui::TextFormat::simple(text_font(HELP_SIZE), c.text_dim),
         );
+        help.append(
+            "AI Profiles",
+            0.0,
+            egui::TextFormat::simple(text_font(HELP_SIZE), c.accent),
+        );
+        rows.row(ui, "Profile", help, 320.0, |ui| {
+            set_up = super::ai_profiles::profile_field(
+                ui,
+                "Profile",
+                profiles,
+                &mut chosen,
+                None,
+                false,
+            );
+        });
     });
-    if let Some(host) = s.sends_to()
-        && banner(ui, &host, s.cloud_agreed())
+    if set_up || state.suggest.set_up_profiles {
+        state.suggest.set_up_profiles = false;
+        state.show_pane(Pane::AiProfiles);
+    }
+    if chosen != settings.suggestions.profile {
+        use super::ai_profiles::delay_for;
+        let s = &mut settings.suggestions;
+        if s.delay_ms == delay_for(settings.ai_profiles.iter().find(|p| p.id == s.profile)) {
+            s.delay_ms = delay_for(settings.ai_profiles.iter().find(|p| p.id == chosen));
+        }
+        s.profile = chosen;
+        config = settings.suggestions_config();
+    }
+    let kind = config.provider().or(kind);
+    if let Some(host) = config.sends_to()
+        && banner(ui, &host, config.cloud_agreed())
         && let Some(k) = kind
     {
-        st.confirm = Some(k);
+        state.suggest.confirm = Some(k);
     }
-
-    match kind {
-        None => {}
-        Some(ProviderKind::Local) => local_section(ui, s, highlight),
-        Some(ProviderKind::Apple) => {
-            caption(ui, "APPLE INTELLIGENCE");
-            card(ui, false, |ui| {
-                Rows::new(highlight).row(ui, "Status", help_rich(APPLE_HELP), 200.0, apple_status);
-            });
-        }
-        Some(cloud) => cloud_section(ui, cloud, s, usage, st, highlight),
+    after(ui.ctx(), &mut state.suggest, &mut config);
+    let id = settings.suggestions.profile.clone();
+    if let Some(p) = settings.ai_profiles.iter_mut().find(|p| p.id == id) {
+        p.take(&config);
     }
-    let label = s.model_label();
+    let s = &mut settings.suggestions;
+    let acceptance = &mut settings.suggestion_acceptance;
+    let highlight = &mut state.highlight;
+    let label = config.model_label();
     if label.is_some() || !acceptance.models.is_empty() {
         acceptance_section(ui, acceptance, label.as_deref(), highlight);
     }
 
     caption(ui, "WHEN TO ASK");
     let delay_help = match kind {
-        Some(ProviderKind::Chat) if s.endpoint_on_this_mac() => {
+        Some(ProviderKind::Chat) if config.endpoint_on_this_mac() => {
             "Pause after typing before asking. 200 ms suits a model on this Mac"
         }
         Some(k) if k.is_cloud() => {
@@ -1285,13 +988,12 @@ fn acceptance_section(
     });
 }
 
-fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highlight>) {
+pub(super) fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highlight>) {
     use crate::suggestions::catalog;
     let c = theme::c();
-    let status = s.missing().map(|m| {
-        m.trim_end_matches(" in Settings › Code Suggestions")
-            .to_owned()
-    });
+    let status = s
+        .missing()
+        .map(|m| m.trim_end_matches(" in Settings › AI Profiles").to_owned());
     let local = &mut s.local;
     caption(ui, "MODEL ON THIS MAC");
     card(ui, true, |ui| {
@@ -1351,10 +1053,16 @@ fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highli
                     .layout(Layout::top_down(Align::Min)),
             );
             w.spacing_mut().item_spacing.y = 6.0;
+            let (tag, tag_colour) = if p.follows_prompts {
+                ("   FOLLOWS PROMPTS", c.accent)
+            } else {
+                ("   COMPLETES CODE", c.green)
+            };
             w.add(
                 egui::Label::new(job(&[
                     (p.tier, LABEL_SIZE, c.text),
                     (&format!(" · {}", p.title), LABEL_SIZE, c.text_dim),
+                    (tag, HELP_SIZE - 1.0, tag_colour),
                 ]))
                 .selectable(false)
                 .truncate(),
@@ -1644,7 +1352,7 @@ fn server_models(ui: &mut Ui, s: &mut Suggestions, st: &mut State) {
     }
 }
 
-fn cloud_section(
+pub(super) fn cloud_section(
     ui: &mut Ui,
     kind: ProviderKind,
     s: &mut Suggestions,
@@ -1809,10 +1517,14 @@ pub(super) fn after(ctx: &egui::Context, st: &mut State, s: &mut Suggestions) {
     if let Some(k) = st.picked.take()
         && Some(k) != s.provider()
     {
+        let agreed = s.cloud_agreed() && !st.consent_per_kind;
         // OpenAI-compatible has no address yet: it asks from its banner.
-        if k.is_cloud() && k != ProviderKind::Chat && !s.cloud_agreed() {
+        if k.is_cloud() && k != ProviderKind::Chat && !agreed {
             st.confirm = Some(k);
         } else {
+            if st.consent_per_kind {
+                s.cloud_ok = false;
+            }
             s.choose(k);
         }
     }
@@ -1841,7 +1553,7 @@ pub(super) fn after(ctx: &egui::Context, st: &mut State, s: &mut Suggestions) {
         dialog::text(
             ui,
             format!(
-                "{now}With {}, the code around your caret goes to {host} as you type.",
+                "{now}With {}, code goes to {host}: the code around your caret as you type, and what your AI prompts send.",
                 k.title()
             ),
         );
@@ -1883,6 +1595,14 @@ const APPLE_HELP: &str =
 /// The line under Apple Intelligence in the list: what it is, or the fix.
 fn apple_about() -> String {
     apple::status().unwrap_or_else(|| "Apple's on-device model".into())
+}
+
+/// Apple Intelligence's own group: whether it's ready.
+pub(super) fn apple_section(ui: &mut Ui, highlight: &mut Option<Highlight>) {
+    caption(ui, "APPLE INTELLIGENCE");
+    card(ui, false, |ui| {
+        Rows::new(highlight).row(ui, "Status", help_rich(APPLE_HELP), 200.0, apple_status);
+    });
 }
 
 /// Ready, or what Apple Intelligence still needs.

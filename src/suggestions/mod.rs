@@ -449,7 +449,7 @@ pub mod tests {
             .build()
             .unwrap();
         let client = reqwest::Client::new();
-        let want = Err("Choose a provider in Settings › Code Suggestions".to_owned());
+        let want = Err("Choose a profile in Settings › Code Suggestions".to_owned());
         let r = request("main.go", "x := ", "");
         assert_eq!(runtime.block_on(p.complete(&client, &r)), want);
         let user = serde_json::json!({});
@@ -532,42 +532,59 @@ pub mod tests {
         config.local.custom_path = "/nowhere/model.gguf".into();
         assert_eq!(
             suggest(&config, request("main.go", "x := ", "")),
-            Err("Choose a GGUF file in Settings › Code Suggestions".into())
+            Err("Choose a GGUF file in Settings › AI Profiles".into())
         );
         config.local.model = "gone".into();
         assert_eq!(
             suggest(&config, request("main.go", "x := ", "")),
-            Err("Choose a model in Settings › Code Suggestions".into())
+            Err("Choose a model in Settings › AI Profiles".into())
+        );
+    }
+
+    fn ask_now(config: Suggestions) -> Result<String, String> {
+        ask(
+            config,
+            "s".into(),
+            "main.go".into(),
+            json!({}),
+            egui::Context::default(),
+        )
+        .recv()
+        .unwrap()
+    }
+
+    #[test]
+    fn local_instruct_models_answer_prompts() {
+        let mut config = Suggestions {
+            enabled: true,
+            provider: Some(crate::settings::ProviderKind::Local),
+            ..Default::default()
+        };
+        config.local.model = "qwen2.5-coder-0.5b".into();
+        assert_eq!(
+            ask_now(config.clone()),
+            Err("This model only completes code: choose one that follows prompts".into())
+        );
+        // An instruct model goes to the engine: here it isn't downloaded.
+        config.local.model = "custom".into();
+        config.local.custom_path = "/nowhere/model.gguf".into();
+        assert_eq!(
+            ask_now(config),
+            Err("Choose a GGUF file in Settings › AI Profiles".into())
         );
     }
 
     #[test]
     fn ask_with_a_provider_that_cannot_chat_says_so() {
-        for kind in [
-            crate::settings::ProviderKind::Fim,
-            crate::settings::ProviderKind::Local,
-        ] {
-            let config = Suggestions {
-                enabled: true,
-                provider: Some(kind),
-                ..Default::default()
-            };
-            let answer = ask(
-                config,
-                "s".into(),
-                "main.go".into(),
-                json!({}),
-                egui::Context::default(),
-            );
-            let error = answer.recv().unwrap().unwrap_err();
-            assert_eq!(
-                error,
-                format!(
-                    "AI Prompts need a chat provider: Code Suggestions is set to {}",
-                    kind.title()
-                )
-            );
-        }
+        let config = Suggestions {
+            enabled: true,
+            provider: Some(crate::settings::ProviderKind::Fim),
+            ..Default::default()
+        };
+        assert_eq!(
+            ask_now(config),
+            Err("FIM endpoint only completes code: choose a profile that follows prompts".into())
+        );
     }
 
     /// One request as a fixture server saw it.

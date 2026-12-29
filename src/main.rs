@@ -2,6 +2,7 @@
 
 mod acknowledgements;
 mod activity;
+mod ai_profiles;
 mod ai_prompts;
 mod app;
 mod bookmarks;

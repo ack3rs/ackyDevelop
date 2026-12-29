@@ -1077,13 +1077,100 @@ fn right_click_definition_jumps_like_command_click() {
 
 pub(super) const COMMENT_ME: &str = "package main\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n";
 
+/// One OpenAI-compatible profile, "Fixture", at `endpoint`, used by
+/// suggestions (on, asked only by the shortcut) and AI Prompts.
 pub(super) fn ai_settings(h: &mut Harness, endpoint: &str) {
-    let s = &mut h.app.settings.suggestions;
-    s.enabled = true;
-    s.automatic = false;
-    s.endpoint = endpoint.to_owned();
-    s.api_key = "fixture-key".into();
-    s.model = "fixture-model".into();
+    let s = &mut h.app.settings;
+    s.suggestions.enabled = true;
+    s.suggestions.automatic = false;
+    s.ai_profiles = vec![crate::ai_profiles::Profile {
+        id: "fixture".into(),
+        name: "Fixture".into(),
+        kind: crate::settings::ProviderKind::Chat,
+        endpoint: endpoint.to_owned(),
+        api_key: "fixture-key".into(),
+        model: "fixture-model".into(),
+        ..Default::default()
+    }];
+    s.suggestions.profile = "fixture".into();
+    s.ai.profile = "fixture".into();
+}
+
+/// The AI menu's item for `title`, after a right-click in add.go.
+fn ai_item(h: &mut Harness, title: &str) -> accesskit::NodeId {
+    let file = h.dir.join("add.go");
+    h.ws().editor.open(&file);
+    h.frame(vec![]);
+    h.right_click("\treturn", 3);
+    h.click("AI");
+    h.button(title)
+        .unwrap_or_else(|| panic!("{title} in the menu"))
+}
+
+#[test]
+fn prompts_work_with_suggestions_off() {
+    let mut h = Harness::with_files("menu-ai-off", &[("add.go", COMMENT_ME)]);
+    ai_settings(&mut h, "http://127.0.0.1:9/v1");
+    h.app.settings.suggestions.enabled = false;
+    let id = ai_item(&mut h, "AI Comments");
+    assert!(!h.is_disabled(id));
+}
+
+#[test]
+fn a_greyed_prompt_says_why() {
+    let mut h = Harness::with_files("menu-ai-why", &[("add.go", COMMENT_ME)]);
+    h.app.settings.ai_profiles = vec![crate::ai_profiles::Profile {
+        id: "fast".into(),
+        name: "Qwen Fast".into(),
+        kind: crate::settings::ProviderKind::Local,
+        local: crate::settings::Local {
+            model: "qwen2.5-coder-0.5b".into(),
+            custom_path: String::new(),
+        },
+        ..Default::default()
+    }];
+    h.app.settings.ai.profile = "fast".into();
+    let id = ai_item(&mut h, "AI Comments");
+    assert!(h.is_disabled(id));
+    let (_, node) = h.nodes.iter().find(|(n, _)| *n == id).unwrap();
+    let b = node.bounds().unwrap();
+    let pos = pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+    h.frame(vec![Event::PointerMoved(pos)]);
+    for _ in 0..10 {
+        h.frame(vec![]);
+    }
+    assert!(h.nodes.iter().any(|(_, n)| {
+        n.label()
+            .or(n.value())
+            .is_some_and(|l| l.contains("Qwen Fast only completes code"))
+    }));
+}
+
+#[test]
+fn the_menu_shows_each_prompts_profile() {
+    let mut h = Harness::with_files("menu-ai-profile", &[("add.go", COMMENT_ME)]);
+    ai_settings(&mut h, "http://127.0.0.1:9/v1");
+    let mut grok = h.app.settings.ai_profiles[0].clone();
+    grok.id = "grok".into();
+    grok.name = "Grok".into();
+    h.app.settings.ai_profiles.push(grok);
+    h.app.settings.ai.prompts = vec![
+        crate::ai_prompts::ai_comments(),
+        crate::ai_prompts::Prompt {
+            profile: "grok".into(),
+            ..explain(crate::ai_prompts::WorksOn::Function)
+        },
+    ];
+    let id = ai_item(&mut h, "Explain");
+    let value = |h: &Harness, id| {
+        h.nodes
+            .iter()
+            .find(|(n, _)| *n == id)
+            .and_then(|(_, n)| n.value().map(str::to_owned))
+    };
+    assert_eq!(value(&h, id).as_deref(), Some("function · Grok"));
+    let id = h.button("AI Comments").unwrap();
+    assert_eq!(value(&h, id).as_deref(), Some("function · Fixture"));
 }
 
 #[test]

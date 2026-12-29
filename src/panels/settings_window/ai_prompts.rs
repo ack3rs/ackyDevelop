@@ -7,6 +7,7 @@ use super::suggestions::{
     text_font,
 };
 use super::*;
+use crate::ai_profiles::Profile;
 use crate::ai_prompts::{Prompt, Reply, WorksOn, ai_comments};
 use crate::editor::buffer::Buffer;
 use egui::text::LayoutJob;
@@ -286,7 +287,26 @@ pub(super) fn new_prompt(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Set
 
 /// A prompt in the list: its tile, title and what it does, and a handle
 /// on yours to show they can be dragged.
-fn prompt_row(ui: &mut Ui, sense: Sense, selected: bool, p: &Prompt) -> egui::Response {
+/// The name of the profile prompt `p` runs on: its own or the default.
+fn profile_name(p: &Prompt, profiles: &[Profile], default: &str) -> String {
+    let id = if p.profile.is_empty() {
+        default
+    } else {
+        p.profile.as_str()
+    };
+    profiles
+        .iter()
+        .find(|x| !id.is_empty() && x.id == id)
+        .map_or_else(|| "No profile".to_owned(), |x| x.name.clone())
+}
+
+fn prompt_row(
+    ui: &mut Ui,
+    sense: Sense,
+    selected: bool,
+    p: &Prompt,
+    profile: &str,
+) -> egui::Response {
     let c = theme::c();
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), sense);
     let painter = ui.painter();
@@ -318,12 +338,17 @@ fn prompt_row(ui: &mut Ui, sense: Sense, selected: bool, p: &Prompt) -> egui::Re
         p.title.as_str()
     };
     let name = one_line(painter, title, LABEL_SIZE, c.text, width);
-    let what = one_line(painter, &meta_short(p), HELP_SIZE, c.text_dim, width);
+    let sub = format!("{} · {profile}", meta_short(p));
+    let what = one_line(painter, &sub, HELP_SIZE, c.text_dim, width);
     let top = rect.center().y - (name.size().y + what.size().y + 3.0) / 2.0;
     let name_height = name.size().y;
     painter.galley(egui::pos2(x, top), name, c.text);
     painter.galley(egui::pos2(x, top + name_height + 3.0), what, c.text_dim);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, title));
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::selected(egui::Role::Button, true, selected, title);
+        info.current_text_value = Some(sub.clone());
+        info
+    });
     response
 }
 
@@ -368,24 +393,23 @@ fn search(ui: &mut Ui, query: &mut String) {
 
 /// The list: search, then the built-in prompt and yours as rows. Drag a
 /// row to change the menu's order.
-fn prompt_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Prompt], op: &mut Option<ListOp>) {
+fn prompt_list(
+    ui: &mut Ui,
+    state: &mut SettingsUi,
+    list: &[Prompt],
+    names: &[String],
+    op: &mut Option<ListOp>,
+) {
     use crate::panels::plugin_editor::Labelled;
     let c = theme::c();
     search(ui, &mut state.ai_query);
     let searching = !state.ai_query.trim().is_empty();
-    // Drag to reorder, but not while searching: the rows in between are
-    // hidden. The row takes clicks and drags itself.
-    let sense = if searching {
-        Sense::click()
-    } else {
-        Sense::click_and_drag()
-    };
     let mut shown = 0;
     let has_builtin = list.iter().any(|p| p.builtin);
     if has_builtin || !searching {
         group_caption(ui, "BUILT IN", "");
     }
-    rows(ui, state, list, sense, true, &mut shown, op);
+    rows(ui, state, list, names, true, &mut shown, op);
     if !has_builtin && !searching {
         ui.horizontal(|ui| {
             ui.add_space(12.0);
@@ -401,7 +425,7 @@ fn prompt_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Prompt], op: &mut Op
     }
     group_caption(ui, "YOURS", "settings.toml");
     let before = shown;
-    rows(ui, state, list, sense, false, &mut shown, op);
+    rows(ui, state, list, names, false, &mut shown, op);
     let note = |ui: &mut Ui, text: &str| {
         ui.horizontal(|ui| {
             ui.add_space(12.0);
@@ -470,18 +494,26 @@ fn rows(
     ui: &mut Ui,
     state: &mut SettingsUi,
     list: &[Prompt],
-    sense: Sense,
+    names: &[String],
     builtin: bool,
     shown: &mut usize,
     op: &mut Option<ListOp>,
 ) {
     let searching = !state.ai_query.trim().is_empty();
+    // Drag to reorder, but not while searching: the rows in between are
+    // hidden. The row takes clicks and drags itself.
+    let sense = if searching {
+        Sense::click()
+    } else {
+        Sense::click_and_drag()
+    };
     for (i, p) in list.iter().enumerate() {
         if p.builtin != builtin || !matches(p, &state.ai_query) {
             continue;
         }
         *shown += 1;
-        let row = prompt_row(ui, sense, state.ai_selected == i, p);
+        let name = names.get(i).map_or("", String::as_str);
+        let row = prompt_row(ui, sense, state.ai_selected == i, p, name);
         if !searching {
             row.dnd_set_drag_payload(i);
             if let Some(from) = row.dnd_release_payload::<usize>()
@@ -537,13 +569,9 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
         ));
         ui.label(words("AI", c.text));
         ui.label(words(
-            " menu, in this order. They use the model set in ",
+            " menu, in this order. They use the default profile below unless they pick their own.",
             c.text_dim,
         ));
-        if ui.link(words("Code Suggestions", c.accent)).clicked() {
-            state.pane = Pane::Suggestions;
-        }
-        ui.label(words(".", c.text_dim));
     });
     ui.add_space(8.0);
     note(
@@ -552,26 +580,56 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
         c.green,
         "Never sent, whatever a prompt asks for: .env and other secret files. Lines that look like secrets are hidden from a cloud provider.",
     );
+    let profiles = &settings.ai_profiles;
+    let ai = &mut settings.ai;
+    let mut set_up = false;
+    caption(ui, "DEFAULT PROFILE");
+    card(ui, false, |ui| {
+        Rows::new(&mut state.highlight).row(
+            ui,
+            "Default profile",
+            help_rich("For prompts that don't pick their own. Only profiles that follow prompts"),
+            320.0,
+            |ui| {
+                set_up |= super::ai_profiles::profile_field(
+                    ui,
+                    "Default profile",
+                    profiles,
+                    &mut ai.profile,
+                    None,
+                    true,
+                );
+            },
+        );
+    });
     ui.add_space(16.0);
-    let list = &mut settings.ai.prompts;
+    let default = ai.profile.clone();
+    let list = &mut ai.prompts;
+    let names: Vec<String> = list
+        .iter()
+        .map(|p| profile_name(p, profiles, &default))
+        .collect();
     let mut op = None;
     let total = ui.available_width();
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 20.0;
         ui.vertical(|ui| {
             ui.set_width(LIST_WIDTH);
-            card(ui, true, |ui| prompt_list(ui, state, list, &mut op));
+            card(ui, true, |ui| prompt_list(ui, state, list, &names, &mut op));
         });
         if let Some(i) = Some(state.ai_selected).filter(|i| *i < list.len()) {
             ui.vertical(|ui| {
                 // Less the list, the gap and the scroll bar.
                 ui.set_width((total - LIST_WIDTH - 20.0 - 16.0).max(360.0));
-                editor(ui, list, i, state, &mut op);
+                set_up |= editor(ui, list, i, state, profiles, &default, &mut op);
             });
         }
     });
     if let Some(op) = op {
         state.ai_selected = apply(list, op);
+    }
+    if set_up {
+        state.show_pane(Pane::AiProfiles);
     }
     ui.add_space(24.0);
 }
@@ -589,14 +647,17 @@ fn caption_with(ui: &mut Ui, text: &str, right: &str) {
 }
 
 /// The chosen prompt: its name and buttons, then what it is, says, sends
-/// and does.
+/// and does, and which profile answers it. True when "Set up profiles…"
+/// is clicked.
 fn editor(
     ui: &mut Ui,
     list: &mut [Prompt],
     i: usize,
     state: &mut SettingsUi,
+    profiles: &[Profile],
+    default: &str,
     op: &mut Option<ListOp>,
-) {
+) -> bool {
     let c = theme::c();
     let p = &mut list[i];
     // The heading: tile, name, whose it is and where it sits; its buttons
@@ -735,6 +796,45 @@ fn editor(
         );
     });
 
+    caption(ui, "MODEL");
+    let mut set_up = false;
+    card(ui, false, |ui| {
+        Rows::new(&mut state.highlight).row(
+            ui,
+            "Profile",
+            help_rich("Which of your AI Profiles answers this prompt"),
+            320.0,
+            |ui| {
+                set_up = super::ai_profiles::profile_field(
+                    ui,
+                    "Profile",
+                    profiles,
+                    &mut p.profile,
+                    Some(default),
+                    true,
+                );
+            },
+        );
+    });
+    let id = if p.profile.is_empty() {
+        default
+    } else {
+        p.profile.as_str()
+    };
+    if let Some(host) = profiles
+        .iter()
+        .find(|x| !id.is_empty() && x.id == id)
+        .and_then(|x| x.config(&Default::default()).sends_to())
+    {
+        ui.add_space(12.0);
+        note(
+            ui,
+            icon::CLOUD_ARROW_UP,
+            c.orange,
+            &format!("Code this prompt sends goes to {host}"),
+        );
+    }
+
     let count = p.prompt.chars().count();
     let noun = if count == 1 {
         "character"
@@ -831,6 +931,7 @@ fn editor(
             });
         });
     dashed_outline(ui, shown.response.rect, c.control_edge);
+    set_up
 }
 
 /// A dashed edge round `rect`.

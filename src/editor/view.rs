@@ -198,6 +198,8 @@ pub struct ViewState {
     pub ai_notes: Vec<AiNote>,
     /// Your AI prompts, for Right-click › AI (#29).
     pub prompts: Vec<crate::ai_prompts::Prompt>,
+    /// Your AI profiles, to find each prompt's.
+    pub ai_setup: crate::ai_profiles::AiSetup,
     /// Every plugin, with why it can't run now, for Right-click › Plugins.
     pub plugins: Vec<crate::app::PluginRow>,
     /// The mouse went down on something in the gutter or on a popup: until
@@ -323,6 +325,8 @@ struct AiJob {
     prompt: crate::ai_prompts::Prompt,
     sent: crate::ai_prompts::Sent,
     lang: Lang,
+    /// The profile it was asked of, by id.
+    profile: String,
 }
 
 /// What an AI prompt says, as a toast titled with the prompt's title.
@@ -433,26 +437,21 @@ fn prompt_target(
     view: &ViewState,
     menu: &Menu,
     p: &crate::ai_prompts::Prompt,
+    config: &Result<(crate::settings::Suggestions, String), String>,
     selection: Option<std::ops::Range<usize>>,
     len: usize,
-) -> Result<std::ops::Range<usize>, &'static str> {
+) -> Result<std::ops::Range<usize>, String> {
     use crate::ai_prompts::WorksOn;
-    let config = view.inline.config();
-    if !config.enabled || config.missing().is_some() {
-        return Err("Turn on Code Suggestions in Settings to use AI");
-    }
-    if !config
-        .provider()
-        .is_some_and(crate::settings::ProviderKind::can_chat)
-    {
-        return Err("AI needs a chat provider: choose one in Settings › Code Suggestions");
-    }
+    config.as_ref().map_err(Clone::clone)?;
     if view.ai.is_some() {
-        return Err("Already running a prompt in this tab");
+        return Err("Already running a prompt in this tab".into());
     }
     match p.works_on {
-        WorksOn::Function => menu.function.clone().ok_or("Right-click inside a function"),
-        WorksOn::Selection => selection.ok_or("Select some code first"),
+        WorksOn::Function => menu
+            .function
+            .clone()
+            .ok_or_else(|| "Right-click inside a function".into()),
+        WorksOn::Selection => selection.ok_or_else(|| "Select some code first".into()),
         WorksOn::File => Ok(0..len),
     }
 }
@@ -614,6 +613,7 @@ impl ViewState {
         lang: Lang,
         p: &crate::ai_prompts::Prompt,
         target: std::ops::Range<usize>,
+        config: crate::settings::Suggestions,
         ctx: &egui::Context,
     ) {
         let path = match (&self.path, &self.root) {
@@ -633,8 +633,9 @@ impl ViewState {
                 return;
             }
         };
+        let profile = self.ai_setup.profile_of(p).to_owned();
         let answer = crate::suggestions::ask(
-            self.inline.config().clone(),
+            config,
             sent.system.clone(),
             path,
             sent.user.clone(),
@@ -651,6 +652,7 @@ impl ViewState {
             prompt: p.clone(),
             sent,
             lang,
+            profile,
         });
     }
 
@@ -742,6 +744,7 @@ impl ViewState {
                         system: job.sent.system.clone(),
                         user: job.sent.user.clone(),
                         sent_path,
+                        profile: job.profile.clone(),
                     }));
                 false
             }
@@ -1351,27 +1354,36 @@ pub fn show(
                         roomy(ui);
                         let prompts = view.prompts.clone();
                         for p in &prompts {
-                            let target = prompt_target(view, &menu, p, selection.clone(), len);
+                            let config = view.ai_setup.resolve(p);
+                            let target =
+                                prompt_target(view, &menu, p, &config, selection.clone(), len);
+                            let beside = match &config {
+                                Ok((_, name)) => format!("{} · {name}", p.works_on.short()),
+                                Err(_) => p.works_on.short().to_owned(),
+                            };
                             let mut button = ui.add_enabled(
                                 target.is_ok(),
                                 egui::Button::new(p.title.as_str())
-                                    .right_text(crate::widgets::dim(p.works_on.short()).small()),
+                                    .right_text(crate::widgets::dim(&beside).small()),
                             );
-                            // Read out as its title, without the "function" beside it.
+                            // Read out as its title; what's beside it is its value.
                             let enabled = target.is_ok();
                             button.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::Button, enabled, &p.title)
+                                let mut info =
+                                    egui::WidgetInfo::labeled(egui::Role::Button, enabled, &p.title);
+                                info.current_text_value = Some(beside.clone());
+                                info
                             });
                             if !p.description.is_empty() {
                                 button = button.on_hover_text(p.description.as_str());
                             }
                             if let Err(why) = &target {
-                                button = button.on_disabled_hover_text(*why);
+                                button = button.on_disabled_hover_text(why.as_str());
                             }
                             if button.clicked()
-                                && let Ok(target) = target
+                                && let (Ok(target), Ok((config, _))) = (target, config)
                             {
-                                view.run_prompt(core, lang, p, target, ui.ctx());
+                                view.run_prompt(core, lang, p, target, config, ui.ctx());
                                 ui.close();
                             }
                         }

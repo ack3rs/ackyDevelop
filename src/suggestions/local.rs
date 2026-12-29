@@ -1,7 +1,9 @@
 //! On this Mac (#18): llama.cpp with Metal, built in. One worker thread
 //! owns the model; it loads on the first request, keeps the prompt's
 //! evaluated start between requests (most of a file doesn't change while
-//! you type), and unloads after five idle minutes.
+//! you type), and unloads after five idle minutes. AI Prompts run on a
+//! second worker of their own, with an instruct model, so a prompt and a
+//! suggestion never cancel each other.
 use super::fim::Template;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,6 +31,63 @@ pub trait Generator: Send {
     /// The next token and its bytes, evaluated so the one after can
     /// follow; None at the model's end.
     fn next(&mut self) -> Option<(i32, Vec<u8>)>;
+    /// Room for this many tokens, from the next load on.
+    fn set_context(&mut self, _tokens: u32) {}
+    /// The loaded model's own chat template, rendered for a system message
+    /// of [`SYSTEM_MARK`] and a user message of [`USER_MARK`]; None for
+    /// ChatML.
+    fn chat_frame(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Stand-ins for the messages in a rendered chat template: what's around
+/// them is the template's own (its markers are special tokens), what goes
+/// in their place is text.
+pub const SYSTEM_MARK: &str = "\u{E000}system\u{E000}";
+pub const USER_MARK: &str = "\u{E000}user\u{E000}";
+
+/// ChatML, which Qwen's instruct models use.
+fn chatml() -> String {
+    format!(
+        "<|im_start|>system\n{SYSTEM_MARK}<|im_end|>\n<|im_start|>user\n{USER_MARK}<|im_end|>\n<|im_start|>assistant\n"
+    )
+}
+
+/// What a worker is for.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// The model's context, in tokens.
+    pub context: u32,
+    /// The longest answer, in tokens.
+    pub max_out: usize,
+    /// Each request cancels the one before (suggestions, as you type).
+    pub supersede: bool,
+    /// As Activity names it.
+    pub name: &'static str,
+}
+
+pub const FIM: Limits = Limits {
+    context: BUDGET as u32 + 256,
+    max_out: MAX_OUT,
+    supersede: true,
+    name: "Code suggestions",
+};
+
+pub const CHAT: Limits = Limits {
+    context: 8192,
+    max_out: 2048,
+    supersede: false,
+    name: "AI prompts",
+};
+
+/// One AI prompt to answer.
+#[derive(Clone, Debug)]
+pub struct ChatJob {
+    pub model: PathBuf,
+    pub system: String,
+    /// The user message: the prompt's JSON.
+    pub user: String,
 }
 
 /// One suggestion to make.
@@ -46,11 +105,13 @@ type Answer = tokio::sync::oneshot::Sender<Result<String, String>>;
 
 enum Message {
     Job(u64, Job, Answer),
+    Chat(u64, ChatJob, Answer),
     /// Unload, say so, and stop.
     Stop(mpsc::Sender<()>),
 }
 
-/// The worker's address. Each request supersedes the one before.
+/// The worker's address. With [`Limits::supersede`], each request
+/// supersedes the one before.
 #[derive(Clone)]
 pub struct Handle {
     jobs: mpsc::Sender<Message>,
@@ -58,15 +119,35 @@ pub struct Handle {
 }
 
 impl Handle {
+    /// A worker for suggestions.
     pub fn new(generator: Box<dyn Generator>, idle: Duration) -> Self {
+        Self::with_limits(generator, idle, FIM)
+    }
+
+    pub fn with_limits(mut generator: Box<dyn Generator>, idle: Duration, limits: Limits) -> Self {
         let (jobs, inbox) = mpsc::channel();
         let newest = Arc::new(AtomicU64::new(0));
         let latest = newest.clone();
+        generator.set_context(limits.context);
         std::thread::Builder::new()
-            .name("suggestions-local".into())
-            .spawn(move || work(generator, inbox, latest, idle))
+            .name(
+                if limits.supersede {
+                    "suggestions-local"
+                } else {
+                    "prompts-local"
+                }
+                .into(),
+            )
+            .spawn(move || work(generator, inbox, latest, idle, limits))
             .expect("couldn't start the local model's thread");
         Self { jobs, newest }
+    }
+
+    pub fn chat(&self, job: ChatJob) -> tokio::sync::oneshot::Receiver<Result<String, String>> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let generation = self.newest.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = self.jobs.send(Message::Chat(generation, job, send));
+        receive
     }
 
     pub fn complete(&self, job: Job) -> tokio::sync::oneshot::Receiver<Result<String, String>> {
@@ -93,10 +174,17 @@ pub fn engine() -> &'static Handle {
 
 static ENGINE: OnceLock<Handle> = OnceLock::new();
 
+/// The engine AI Prompts use.
+pub fn chat_engine() -> &'static Handle {
+    CHAT_ENGINE.get_or_init(|| Handle::with_limits(real(), IDLE, CHAT))
+}
+
+static CHAT_ENGINE: OnceLock<Handle> = OnceLock::new();
+
 /// Before the app exits: llama.cpp's Metal backend aborts at exit while a
 /// model is still loaded.
 pub fn shutdown() {
-    if let Some(engine) = ENGINE.get() {
+    for engine in [ENGINE.get(), CHAT_ENGINE.get()].into_iter().flatten() {
         engine.shutdown();
     }
 }
@@ -171,18 +259,45 @@ fn prompt(g: &dyn Generator, job: &Job) -> Vec<i32> {
     out
 }
 
+/// A chat's tokens: the template's frame read as the model's own tokens,
+/// the messages as text.
+fn chat_prompt(g: &dyn Generator, job: &ChatJob) -> Vec<i32> {
+    let frame = g.chat_frame().unwrap_or_else(chatml);
+    let mut out = Vec::new();
+    let mut rest = frame.as_str();
+    loop {
+        let next = [(SYSTEM_MARK, &job.system), (USER_MARK, &job.user)]
+            .into_iter()
+            .filter_map(|(mark, text)| rest.find(mark).map(|at| (at, mark, text)))
+            .min_by_key(|(at, ..)| *at);
+        let Some((at, mark, text)) = next else {
+            out.extend(g.tokenize(rest, true));
+            return out;
+        };
+        out.extend(g.tokenize(&rest[..at], true));
+        out.extend(g.tokenize(text, false));
+        rest = &rest[at + mark.len()..];
+    }
+}
+
 fn work(
     mut g: Box<dyn Generator>,
     inbox: mpsc::Receiver<Message>,
     newest: Arc<AtomicU64>,
     idle: Duration,
+    limits: Limits,
 ) {
     let mut loaded: Option<PathBuf> = None;
     // The tokens the model has evaluated, in order.
     let mut cache: Vec<i32> = Vec::new();
     loop {
-        let (generation, job, answer) = match inbox.recv_timeout(idle) {
-            Ok(Message::Job(generation, job, answer)) => (generation, job, answer),
+        let (generation, model, chat, answer) = match inbox.recv_timeout(idle) {
+            Ok(Message::Job(generation, job, answer)) => {
+                (generation, job.model.clone(), Err(job), answer)
+            }
+            Ok(Message::Chat(generation, job, answer)) => {
+                (generation, job.model.clone(), Ok(job), answer)
+            }
             Ok(Message::Stop(done)) => {
                 if loaded.take().is_some() {
                     g.unload();
@@ -196,7 +311,7 @@ fn work(
                     cache.clear();
                     crate::activity::note(
                         crate::activity::Kind::Ai,
-                        "Code suggestions: unloaded the local model after idling",
+                        format!("{}: unloaded the local model after idling", limits.name),
                     );
                 }
                 continue;
@@ -208,32 +323,40 @@ fn work(
                 return;
             }
         };
-        let stale = || newest.load(Ordering::SeqCst) != generation;
+        let stale = || limits.supersede && newest.load(Ordering::SeqCst) != generation;
         if stale() {
             let _ = answer.send(Err("Cancelled".into()));
             continue;
         }
-        if loaded.as_ref() != Some(&job.model) {
+        if loaded.as_ref() != Some(&model) {
             if loaded.take().is_some() {
                 g.unload();
             }
             cache.clear();
             let started = std::time::Instant::now();
-            if let Err(e) = g.load(&job.model) {
+            if let Err(e) = g.load(&model) {
                 let _ = answer.send(Err(e));
                 continue;
             }
             crate::activity::note(
                 crate::activity::Kind::Ai,
                 format!(
-                    "Code suggestions: loaded the local model in {} ms",
+                    "{}: loaded the local model in {} ms",
+                    limits.name,
                     started.elapsed().as_millis()
                 ),
             );
-            loaded = Some(job.model.clone());
+            loaded = Some(model);
             unload_at_exit();
         }
-        let tokens = prompt(g.as_ref(), &job);
+        let tokens = match &chat {
+            Ok(job) => chat_prompt(g.as_ref(), job),
+            Err(job) => prompt(g.as_ref(), job),
+        };
+        if tokens.len() + limits.max_out > limits.context as usize {
+            let _ = answer.send(Err("The code is too long for this model".into()));
+            continue;
+        }
         // One token at least is evaluated, for the logits to sample from.
         let keep = common_prefix(&cache, &tokens).min(tokens.len().saturating_sub(1));
         if let Err(e) = g.eval(keep, &tokens[keep..]) {
@@ -244,7 +367,7 @@ fn work(
         cache = tokens;
         let mut bytes = Vec::new();
         let mut cancelled = false;
-        for _ in 0..MAX_OUT {
+        for _ in 0..limits.max_out {
             if stale() {
                 cancelled = true;
                 break;
@@ -255,10 +378,13 @@ fn work(
             cache.push(token);
             bytes.extend_from_slice(&piece);
         }
+        let text = String::from_utf8_lossy(&bytes);
         let reply = if cancelled {
             Err("Cancelled".into())
+        } else if chat.is_ok() {
+            Ok(text.trim().to_owned())
         } else {
-            Ok(super::fim::strip(&String::from_utf8_lossy(&bytes)))
+            Ok(super::fim::strip(&text))
         };
         let _ = answer.send(reply);
     }
@@ -361,6 +487,8 @@ mod llama {
     #[derive(Default)]
     pub struct Llama {
         loaded: Option<Loaded>,
+        /// Tokens of context; 0 for suggestions' own.
+        context: u32,
     }
 
     impl Generator for Llama {
@@ -377,7 +505,11 @@ mod llama {
             let ctx = model_ref.new_context(
                 backend,
                 LlamaContextParams::default()
-                    .with_n_ctx(NonZeroU32::new(super::BUDGET as u32 + 256))
+                    .with_n_ctx(NonZeroU32::new(if self.context == 0 {
+                        super::FIM.context
+                    } else {
+                        self.context
+                    }))
                     .with_n_batch(512),
             );
             let ctx = match ctx {
@@ -400,6 +532,24 @@ mod llama {
 
         fn unload(&mut self) {
             self.loaded = None;
+        }
+
+        fn set_context(&mut self, tokens: u32) {
+            self.context = tokens;
+        }
+
+        fn chat_frame(&self) -> Option<String> {
+            use llama_cpp_2::model::LlamaChatMessage;
+            let model = self.loaded.as_ref()?.model();
+            let template = model.chat_template(None).ok()?;
+            let messages = [
+                LlamaChatMessage::new("system".into(), super::SYSTEM_MARK.into()).ok()?,
+                LlamaChatMessage::new("user".into(), super::USER_MARK.into()).ok()?,
+            ];
+            let frame = model.apply_chat_template(&template, &messages, true).ok()?;
+            // A template that dropped either message can't be used.
+            (frame.contains(super::SYSTEM_MARK) && frame.contains(super::USER_MARK))
+                .then_some(frame)
         }
 
         fn tokenize(&self, text: &str, special: bool) -> Vec<i32> {
@@ -472,8 +622,15 @@ mod tests {
         unloads: Arc<Mutex<usize>>,
         per_token: Duration,
         at: usize,
+        /// The model's own chat template, rendered with the two markers.
+        frame: Option<String>,
+        /// Every token evaluated, as text.
+        seen: Arc<Mutex<String>>,
     }
     impl Generator for Fake {
+        fn chat_frame(&self) -> Option<String> {
+            self.frame.clone()
+        }
         fn load(&mut self, _: &Path) -> Result<(), String> {
             *self.loads.lock().unwrap() += 1;
             Ok(())
@@ -486,6 +643,10 @@ mod tests {
         }
         fn eval(&mut self, keep: usize, tokens: &[i32]) -> Result<(), String> {
             self.evals.lock().unwrap().push((keep, tokens.len()));
+            self.seen
+                .lock()
+                .unwrap()
+                .extend(tokens.iter().filter_map(|t| char::from_u32(*t as u32)));
             self.at = 0;
             Ok(())
         }
@@ -521,6 +682,81 @@ mod tests {
             .unwrap()
             .block_on(rx)
             .unwrap_or_else(|_| Err("Gone".into()))
+    }
+
+    fn chat(user: &str) -> ChatJob {
+        ChatJob {
+            model: "/models/qwen-instruct.gguf".into(),
+            system: "sys".into(),
+            user: user.into(),
+        }
+    }
+
+    fn chat_answer(h: &Handle, j: ChatJob) -> Result<String, String> {
+        futures_lite(h.chat(j))
+    }
+
+    #[test]
+    fn chat_uses_chatml_and_its_own_limit() {
+        let fake = Fake {
+            output: "c".repeat(3000),
+            ..Default::default()
+        };
+        let h = Handle::with_limits(Box::new(fake.clone()), Duration::from_secs(60), CHAT);
+        assert_eq!(chat_answer(&h, chat("user")).unwrap(), "c".repeat(2048));
+        assert_eq!(
+            *fake.seen.lock().unwrap(),
+            "<|im_start|>system\nsys<|im_end|>\n<|im_start|>user\nuser<|im_end|>\n<|im_start|>assistant\n"
+        );
+    }
+
+    #[test]
+    fn chat_uses_the_models_own_template() {
+        let fake = Fake {
+            output: "  ok \n".into(),
+            frame: Some(format!("[S]{SYSTEM_MARK}[U]{USER_MARK}[A]")),
+            ..Default::default()
+        };
+        let h = Handle::with_limits(Box::new(fake.clone()), Duration::from_secs(60), CHAT);
+        assert_eq!(chat_answer(&h, chat("user")).unwrap(), "ok");
+        assert_eq!(*fake.seen.lock().unwrap(), "[S]sys[U]user[A]");
+    }
+
+    #[test]
+    fn chats_do_not_cancel_each_other() {
+        let fake = Fake {
+            output: "a".repeat(30),
+            per_token: Duration::from_millis(5),
+            ..Default::default()
+        };
+        let h = Handle::with_limits(Box::new(fake), Duration::from_secs(60), CHAT);
+        let first = h.chat(chat("one"));
+        let second = h.chat(chat("two"));
+        assert_eq!(futures_lite(first).unwrap(), "a".repeat(30));
+        assert_eq!(futures_lite(second).unwrap(), "a".repeat(30));
+    }
+
+    #[test]
+    fn prompts_and_suggestions_have_their_own_workers() {
+        assert!(!std::ptr::eq(engine(), chat_engine()));
+    }
+
+    #[test]
+    fn too_long_for_the_model() {
+        let fake = Fake {
+            output: "x".into(),
+            ..Default::default()
+        };
+        let tight = Limits {
+            context: 200,
+            max_out: 100,
+            ..CHAT
+        };
+        let h = Handle::with_limits(Box::new(fake), Duration::from_secs(60), tight);
+        assert_eq!(
+            chat_answer(&h, chat(&"u".repeat(150))),
+            Err("The code is too long for this model".into())
+        );
     }
 
     #[test]
@@ -673,6 +909,27 @@ mod tests {
         // Loading over a loaded model frees the first one.
         g.load(&model).unwrap();
         g.load(&model).unwrap();
+    }
+
+    /// Needs the 1.5B Instruct model downloaded: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_instruct_model_follows_a_prompt() {
+        let p = crate::suggestions::catalog::find("qwen2.5-coder-1.5b-instruct").unwrap();
+        let model = crate::suggestions::catalog::path(p).unwrap();
+        assert!(model.exists(), "download the 1.5B Instruct model first");
+        let h = Handle::with_limits(real(), Duration::from_secs(60), CHAT);
+        let text = chat_answer(
+            &h,
+            ChatJob {
+                model,
+                system: "Answer with one word only.".into(),
+                user: "What language is `func main() {}` written in?".into(),
+            },
+        )
+        .unwrap();
+        h.shutdown();
+        assert!(text.to_lowercase().contains("go"), "{text:?}");
     }
 
     #[test]

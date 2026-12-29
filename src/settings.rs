@@ -38,6 +38,9 @@ pub struct Settings {
     /// The GitHub integration: Welcome badges and the Pull Requests panel.
     pub github: GitHub,
     pub suggestions: Suggestions,
+    /// Your AI profiles: each a model and how to reach it, chosen by name
+    /// by Code Suggestions and AI Prompts. Keys included, only here.
+    pub ai_profiles: Vec<crate::ai_profiles::Profile>,
     pub mcp: Mcp,
     /// Your AI prompts (#29), for Right-click › AI.
     pub ai: crate::ai_prompts::Ai,
@@ -92,6 +95,7 @@ impl Default for Settings {
             approved_plugin_scripts: BTreeMap::new(),
             never_send: String::new(),
             suggestions: Suggestions::default(),
+            ai_profiles: Vec::new(),
             mcp: Mcp::default(),
             ai: crate::ai_prompts::Ai::default(),
             themes: built_in_themes().collect(),
@@ -287,14 +291,6 @@ pub enum ProviderKind {
     Google,
 }
 impl ProviderKind {
-    pub const ALL: [Self; 6] = [
-        Self::Local,
-        Self::Apple,
-        Self::Chat,
-        Self::Fim,
-        Self::Anthropic,
-        Self::Google,
-    ];
     pub fn title(self) -> &'static str {
         match self {
             Self::Local => "On this Mac",
@@ -426,16 +422,26 @@ pub struct Local {
 #[serde(default)]
 pub struct Suggestions {
     pub enabled: bool,
+    /// The AI profile suggestions use, by id; empty until you choose one.
+    pub profile: String,
     /// Ask after a pause in typing. Off: only the trigger shortcut asks.
     pub automatic: bool,
+    /// The rest of these are what the chosen profile fills in (see
+    /// [`crate::ai_profiles::Profile::config`]); read from files from before
+    /// profiles, to make profiles of, and never written.
     /// None until you choose one (or, from before providers (#13), a chat
     /// endpoint); see `provider()`.
+    #[serde(skip_serializing)]
     pub provider: Option<ProviderKind>,
     /// You agreed, once, to code going to a cloud provider.
+    #[serde(skip_serializing)]
     pub cloud_ok: bool,
     /// The OpenAI-compatible chat provider's endpoint, key and model.
+    #[serde(skip_serializing)]
     pub endpoint: String,
+    #[serde(skip_serializing)]
     pub api_key: String,
+    #[serde(skip_serializing)]
     pub model: String,
     pub delay_ms: u32,
     pub trigger_shortcut: String,
@@ -443,15 +449,20 @@ pub struct Suggestions {
     /// package and imports are always sent too.
     pub lines_before: u32,
     pub lines_after: u32,
+    #[serde(skip_serializing)]
     pub fim: Remote,
+    #[serde(skip_serializing)]
     pub anthropic: Remote,
+    #[serde(skip_serializing)]
     pub google: Remote,
+    #[serde(skip_serializing)]
     pub local: Local,
 }
 impl Default for Suggestions {
     fn default() -> Self {
         Self {
             enabled: false,
+            profile: String::new(),
             automatic: true,
             provider: None,
             cloud_ok: false,
@@ -495,11 +506,11 @@ impl Suggestions {
     /// What the chosen provider still needs before it can be asked, said
     /// as the fix; None when it's ready.
     pub fn missing(&self) -> Option<String> {
-        const WHERE: &str = "in Settings › Code Suggestions";
+        const WHERE: &str = "in Settings › AI Profiles";
         let blank = |s: &str| s.trim().is_empty();
         let configure = || Some(format!("Configure an endpoint and model {WHERE}"));
         let Some(kind) = self.provider() else {
-            return Some(format!("Choose a provider {WHERE}"));
+            return Some("Choose a profile in Settings › Code Suggestions".to_owned());
         };
         match kind {
             ProviderKind::Local if self.local.model == "custom" => {
@@ -1021,7 +1032,10 @@ impl Settings {
         };
         match Self::from_toml(&text) {
             // Problems are said in Activity when a window opens.
-            Ok(settings) => settings,
+            Ok(settings) => {
+                keep_pre_profiles_copy(file, &text, &settings);
+                settings
+            }
             Err(err) => {
                 crate::activity::error(
                     crate::activity::Kind::Info,
@@ -1062,6 +1076,10 @@ impl Settings {
         // Your AI prompts (#29), one at a time: a mistake in one leaves it
         // out, never the whole file.
         let raw_ai = table.remove("ai");
+        // Profiles one at a time too: a mistake in one, typed by hand,
+        // leaves out that profile, not every key in the file.
+        let raw_profiles = table.remove("ai_profiles");
+        let had_profiles = raw_profiles.is_some();
         if let Some(toml::Value::Table(s)) = table.get_mut("suggestions") {
             move_local_server(s);
         }
@@ -1069,6 +1087,22 @@ impl Settings {
         let mut settings: Self = toml::Value::Table(table).try_into()?;
         if let Some(raw) = raw_ai {
             settings.ai = crate::ai_prompts::Ai::from_toml(raw, &mut problems);
+        }
+        match raw_profiles {
+            Some(toml::Value::Array(list)) => {
+                for (n, value) in list.into_iter().enumerate() {
+                    match value.try_into::<crate::ai_profiles::Profile>() {
+                        Ok(p) => settings.ai_profiles.push(p),
+                        Err(e) => problems.push(format!("ai_profiles[{n}] left out: {e}")),
+                    }
+                }
+            }
+            Some(_) => problems.push("ai_profiles should be a list of profiles".to_owned()),
+            None => {}
+        }
+        if !had_profiles {
+            settings.ai_profiles =
+                crate::ai_profiles::migrate(&mut settings.suggestions, &mut settings.ai);
         }
         settings.themes.clear();
         match raw_themes {
@@ -1200,6 +1234,20 @@ impl Settings {
 /// The file holds keys and tokens, so only its owner may read it (even one
 /// an earlier version left readable by others). Replaced whole, so a crash
 /// part-way can't lose every setting.
+/// The first time settings become AI profiles, a copy of the file as it
+/// was, beside it: an older ackyDevelop drops profiles when it saves, and
+/// the keys would go with them. Private, as it holds keys.
+fn keep_pre_profiles_copy(file: &Path, text: &str, settings: &Settings) {
+    let had = toml::from_str::<toml::Table>(text).is_ok_and(|t| t.contains_key("ai_profiles"));
+    if had || settings.ai_profiles.is_empty() {
+        return;
+    }
+    let copy = file.with_file_name("settings.pre-profiles.toml");
+    if !copy.exists() {
+        let _ = write_private(&copy, text);
+    }
+}
+
 fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
     crate::safe_write::replace(file, text.as_bytes(), crate::safe_write::Access::Private)
 }
@@ -1367,10 +1415,10 @@ mod tests {
         s.local.custom_path = "/nowhere/model.gguf".into();
         assert_eq!(
             s.missing().as_deref(),
-            Some("Choose a GGUF file in Settings › Code Suggestions")
+            Some("Choose a GGUF file in Settings › AI Profiles")
         );
         let configure =
-            Some("Configure an endpoint and model in Settings › Code Suggestions".to_owned());
+            Some("Configure an endpoint and model in Settings › AI Profiles".to_owned());
         s.choose(ProviderKind::Chat);
         assert_eq!(s.missing(), configure);
         s.choose(ProviderKind::Fim);
@@ -1378,7 +1426,7 @@ mod tests {
         s.choose(ProviderKind::Anthropic);
         assert_eq!(
             s.missing().as_deref(),
-            Some("Add your Anthropic API key in Settings › Code Suggestions")
+            Some("Add your Anthropic API key in Settings › AI Profiles")
         );
         s.anthropic.api_key = "k".into();
         assert_eq!(s.missing(), None, "a default model");
@@ -1386,7 +1434,7 @@ mod tests {
         s.google.api_key = "k".into();
         assert_eq!(
             s.missing().as_deref(),
-            Some("Choose a Google model in Settings › Code Suggestions")
+            Some("Choose a Google model in Settings › AI Profiles")
         );
         s.choose(ProviderKind::Chat);
         s.endpoint = "http://localhost:11434/v1".into();
@@ -1397,7 +1445,7 @@ mod tests {
         s.cloud_ok = false;
         assert_eq!(
             s.missing().as_deref(),
-            Some("Allow your code to go to api.x.ai in Settings › Code Suggestions")
+            Some("Allow your code to go to api.x.ai in Settings › AI Profiles")
         );
         s.cloud_ok = true;
         assert_eq!(s.missing(), None);
@@ -1433,14 +1481,21 @@ mod tests {
 
     #[test]
     fn old_settings_with_an_endpoint_stay_on_chat() {
-        let s: Settings = toml::from_str(
+        // Before providers: only an endpoint. It becomes a profile, still
+        // allowed to have code sent to it, and stays so once saved.
+        let s = Settings::from_toml(
             "[suggestions]\nenabled = true\nendpoint = \"https://api.x.ai/v1\"\nmodel = \"grok\"\n",
         )
         .unwrap();
-        assert_eq!(s.suggestions.provider(), Some(ProviderKind::Chat));
-        let back: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
-        assert_eq!(back.suggestions.endpoint, "https://api.x.ai/v1");
-        assert_eq!(back.suggestions.provider(), Some(ProviderKind::Chat));
+        assert_eq!(s.suggestions_config().provider(), Some(ProviderKind::Chat));
+        assert_eq!(s.suggestions_config().missing(), None);
+        let back = Settings::from_toml(&toml::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.suggestions_config().endpoint, "https://api.x.ai/v1");
+        assert_eq!(
+            back.suggestions_config().provider(),
+            Some(ProviderKind::Chat)
+        );
+        assert_eq!(back.suggestions_config().missing(), None);
     }
 
     #[test]
@@ -1452,7 +1507,7 @@ mod tests {
         assert_eq!(s.local.model, "");
         assert_eq!(
             s.missing().as_deref(),
-            Some("Choose a provider in Settings › Code Suggestions")
+            Some("Choose a profile in Settings › Code Suggestions")
         );
         let s: Settings = toml::from_str("[suggestions]\nenabled = true\n").unwrap();
         assert_eq!(s.suggestions.provider(), None);
@@ -1461,7 +1516,7 @@ mod tests {
         s.choose(ProviderKind::Local);
         assert_eq!(
             s.missing().as_deref(),
-            Some("Choose a model in Settings › Code Suggestions")
+            Some("Choose a model in Settings › AI Profiles")
         );
     }
 
@@ -1597,6 +1652,118 @@ mod tests {
         s.google.api_key = "key-google".into();
         let shown = format!("{s:?}");
         assert!(!shown.contains("key-"), "{shown}");
+    }
+
+    #[test]
+    fn old_settings_become_profiles() {
+        let s = Settings::from_toml(
+            "[suggestions]\nenabled = true\nprovider = \"local\"\nendpoint = \"https://api.x.ai/v1\"\napi_key = \"k\"\nmodel = \"grok-4.7\"\ncloud_ok = true\n[suggestions.local]\nmodel = \"qwen2.5-coder-0.5b\"\n",
+        )
+        .unwrap();
+        let ids: Vec<_> = s.ai_profiles.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["qwen2-5-coder-0-5b", "grok"]);
+        let grok = &s.ai_profiles[1];
+        assert_eq!(grok.name, "Grok");
+        assert_eq!(grok.kind, ProviderKind::Chat);
+        assert_eq!(grok.api_key, "k");
+        assert_eq!(grok.model, "grok-4.7");
+        assert!(grok.cloud_ok);
+        assert_eq!(s.ai_profiles[0].name, "Qwen2.5-Coder 0.5B");
+        assert!(
+            !s.ai_profiles[0].cloud_ok,
+            "consent was for the cloud, not this Mac"
+        );
+        assert_eq!(s.suggestions.profile, "qwen2-5-coder-0-5b");
+        assert_eq!(s.ai.profile, "grok");
+        let config = s.suggestions_config();
+        assert_eq!(config.provider(), Some(ProviderKind::Local));
+        assert!(config.enabled);
+    }
+
+    #[test]
+    fn a_profile_with_a_mistake_leaves_the_rest_of_the_file() {
+        let s = Settings::from_toml(
+            "[[ai_profiles]]\nid = \"bad\"\nkind = \"ollama\"\n[[ai_profiles]]\nid = \"good\"\nname = \"Good\"\nkind = \"apple\"\n[editor]\ntab_width = 8\n",
+        )
+        .unwrap();
+        let ids: Vec<_> = s.ai_profiles.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["good"]);
+        assert_eq!(s.editor.tab_width, 8, "the rest is kept");
+        assert!(
+            s.problems.iter().any(|p| p.contains("ai_profiles")),
+            "{:?}",
+            s.problems
+        );
+    }
+
+    #[test]
+    fn migrating_keeps_a_copy_of_the_old_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.toml");
+        let old = "[suggestions]\nendpoint = \"https://api.x.ai/v1\"\napi_key = \"k\"\n";
+        std::fs::write(&file, old).unwrap();
+        let s = Settings::load_from(&file);
+        assert_eq!(s.ai_profiles.len(), 1);
+        let copy = dir.path().join("settings.pre-profiles.toml");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), old);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "only you can read it: it holds keys");
+        // Already migrated: no new copy.
+        std::fs::remove_file(&copy).unwrap();
+        std::fs::write(&file, "ai_profiles = []\n").unwrap();
+        Settings::load_from(&file);
+        assert!(!copy.exists());
+    }
+
+    #[test]
+    fn migrates_only_once() {
+        let s = Settings::from_toml(
+            "[[ai_profiles]]\nid = \"mine\"\nname = \"Mine\"\nkind = \"apple\"\n[suggestions]\nendpoint = \"https://api.x.ai/v1\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.ai_profiles.len(), 1);
+        assert_eq!(s.ai_profiles[0].id, "mine");
+        let none = Settings::from_toml(
+            "ai_profiles = []\n[suggestions]\nendpoint = \"https://api.x.ai/v1\"\n",
+        )
+        .unwrap();
+        assert!(none.ai_profiles.is_empty());
+    }
+
+    #[test]
+    fn saved_settings_have_no_old_fields() {
+        let s = Settings::from_toml(
+            "[suggestions]\nprovider = \"anthropic\"\ncloud_ok = true\n[suggestions.anthropic]\napi_key = \"secret\"\n",
+        )
+        .unwrap();
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert!(text.contains("[[ai_profiles]]"), "{text}");
+        assert_eq!(text.matches("secret").count(), 1, "{text}");
+        assert!(!text.contains("[suggestions.anthropic]"), "{text}");
+        assert!(!text.contains("cloud_ok = true\n[suggestions"), "{text}");
+        let again = Settings::from_toml(&text).unwrap();
+        assert_eq!(again.ai_profiles, s.ai_profiles);
+        assert_eq!(again.suggestions.profile, "anthropic");
+        assert_eq!(again.ai.profile, "anthropic");
+    }
+
+    #[test]
+    fn nothing_set_up_makes_no_profiles() {
+        let s = Settings::from_toml("").unwrap();
+        assert!(s.ai_profiles.is_empty());
+        assert!(s.suggestions.profile.is_empty());
+        assert!(s.ai.profile.is_empty());
+    }
+
+    #[test]
+    fn a_server_on_this_mac_is_named_for_it() {
+        let s = Settings::from_toml(
+            "[suggestions]\nprovider = \"chat\"\nendpoint = \"http://localhost:11434/v1\"\nmodel = \"qwen\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.ai_profiles[0].name, "Ollama");
+        assert_eq!(s.suggestions.profile, "ollama");
     }
 
     #[test]

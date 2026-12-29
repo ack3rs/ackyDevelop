@@ -26,7 +26,7 @@ pub async fn chat(
 ) -> Result<String, String> {
     let model = remote.model.trim();
     if model.is_empty() {
-        return Err("Choose a Google model in Settings › Code Suggestions".into());
+        return Err("Choose a Google model in Settings › AI Profiles".into());
     }
     // It goes into the URL's path: nothing that could change the URL.
     let plain = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
