@@ -121,6 +121,15 @@ impl Provider {
     ) -> Result<String, String> {
         match self.kind() {
             None => return Err(self.not_ready()),
+            Some(ProviderKind::Local) => {
+                if let Self::Local(local) = self
+                    && !crate::ai_profiles::local_can_chat(local)
+                {
+                    return Err(
+                        "This model only completes code: choose one that follows prompts".into(),
+                    );
+                }
+            }
             Some(kind) if !kind.can_chat() => {
                 return Err(format!(
                     "AI Prompts need a chat provider: Code Suggestions is set to {}",
@@ -139,6 +148,14 @@ impl Provider {
             }
             Self::Google(remote) => google::chat(client, remote, system, user, 8192, limit).await,
             Self::Apple => chat::chat(client, &super::apple::remote()?, system, user, limit).await,
+            Self::Local(local) => super::local::chat_engine()
+                .chat(super::local::ChatJob {
+                    model: local_model(local)?,
+                    system: system.to_owned(),
+                    user: user.to_string(),
+                })
+                .await
+                .map_err(|_| "The local model stopped".to_owned())?,
             _ => Err(self.not_ready()),
         }
     }

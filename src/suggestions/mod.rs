@@ -541,12 +541,42 @@ pub mod tests {
         );
     }
 
+    fn ask_now(config: Suggestions) -> Result<String, String> {
+        ask(
+            config,
+            "s".into(),
+            "main.go".into(),
+            json!({}),
+            egui::Context::default(),
+        )
+        .recv()
+        .unwrap()
+    }
+
+    #[test]
+    fn local_instruct_models_answer_prompts() {
+        let mut config = Suggestions {
+            enabled: true,
+            provider: Some(crate::settings::ProviderKind::Local),
+            ..Default::default()
+        };
+        config.local.model = "qwen2.5-coder-0.5b".into();
+        assert_eq!(
+            ask_now(config.clone()),
+            Err("This model only completes code: choose one that follows prompts".into())
+        );
+        // An instruct model goes to the engine: here it isn't downloaded.
+        config.local.model = "custom".into();
+        config.local.custom_path = "/nowhere/model.gguf".into();
+        assert_eq!(
+            ask_now(config),
+            Err("Choose a GGUF file in Settings › AI Profiles".into())
+        );
+    }
+
     #[test]
     fn ask_with_a_provider_that_cannot_chat_says_so() {
-        for kind in [
-            crate::settings::ProviderKind::Fim,
-            crate::settings::ProviderKind::Local,
-        ] {
+        for kind in [crate::settings::ProviderKind::Fim] {
             let config = Suggestions {
                 enabled: true,
                 provider: Some(kind),
