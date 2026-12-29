@@ -15,6 +15,12 @@ pub struct Fake {
     pub answer: Result<HashMap<String, Found>, String>,
     pub gate: Option<Mutex<Receiver<()>>>,
     pub asked: Mutex<usize>,
+    /// Every path it was asked about.
+    pub paths: Mutex<Vec<String>>,
+    /// How many asks run now, and the most at once.
+    pub running: Mutex<(usize, usize)>,
+    /// How long each ask takes.
+    pub delay: std::time::Duration,
 }
 
 impl Fake {
@@ -39,6 +45,9 @@ impl Fake {
                 .collect()),
             gate: None,
             asked: Mutex::new(0),
+            paths: Mutex::new(Vec::new()),
+            running: Mutex::new((0, 0)),
+            delay: std::time::Duration::ZERO,
         }
     }
 
@@ -54,8 +63,16 @@ impl Source for Fake {
     fn name(&self) -> &'static str {
         self.name
     }
-    fn ask(&self, _: &Path, _: &[String]) -> Result<HashMap<String, Found>, String> {
+    fn ask(&self, _: &Path, paths: &[String]) -> Result<HashMap<String, Found>, String> {
         *self.asked.lock().unwrap() += 1;
+        self.paths.lock().unwrap().extend(paths.iter().cloned());
+        {
+            let mut r = self.running.lock().unwrap();
+            r.0 += 1;
+            r.1 = r.1.max(r.0);
+        }
+        std::thread::sleep(self.delay);
+        self.running.lock().unwrap().0 -= 1;
         if let Some(gate) = &self.gate {
             let _ = gate.lock().unwrap().recv();
         }

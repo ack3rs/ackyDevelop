@@ -370,9 +370,15 @@ mod tests {
         .unwrap();
         let paths = vec!["golang.org/x/text".to_owned()];
         let latest = Latest.ask(&dir, &paths).unwrap();
-        assert!(version::newer("v0.3.0", &latest["golang.org/x/text"].version));
+        assert!(version::newer(
+            "v0.3.0",
+            &latest["golang.org/x/text"].version
+        ));
         let outdated = Outdated.ask(&dir, &paths).unwrap();
-        assert!(version::newer("v0.3.0", &outdated["golang.org/x/text"].version));
+        assert!(version::newer(
+            "v0.3.0",
+            &outdated["golang.org/x/text"].version
+        ));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

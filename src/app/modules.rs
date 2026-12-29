@@ -93,8 +93,15 @@ impl Workspace {
                 }
             }
         }
-        if saved || !finished.is_empty() {
+        // Results older than an hour (and go.mod changed elsewhere, by
+        // git pull or go get in a terminal): look again.
+        if self.modules.due() {
+            self.modules.refresh_all(ctx);
+        } else if saved || !finished.is_empty() {
             self.modules.watch_project(&self.project.path, ctx);
+        }
+        if let Some(wait) = self.modules.next_due() {
+            ctx.request_repaint_after(wait.max(std::time::Duration::from_secs(1)));
         }
         if let Some(action) = self.editor.module_action.take() {
             self.module_action(action, ctx);
@@ -290,18 +297,10 @@ fn gowork_marks(modules: &gomod::Modules, path: &Path, text: &str) -> Marks {
             marks.footer = footer(&report);
         }
         let list: Vec<(String, String, String, bool)> = {
-            let mut list: Vec<_> = gomod
-                .requires
-                .iter()
-                .filter_map(|r| {
-                    let f = report.updates.get(&r.path)?;
-                    Some((
-                        r.path.clone(),
-                        r.version.clone(),
-                        f.version.clone(),
-                        r.indirect,
-                    ))
-                })
+            let mut list: Vec<_> = modules
+                .behind(&dir)
+                .into_iter()
+                .map(|(r, f)| (r.path, r.version, f.version, r.indirect))
                 .collect();
             list.sort_by_key(|(_, _, _, indirect)| *indirect);
             list

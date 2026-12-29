@@ -8,8 +8,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use super::check::{self, Answer, Report, Source};
+use super::check::{self, Answer, Found, Report, Source};
 use super::parse::{self, GoMod};
+use super::version;
 
 /// Runs `go` for updates; tests use a fake.
 pub trait GoRunner: Send + Sync {
@@ -35,6 +36,8 @@ impl GoRunner for RealGo {
 
 /// How long results are trusted before checking again.
 pub const MAX_AGE: Duration = Duration::from_secs(60 * 60);
+/// How many checks run at once.
+const AT_ONCE: usize = 4;
 /// How long a finished line keeps its tick.
 const TICK_FOR: Duration = Duration::from_secs(2);
 
@@ -116,6 +119,8 @@ pub struct Modules {
     lines: HashMap<(PathBuf, String), (LineState, Instant)>,
     finished: Vec<PathBuf>,
     pub max_age: Duration,
+    /// Checks running, and a wake-up when one ends.
+    limit: Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>,
 }
 
 /// Every go.mod under `root` (the file walker's folders), and the go.work
@@ -191,6 +196,7 @@ impl Modules {
             lines: HashMap::new(),
             finished: Vec::new(),
             max_age: MAX_AGE,
+            limit: Arc::default(),
         }
     }
 
@@ -213,14 +219,9 @@ impl Modules {
 
     /// Each (path, newer version) to update in the go.mod in `dir`.
     pub fn pending(&self, dir: &Path) -> Vec<(String, String)> {
-        let (Some(entry), Some(report)) = (self.entries.get(dir), self.report(dir)) else {
-            return Vec::new();
-        };
-        entry
-            .gomod
-            .requires
-            .iter()
-            .filter_map(|r| Some((r.path.clone(), report.updates.get(&r.path)?.version.clone())))
+        self.behind(dir)
+            .into_iter()
+            .map(|(r, f)| (r.path, f.version))
             .collect()
     }
 
@@ -294,22 +295,38 @@ impl Modules {
         }
         entry.stale = false;
         let (send, answers) = mpsc::channel();
+        // Never ask about a replaced module or a workspace member: go get
+        // wouldn't, and the path may be private.
         let paths: Vec<String> = entry
             .gomod
             .requires
             .iter()
+            .filter(|r| !entry.skip.contains(&r.path))
             .map(|r| r.path.clone())
             .collect();
         for source in &self.sources {
-            let (source, send, dir, paths, ctx) = (
+            let (source, send, dir, paths, ctx, limit) = (
                 source.clone(),
                 send.clone(),
                 dir.to_path_buf(),
                 paths.clone(),
                 ctx.clone(),
+                self.limit.clone(),
             );
             std::thread::spawn(move || {
-                let _ = send.send((source.name(), source.ask(&dir, &paths)));
+                // A few at a time: they share the module cache and network.
+                let (count, freed) = &*limit;
+                {
+                    let mut n = count.lock().unwrap_or_else(|e| e.into_inner());
+                    while *n >= AT_ONCE {
+                        n = freed.wait(n).unwrap_or_else(|e| e.into_inner());
+                    }
+                    *n += 1;
+                }
+                let answer = source.ask(&dir, &paths);
+                *count.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+                freed.notify_one();
+                let _ = send.send((source.name(), answer));
                 ctx.request_repaint();
             });
         }
@@ -318,6 +335,42 @@ impl Modules {
             got: Vec::new(),
             expected: self.sources.len(),
         });
+    }
+
+    /// Some module's results are older than `max_age`.
+    pub fn due(&self) -> bool {
+        self.finding.is_none()
+            && self.entries.values().any(|e| {
+                e.round.is_none() && e.checked_at.is_some_and(|at| at.elapsed() >= self.max_age)
+            })
+    }
+
+    /// How long until some module's results are too old.
+    pub fn next_due(&self) -> Option<Duration> {
+        self.entries
+            .values()
+            .filter_map(|e| e.checked_at)
+            .map(|at| self.max_age.saturating_sub(at.elapsed()))
+            .min()
+    }
+
+    /// Each `require` in the go.mod in `dir` that is still behind what was
+    /// found (never a version at or below the one written now), and what
+    /// was found.
+    pub fn behind(&self, dir: &Path) -> Vec<(parse::Require, Found)> {
+        let (Some(entry), Some(report)) = (self.entries.get(dir), self.report(dir)) else {
+            return Vec::new();
+        };
+        entry
+            .gomod
+            .requires
+            .iter()
+            .filter(|r| !entry.skip.contains(&r.path))
+            .filter_map(|r| {
+                let f = report.updates.get(&r.path)?;
+                version::newer(&r.version, &f.version).then(|| (r.clone(), f.clone()))
+            })
+            .collect()
     }
 
     /// Check `dir` again at its next `want`.
@@ -361,6 +414,13 @@ impl Modules {
     }
 
     fn take_project(&mut self, found: (Vec<PathBuf>, Option<PathBuf>), ctx: &egui::Context) {
+        // Forget go.mod files that are gone.
+        let dirs: HashSet<PathBuf> = found
+            .0
+            .iter()
+            .map(|p| p.parent().unwrap_or(Path::new("")).to_path_buf())
+            .collect();
+        self.entries.retain(|dir, _| dirs.contains(dir));
         for (path, gomod, skip) in read_project(&found.0, found.1.as_deref()) {
             let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
             self.want(&dir, gomod, skip, ctx);
@@ -378,7 +438,9 @@ impl Modules {
 
     pub fn summary(&self) -> Summary {
         let mut s = Summary {
-            checking: self.finding.is_some(),
+            // Only before anything is known: looking again (after a save)
+            // must not flash "Checking…".
+            checking: self.finding.is_some() && self.found.is_none(),
             failed: self
                 .lines
                 .values()
@@ -398,17 +460,12 @@ impl Modules {
             if entry.shown.is_none() && entry.round.is_some() {
                 s.checking = true;
             }
-            let Some(report) = self.report(dir) else {
-                continue;
-            };
             let (mut direct, mut indirect) = (0, 0);
-            for require in &entry.gomod.requires {
-                if report.updates.contains_key(&require.path) {
-                    if require.indirect {
-                        indirect += 1;
-                    } else {
-                        direct += 1;
-                    }
+            for (require, _) in self.behind(dir) {
+                if require.indirect {
+                    indirect += 1;
+                } else {
+                    direct += 1;
                 }
             }
             if direct + indirect > 0 {
@@ -852,6 +909,115 @@ mod tests {
                 indirect: 1
             }]
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn skipped_paths_are_not_sent_to_sources() {
+        let a = Fake::new("A", &[]);
+        let mut m = Modules::new(vec![a.clone()], Arc::new(FakeGo::default()));
+        let dir = PathBuf::from("/p");
+        let skip = HashSet::from(["golang.org/x/text".to_owned()]);
+        m.want(&dir, parse::parse_mod(GOMOD), skip, &ctx());
+        until(&mut m, |m| {
+            m.report(&dir).is_some_and(|r| r.sources.len() == 1)
+        });
+        let asked = a.paths.lock().unwrap().clone();
+        assert!(
+            !asked.contains(&"golang.org/x/text".to_owned()),
+            "{asked:?}"
+        );
+        assert!(asked.contains(&"golang.org/x/sync".to_owned()));
+    }
+
+    #[test]
+    fn pending_and_summary_ignore_versions_no_longer_newer() {
+        let a = Fake::new("A", &[("golang.org/x/text", "v0.31.0")]);
+        let mut m = Modules::new(vec![a], Arc::new(FakeGo::default()));
+        let dir = PathBuf::from("/p");
+        m.want(&dir, parse::parse_mod(GOMOD), HashSet::new(), &ctx());
+        until(&mut m, |m| {
+            m.report(&dir).is_some_and(|r| !r.updates.is_empty())
+        });
+        assert_eq!(
+            m.pending(&dir),
+            [("golang.org/x/text".to_owned(), "v0.31.0".to_owned())]
+        );
+        // Bumped by hand past what the old report says; its re-check is slow.
+        let (slow, _gate) = Fake::gated("B", &[]);
+        m.sources = vec![slow];
+        m.refresh(&dir);
+        let bumped = GOMOD.replace("text v0.14.0", "text v0.40.0");
+        m.want(&dir, parse::parse_mod(&bumped), HashSet::new(), &ctx());
+        assert!(m.pending(&dir).is_empty(), "never a downgrade");
+    }
+
+    #[test]
+    fn due_once_results_are_too_old() {
+        let a = Fake::new("A", &[]);
+        let mut m = Modules::new(vec![a], Arc::new(FakeGo::default()));
+        let dir = PathBuf::from("/p");
+        m.want(&dir, parse::parse_mod(GOMOD), HashSet::new(), &ctx());
+        until(&mut m, |m| m.report(&dir).is_some());
+        assert!(!m.due());
+        m.max_age = Duration::ZERO;
+        assert!(m.due());
+    }
+
+    #[test]
+    fn at_most_four_checks_run_at_once() {
+        let mut fake = Fake::plain("A", &[]);
+        fake.delay = Duration::from_millis(30);
+        let a = Arc::new(fake);
+        let mut m = Modules::new(vec![a.clone()], Arc::new(FakeGo::default()));
+        for k in 0..12 {
+            let dir = PathBuf::from(format!("/p{k}"));
+            m.want(&dir, parse::parse_mod(GOMOD), HashSet::new(), &ctx());
+        }
+        until(&mut m, |m| {
+            (0..12).all(|k| m.report(&PathBuf::from(format!("/p{k}"))).is_some())
+        });
+        let most = a.running.lock().unwrap().1;
+        assert!((1..=4).contains(&most), "{most} at once");
+    }
+
+    #[test]
+    fn looking_again_never_shows_checking() {
+        let root = std::env::temp_dir().join(format!("acky-gomod-{}-again", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("go.mod"), GOMOD).unwrap();
+        let a = Fake::new("A", &[("golang.org/x/text", "v0.31.0")]);
+        let mut m = Modules::new(vec![a], Arc::new(FakeGo::default()));
+        m.watch_project(&root, &ctx());
+        until(&mut m, |m| !m.summary().checking);
+        m.watch_project(&root, &ctx());
+        assert!(!m.summary().checking, "no flash of Checking… on a save");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_removed_go_mod_is_never_due() {
+        let root = std::env::temp_dir().join(format!("acky-gomod-{}-removed", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("old")).unwrap();
+        std::fs::write(root.join("go.mod"), GOMOD).unwrap();
+        std::fs::write(root.join("old/go.mod"), GOMOD).unwrap();
+        let mut m = Modules::new(vec![Fake::new("A", &[])], Arc::new(FakeGo::default()));
+        m.watch_project(&root, &ctx());
+        until(&mut m, |m| {
+            !m.summary().checking && m.entries.values().all(|e| e.round.is_none())
+        });
+        std::fs::remove_dir_all(root.join("old")).unwrap();
+        m.max_age = Duration::ZERO;
+        m.refresh_all(&ctx());
+        assert!(!m.due(), "not while looking");
+        until(&mut m, |m| {
+            m.finding.is_none() && m.entries.values().all(|e| e.round.is_none())
+        });
+        m.max_age = Duration::from_secs(3600);
+        assert!(!m.due());
+        assert_eq!(m.entries.len(), 1, "the removed one is forgotten");
         let _ = std::fs::remove_dir_all(root);
     }
 }
