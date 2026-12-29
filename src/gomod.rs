@@ -4,5 +4,7 @@
 pub mod parse;
 pub mod version;
 pub mod check;
+pub mod service;
 
 pub use parse::{GoMod, GoWork, Require, Use, is_go_mod, is_go_work, parse_mod, parse_work};
+pub use service::{LineState, ModCount, Modules, Summary};

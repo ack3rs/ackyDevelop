@@ -16,6 +16,8 @@ pub struct Require {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GoMod {
+    /// The `module` line's path.
+    pub module: Option<String>,
     pub requires: Vec<Require>,
     /// Module paths with a `replace`, with or without a version.
     pub replaced: HashSet<String>,
@@ -121,6 +123,7 @@ pub fn parse_mod(text: &str) -> GoMod {
                 line: d.line,
                 indirect: d.comment == "indirect" || d.comment.starts_with("indirect;"),
             }),
+            ("module", [path]) => m.module = Some(path.clone()),
             ("replace", [path, ..]) => {
                 m.replaced.insert(path.clone());
             }
@@ -165,6 +168,7 @@ mod tests {
         let m = parse_mod(
             "module example.com/shop\n\ngo 1.23\n\nrequire golang.org/x/text v0.14.0\n\nrequire (\n\tgithub.com/a-h/templ v0.2.771\n\t\"github.com/go-chi/chi/v5\" v5.0.12\n)\n",
         );
+        assert_eq!(m.module.as_deref(), Some("example.com/shop"));
         assert_eq!(
             m.requires,
             vec![
