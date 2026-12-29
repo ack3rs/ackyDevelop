@@ -1527,6 +1527,9 @@ fn where_a_prompt_sends_code_can_be_closed() {
     h.app.settings.suggestions.profile = "grok".into();
     suggestions_page(&mut h);
     assert!(!h.has_text("Code you edit is sent to api.x.ai"));
+}
+
+#[test]
 fn a_profile_can_be_tested_and_says_why_it_failed() {
     use crate::settings::ProviderKind;
     let (base, _seen) = crate::suggestions::tests::serve(|_| {
