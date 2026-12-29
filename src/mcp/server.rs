@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -64,7 +64,8 @@ struct Shared {
     /// of the app.
     projects: Mutex<Vec<(String, PathBuf)>>,
     /// HTTP clients' names, by the session id given when they said hello.
-    sessions: Mutex<HashMap<String, String>>,
+    /// Each session's client, and when it said hello.
+    sessions: Mutex<HashMap<String, (String, Instant)>>,
     /// HTTP calls waiting, by session and request, for cancelling.
     waiting: Mutex<HashMap<(String, String), Arc<AtomicBool>>>,
     sink: Sink,
@@ -468,19 +469,33 @@ fn answer(shared: &Shared, stream: &TcpStream) -> Result<Reply, Option<u16>> {
         let id = random().map_err(|_| None)?;
         headers = format!("Mcp-Session-Id: {id}\r\n");
         let mut sessions = lock(&shared.sessions);
-        if sessions.len() >= 200 {
-            sessions.clear();
+        if sessions.len() >= 200
+            && let Some(oldest) = sessions
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(id, _)| id.clone())
+        {
+            sessions.remove(&oldest);
         }
-        sessions.insert(id, name);
+        sessions.insert(id, (name, Instant::now()));
     }
     if let Some(id) = protocol::cancels(&message)
         && let Some(gone) = lock(&shared.waiting).get(&(session.clone(), id))
     {
         gone.store(true, Ordering::Relaxed);
     }
+    // A session this server doesn't know (forgotten, or from before a
+    // restart): the client must say hello again. No session at all is
+    // fine, for clients that never keep one.
+    if !session.is_empty()
+        && protocol::client(&message).is_none()
+        && !lock(&shared.sessions).contains_key(&session)
+    {
+        return Err(Some(404));
+    }
     let client = lock(&shared.sessions)
         .get(&session)
-        .cloned()
+        .map(|(name, _)| name.clone())
         .unwrap_or_default();
     let there = || still_there(|on| stream.set_nonblocking(on), || stream.peek(&mut [0]));
     let reply = protocol::handle(&message, &|tool, args| {
@@ -597,7 +612,6 @@ pub mod tests {
     use super::super::bridge;
     use super::super::route::Target;
     use super::*;
-    use std::time::Instant;
 
     /// An app that answers with what it was asked; `wait` never answers.
     pub fn server(dir: &Path) -> (Server, mpsc::Receiver<Call>) {
@@ -844,6 +858,60 @@ pub mod tests {
         let headers = format!("{KEY}mcp-session-id: {session}\r\n");
         let (_, body) = post(at, &headers, &read(2, "a").to_string());
         assert!(body.contains("Tester[2J read_file"), "{body}");
+    }
+
+    /// Say hello as `name`: the session id it's given.
+    fn session(at: SocketAddr, name: &str) -> String {
+        let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                           "params": {"clientInfo": {"name": name}}});
+        let mut s = TcpStream::connect(at).unwrap();
+        let body = hello.to_string();
+        let len = body.len();
+        write!(
+            s,
+            "POST /mcp HTTP/1.1\r\nHost: {at}\r\n{KEY}Content-Length: {len}\r\n\r\n{body}"
+        )
+        .unwrap();
+        let mut text = String::new();
+        s.read_to_string(&mut text).unwrap();
+        text.lines()
+            .find_map(|l| l.strip_prefix("Mcp-Session-Id: "))
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn an_unknown_session_is_told_to_start_again() {
+        let dir = folder();
+        let (server, _rx) = server(dir.path());
+        let at = server.http.clone().unwrap();
+        let headers = format!("{KEY}mcp-session-id: made-up\r\n");
+        assert_eq!(post(at, &headers, &read(2, "a").to_string()).0, 404);
+        // Without a session (a client that never keeps one) still works.
+        assert_eq!(post(at, KEY, &read(2, "a").to_string()).0, 200);
+    }
+
+    #[test]
+    fn a_full_table_forgets_only_the_oldest_session() {
+        let dir = folder();
+        let (server, _rx) = server(dir.path());
+        let at = server.http.clone().unwrap();
+        let first = session(at, "First");
+        let second = session(at, "Second");
+        for k in 0..199 {
+            session(at, &format!("C{k}"));
+        }
+        let ask = |id: &str| {
+            post(
+                at,
+                &format!("{KEY}mcp-session-id: {id}\r\n"),
+                &read(2, "a").to_string(),
+            )
+        };
+        assert_eq!(ask(&first).0, 404, "the oldest goes");
+        let (status, body) = ask(&second);
+        assert_eq!(status, 200);
+        assert!(body.contains("Second read_file"), "{body}");
     }
 
     #[test]

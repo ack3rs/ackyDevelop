@@ -114,7 +114,13 @@ pub fn start(
             let names = unsaved(ws, args)?;
             let names: Vec<String> = names.iter().map(|(_, p)| shown(ws, p)).collect();
             let title = match names.as_slice() {
-                [] => return done("Nothing to save".into()),
+                [] => {
+                    let left = left_unsaved(ws, args);
+                    return done(match left.is_empty() {
+                        true => "Nothing to save".into(),
+                        false => format!("Nothing to save: {} is off limits", left.join(", ")),
+                    });
+                }
                 [one] => format!("save {one}"),
                 more => format!("save {} files", more.len()),
             };
@@ -200,6 +206,9 @@ pub fn perform(
                 };
                 failed = true;
                 said.push(format!("{name} wasn't saved: {problem}"));
+            }
+            for name in left_unsaved(ws, args) {
+                said.push(format!("Left {name} unsaved: it's off limits"));
             }
             let said = match said.is_empty() {
                 true => "Nothing to save".into(),
@@ -438,7 +447,24 @@ fn unsaved(ws: &Workspace, args: &Value) -> Result<Vec<(u64, PathBuf)>, String> 
     Ok(docs
         .filter_map(|d| Some((d.id, d.path.clone()?)))
         .filter(|(_, p)| only.as_ref().is_none_or(|o| o == p))
+        // Saving everything still never touches what it couldn't name.
+        .filter(|(_, p)| changeable(p).is_ok())
         .collect())
+}
+
+/// Unsaved tabs `save_file` with no path leaves alone, as shown.
+fn left_unsaved(ws: &Workspace, args: &Value) -> Vec<String> {
+    if text(args, "path").is_some() {
+        return Vec::new();
+    }
+    ws.editor
+        .docs
+        .iter()
+        .filter(|d| d.is_dirty())
+        .filter_map(|d| d.path.as_ref())
+        .filter(|p| changeable(p).is_err())
+        .map(|p| shown(ws, p))
+        .collect()
 }
 
 /// Lines to show in a question, with nothing able to disguise itself.

@@ -507,3 +507,49 @@ fn a_call_whose_window_has_gone_is_told_the_project_closed() {
         Err("The project was closed".into())
     );
 }
+
+#[test]
+fn saving_everything_leaves_protected_files_alone() {
+    let mut h = Harness::with_files(
+        "mcp-save-protected",
+        &[
+            ("a.txt", "one\n"),
+            (".env", "KEY=1\n"),
+            (".acky/x.toml", "x\n"),
+        ],
+    );
+    for rel in ["a.txt", ".env", ".acky/x.toml"] {
+        let path = h.dir.join(rel);
+        h.ws().editor.open(&path);
+        h.frame(vec![]);
+        let active = h.ws().editor.active;
+        h.ws().editor.docs[active].replace_ranges(&[(0..0, "edited ".to_owned())], None);
+    }
+    let pending = h.send("save_file", json!({}));
+    assert!(h.mentions("Tester wants to save a.txt"));
+    h.reply("Allow");
+    let said = h.answer(&pending).unwrap();
+    assert_eq!(
+        fs::read_to_string(h.dir.join("a.txt")).unwrap(),
+        "edited one\n"
+    );
+    assert_eq!(fs::read_to_string(h.dir.join(".env")).unwrap(), "KEY=1\n");
+    assert_eq!(
+        fs::read_to_string(h.dir.join(".acky/x.toml")).unwrap(),
+        "x\n"
+    );
+    assert!(said.contains(".env"), "say what was left: {said}");
+}
+
+#[test]
+fn saving_only_protected_files_says_why_nothing_was_saved() {
+    let mut h = Harness::with_files("mcp-save-only-env", &[(".env", "KEY=1\n")]);
+    let path = h.dir.join(".env");
+    h.ws().editor.open(&path);
+    h.frame(vec![]);
+    let active = h.ws().editor.active;
+    h.ws().editor.docs[active].replace_ranges(&[(0..0, "X".to_owned())], None);
+    let said = h.tool("save_file", json!({})).unwrap();
+    assert!(said.contains(".env is off limits"), "{said}");
+    assert_eq!(fs::read_to_string(h.dir.join(".env")).unwrap(), "KEY=1\n");
+}
