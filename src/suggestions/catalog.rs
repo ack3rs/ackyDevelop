@@ -27,9 +27,10 @@ pub struct Pinned {
     pub follows_prompts: bool,
 }
 
-/// Base Qwen2.5-Coder in the llama.cpp project's own GGUF builds, and
-/// JetBrains' Mellum. All Apache 2.0.
-pub const CATALOG: [Pinned; 3] = [
+/// Base Qwen2.5-Coder in the llama.cpp project's own GGUF builds and
+/// JetBrains' Mellum, which complete code; then Qwen's own Instruct builds,
+/// which follow AI Prompts. All Apache 2.0.
+pub const CATALOG: [Pinned; 5] = [
     Pinned {
         id: "qwen2.5-coder-0.5b",
         tier: "Ultra-lightweight",
@@ -68,6 +69,32 @@ pub const CATALOG: [Pinned; 3] = [
         sha256: "f8a8ae8f8b02cd992716e8849fe0424184bc7a26c2b829131ed558567307c5b2",
         memory: 5_000_000_000,
         follows_prompts: false,
+    },
+    Pinned {
+        id: "qwen2.5-coder-1.5b-instruct",
+        tier: "Quick",
+        title: "Qwen2.5-Coder 1.5B Instruct",
+        about: "Good for comments and small edits",
+        repo: "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF",
+        revision: "f86cb2c1fa58255f8052cc32aeede1b7482d4361",
+        file: "qwen2.5-coder-1.5b-instruct-q8_0.gguf",
+        size: 1_894_532_160,
+        sha256: "507de59046601282ba768a9789900e6ccf60ed93ddf346730b7c68eb0715bc47",
+        memory: 2_400_000_000,
+        follows_prompts: true,
+    },
+    Pinned {
+        id: "qwen2.5-coder-7b-instruct",
+        tier: "Better",
+        title: "Qwen2.5-Coder 7B Instruct",
+        about: "Writes better code, slower",
+        repo: "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
+        revision: "13fb94bfda8c8cf22497dc57b78f391a9acb426a",
+        file: "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+        size: 4_683_073_536,
+        sha256: "509287f78cb4d4cf6b3843734733b914b2c158e43e22a7f4bf5e963800894d3c",
+        memory: 6_000_000_000,
+        follows_prompts: true,
     },
 ];
 
@@ -328,6 +355,33 @@ fn fetch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn instruct_models_are_pinned() {
+        let quick = find("qwen2.5-coder-1.5b-instruct").expect("1.5B Instruct");
+        assert_eq!(quick.repo, "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF");
+        assert_eq!(quick.revision, "f86cb2c1fa58255f8052cc32aeede1b7482d4361");
+        assert_eq!(quick.file, "qwen2.5-coder-1.5b-instruct-q8_0.gguf");
+        assert_eq!(quick.size, 1_894_532_160);
+        assert_eq!(
+            quick.sha256,
+            "507de59046601282ba768a9789900e6ccf60ed93ddf346730b7c68eb0715bc47"
+        );
+        assert!(quick.follows_prompts);
+        let better = find("qwen2.5-coder-7b-instruct").expect("7B Instruct");
+        assert_eq!(better.repo, "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF");
+        assert_eq!(better.revision, "13fb94bfda8c8cf22497dc57b78f391a9acb426a");
+        assert_eq!(better.file, "qwen2.5-coder-7b-instruct-q4_k_m.gguf");
+        assert_eq!(better.size, 4_683_073_536);
+        assert_eq!(
+            better.sha256,
+            "509287f78cb4d4cf6b3843734733b914b2c158e43e22a7f4bf5e963800894d3c"
+        );
+        assert!(better.follows_prompts);
+        for id in ["qwen2.5-coder-0.5b", "qwen2.5-coder-1.5b", "mellum-4b"] {
+            assert!(!find(id).unwrap().follows_prompts, "{id}");
+        }
+    }
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::time::Duration;

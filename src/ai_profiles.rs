@@ -368,6 +368,7 @@ mod tests {
     fn completion_model_cannot_answer_prompts() {
         assert!(!local("f", "Fast", "qwen2.5-coder-0.5b").can_chat());
         assert!(local("c", "Custom", "custom").can_chat());
+        assert!(local("i", "Instruct", "qwen2.5-coder-1.5b-instruct").can_chat());
         assert!(!profile("fim", "FIM", ProviderKind::Fim).can_chat());
         assert!(profile("apple", "Apple", ProviderKind::Apple).can_chat());
         assert!(grok().can_chat());
