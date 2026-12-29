@@ -214,18 +214,20 @@ impl Syntax {
             return;
         }
 
-        if lang == Lang::Env {
+        // Read line by line: only the lines on screen are scanned.
+        if lang == Lang::Env || lang == Lang::GoMod {
             self.tree = None;
             self.injections.clear();
             if !visible.is_empty() {
                 let start = rope.line_to_byte(rope.byte_to_line(visible.start));
                 let end = rope.line_to_byte(rope.byte_to_line(visible.end - 1) + 1);
                 let text = rope.byte_slice(start..end).to_string();
-                flatten(
-                    highlight::env::tokens(&text, start),
-                    visible,
-                    &mut self.spans,
-                );
+                let tokens = if lang == Lang::Env {
+                    highlight::env::tokens(&text, start)
+                } else {
+                    highlight::gomod::tokens(&text, start)
+                };
+                flatten(tokens, visible, &mut self.spans);
             }
             return;
         }

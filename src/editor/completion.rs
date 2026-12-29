@@ -108,6 +108,7 @@ impl CompletionProvider for Local {
             Lang::Yaml
             | Lang::Toml
             | Lang::Env
+            | Lang::GoMod
             | Lang::Make
             | Lang::Shell
             | Lang::Python

@@ -767,6 +767,7 @@ fn comment_line_uses_the_languages_marks() {
     comments(Lang::Toml, "|a = 1", "# |a = 1");
     comments(Lang::Env, "KEY=1|", "# KEY=1|");
     comments(Lang::Make, "\tgo build|", "\t# go build|");
+    comments(Lang::GoMod, "require x v1|", "// require x v1|");
     comments(Lang::Html, "  <p>hi|</p>", "  <!-- <p>hi|</p> -->");
     comments(Lang::Markdown, "# Title|", "<!-- # Title| -->");
     comments(Lang::Css, "color: red;|", "/* color: red;| */");

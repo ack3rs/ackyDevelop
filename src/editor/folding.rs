@@ -72,6 +72,7 @@ fn kinds(lang: Lang) -> &'static [(&'static str, bool)] {
         ],
         Lang::Toml => &[("table", false), ("table_array_element", false)],
         Lang::Env
+        | Lang::GoMod
         | Lang::Make
         | Lang::Shell
         | Lang::Python
