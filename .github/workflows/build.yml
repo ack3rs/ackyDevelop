@@ -1,9 +1,12 @@
 name: Build
 
-# Only ever run by the Release workflow, for a tag from `make release`: it
-# runs these checks and uses their packages. Nothing builds on a push or a
-# pull request.
+# make check on every pull request and every push to master, so a change is
+# checked before it's merged (#100). The Release workflow also calls it for
+# a tag from `make release`: only then is the app packaged.
 on:
+  pull_request:
+  push:
+    branches: [master]
   workflow_call:
 
 permissions:
@@ -14,9 +17,10 @@ defaults:
     shell: bash
 
 concurrency:
-  # In a call from Release, github.workflow is "Release".
+  # In a call from Release, github.workflow is "Release". A newer push to
+  # the same pull request stops the older check.
   group: build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -109,7 +113,9 @@ jobs:
           fish --version
           make check
 
+      # Only a release (a tag) is packaged.
       - name: Package
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
           make dist XCODE_DEV="${XCODE_DEV:-}"
           git diff --exit-code -- Cargo.lock
@@ -137,9 +143,34 @@ jobs:
           shasum -a 256 -- ackyDevelop-* > SHA256SUMS
           shasum -a 256 -c SHA256SUMS
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ackyDevelop-${{ matrix.platform }}-${{ matrix.arch }}
           path: packages/
           if-no-files-found: error
           compression-level: 0
+
+  # Cargo.toml's rust-version is the oldest Rust that builds it: prove it.
+  oldest-rust:
+    name: Builds with Rust 1.96
+    # Not for a release: the check job is enough there.
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust 1.96
+        run: |
+          rustup toolchain install 1.96 --profile minimal
+          rustup default 1.96
+          rustc --version
+
+      - name: Build
+        run: cargo check --locked --all-targets

@@ -2,7 +2,8 @@ name: Release
 
 # Only `make release` starts this: it bumps the version and pushes a tag
 # vX.Y.Z, and the tag checks and builds every platform, publishes a GitHub
-# release and updates ack3rs/homebrew-tap. Nothing else builds or releases.
+# release and updates ack3rs/homebrew-tap. Nothing else releases (pull
+# requests and master are checked by Build, but never packaged).
 #
 # The Mac app is signed with the Developer ID and notarised only when the
 # repository variable APPLE_SIGNING is true. Until Apple's agreements are
