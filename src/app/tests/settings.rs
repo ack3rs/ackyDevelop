@@ -169,6 +169,32 @@ fn about_shows_the_logo_and_thanks_every_project() {
 }
 
 #[test]
+fn about_links_to_the_website_under_the_version() {
+    let mut h = Harness::new("about-site");
+    h.app.settings_ui.open = true;
+    h.app.settings_ui.show_pane(settings_window::Pane::About);
+    for _ in 0..4 {
+        h.frame(vec![]);
+    }
+    let bounds = |h: &Harness, text: &str| {
+        h.nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(text) || n.value() == Some(text))
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("{text}"))
+    };
+    let version = bounds(&h, concat!("Version ", env!("CARGO_PKG_VERSION")));
+    let link = bounds(&h, "www.acky.com/ackydevelop");
+    assert!(link.y0 >= version.y1, "under the version");
+    assert!(
+        (link.x0 - version.x0).abs() < 1.0,
+        "lined up with the version"
+    );
+    h.mouse_click("www.acky.com/ackydevelop");
+    assert_eq!(h.app.opened_urls, ["https://www.acky.com/ackydevelop"]);
+}
+
+#[test]
 fn a_project_reopens_its_window_where_it_was() {
     let mut h = Harness::new("window-place");
     let ctx = h.ctx.clone();

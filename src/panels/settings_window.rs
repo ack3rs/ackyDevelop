@@ -1066,8 +1066,7 @@ fn about_header(ui: &mut Ui, state: &mut SettingsUi) {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let text = ui.text_style_height(&egui::TextStyle::Heading)
-                    + 4.0
-                    + ui.text_style_height(&egui::TextStyle::Body);
+                    + 2.0 * (4.0 + ui.text_style_height(&egui::TextStyle::Body));
                 ui.add_space(((side - text) / 2.0).max(0.0));
                 ui.add(
                     egui::Label::new(
@@ -1081,10 +1080,32 @@ fn about_header(ui: &mut Ui, state: &mut SettingsUi) {
                     "Version ",
                     env!("CARGO_PKG_VERSION")
                 ))));
+                website_link(ui, &mut state.requests);
             });
         });
         ui.add_space(14.0);
     });
+}
+
+/// The website, under the version: opens in the browser.
+fn website_link(ui: &mut Ui, requests: &mut Vec<Request>) {
+    const SHOWN: &str = "www.acky.com/ackydevelop";
+    const URL: &str = "https://www.acky.com/ackydevelop";
+    let c = theme::c();
+    let text = suggestions::help_rich(SHOWN).color(c.accent);
+    let link = ui
+        .add(egui::Label::new(text).sense(Sense::click()))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(URL);
+    if link.hovered() {
+        let r = link.rect;
+        ui.painter()
+            .hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, c.accent));
+    }
+    link.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, SHOWN));
+    if link.clicked() {
+        requests.push(Request::OpenUrl(URL));
+    }
 }
 
 /// Every open-source project built in, with its licence (#73). A name
