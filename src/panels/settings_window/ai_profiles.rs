@@ -29,6 +29,7 @@ fn apply(list: &mut Vec<Profile>, op: ListOp) -> usize {
         ListOp::New => {
             let name = new_name("New Profile", list);
             let id = unique_id(&name, list);
+            log(format!("Added AI profile {name}"));
             list.push(Profile {
                 id,
                 name,
@@ -40,13 +41,44 @@ fn apply(list: &mut Vec<Profile>, op: ListOp) -> usize {
             let mut copy = list[i].clone();
             copy.name = new_name(&format!("{} copy", copy.name), list);
             copy.id = unique_id(&copy.name, list);
+            log(format!(
+                "Added AI profile {}, a copy of {}",
+                copy.name, list[i].name
+            ));
             list.insert(i + 1, copy);
             i + 1
         }
         ListOp::Delete(i) => {
-            list.remove(i);
+            let gone = list.remove(i);
+            log(format!("Deleted AI profile {}", gone.name));
             i.min(list.len().saturating_sub(1))
         }
+    }
+}
+
+/// A line in Activity about AI profiles.
+fn log(text: String) {
+    crate::activity::note(crate::activity::Kind::Ai, text);
+}
+
+/// Log what changed in a profile that's worth a line: what it runs on, its
+/// model on this Mac, and leave to send code to a cloud host. Typing in a
+/// field isn't: that would be a line a key.
+fn log_changes(before: &Profile, after: &Profile) {
+    let name = &after.name;
+    if after.kind != before.kind {
+        log(format!("{name} now runs on {}", after.kind.title()));
+    } else if after.kind == ProviderKind::Local && after.local.model != before.local.model {
+        let model = match crate::suggestions::catalog::find(&after.local.model) {
+            Some(m) => m.title.to_owned(),
+            None => "a GGUF file of your own".to_owned(),
+        };
+        log(format!("{name} now uses {model}"));
+    }
+    if after.cloud_ok && !before.cloud_ok {
+        let host = after.config(&Suggestions::default()).sends_to();
+        let host = host.unwrap_or_else(|| after.kind.title().to_owned());
+        log(format!("{name} may send your code to {host}"));
     }
 }
 
@@ -428,6 +460,7 @@ fn editor(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings, op: &mut
     suggestions::after(ui.ctx(), &mut state.profile_suggest, &mut s);
     let p = &mut settings.ai_profiles[i];
     p.take(&s);
+    let was = before.clone();
     if p.kind != before.kind {
         let id = p.id.clone();
         if let Some(back) = state.profile_stash.remove(&(id.clone(), p.kind.title())) {
@@ -441,6 +474,7 @@ fn editor(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings, op: &mut
             .profile_stash
             .insert((id, before.kind.title()), before);
     }
+    log_changes(&was, &settings.ai_profiles[i]);
 
     caption(ui, "USED BY");
     card(ui, false, |ui| {

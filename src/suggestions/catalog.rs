@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// One model file, exactly as published.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Pinned {
     /// Its name in settings.toml.
     pub id: &'static str,
@@ -142,6 +142,10 @@ pub fn remove_in(p: &Pinned, dir: &Path) -> std::io::Result<()> {
             _ => {}
         }
     }
+    crate::activity::note(
+        crate::activity::Kind::Ai,
+        format!("Removed {} from this Mac", p.title),
+    );
     Ok(())
 }
 
@@ -223,7 +227,39 @@ pub fn forget(id: &str) {
     lock(&DOWNLOADS).remove(id);
 }
 
+/// "1.9 GB", "531 MB", "48 bytes": a model's size for Activity.
+fn size_text(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1_000_000_000 => format!("{:.1} GB", b as f64 / 1e9),
+        b if b >= 1_000_000 => format!("{:.0} MB", b as f64 / 1e6),
+        b => format!("{b} bytes"),
+    }
+}
+
+/// How a download of `p` ended, as a line for Activity.
+fn outcome(p: &Pinned, result: &Result<(), String>) -> (crate::activity::Tone, String) {
+    use crate::activity::Tone;
+    match result {
+        Ok(()) => (
+            Tone::Plain,
+            format!("Downloaded {}, checked with SHA-256", p.title),
+        ),
+        Err(e) if e == "Download cancelled" => (
+            Tone::Plain,
+            format!(
+                "Download of {} cancelled: what arrived is kept for next time",
+                p.title
+            ),
+        ),
+        Err(e) => (Tone::Error, format!("Download of {} failed: {e}", p.title)),
+    }
+}
+
 pub fn start_in(p: &'static Pinned, base: &str, dir: &Path, ctx: egui::Context) -> Shared {
+    crate::activity::note(
+        crate::activity::Kind::Ai,
+        format!("Downloading {} ({})", p.title, size_text(p.size)),
+    );
     let shared = Arc::new(Mutex::new(Download {
         total: p.size,
         ..Default::default()
@@ -236,6 +272,8 @@ pub fn start_in(p: &'static Pinned, base: &str, dir: &Path, ctx: egui::Context) 
             fetch(p, &url, &dir, &out, &ctx)
         }));
         let result = fetched.unwrap_or_else(|_| Err("The download stopped unexpectedly".into()));
+        let (tone, line) = outcome(p, &result);
+        crate::activity::add(crate::activity::Kind::Ai, tone, line);
         let mut d = lock(&out);
         d.error = result.err();
         d.finished = true;
@@ -513,6 +551,64 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the download never finished");
+    }
+
+    /// `pinned`, with its own title, so its Activity lines are its own.
+    fn titled(sha256: String, title: &'static str) -> &'static Pinned {
+        let mut p = pinned(sha256).clone();
+        p.title = title;
+        Box::leak(Box::new(p))
+    }
+
+    fn logged(text: &str) -> Option<crate::activity::Entry> {
+        crate::activity::newest_first()
+            .into_iter()
+            .find(|e| e.text == text)
+    }
+
+    #[test]
+    fn a_download_is_logged_from_start_to_finish() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = titled(sha(DATA), "Logged Model");
+        let (base, _ranges) = host(DATA, DATA.len());
+        wait(&start_in(p, &base, dir.path(), egui::Context::default()));
+        assert!(logged("Downloading Logged Model (48 bytes)").is_some());
+        let done = logged("Downloaded Logged Model, checked with SHA-256").expect("logged");
+        assert_eq!(done.kind, crate::activity::Kind::Ai);
+    }
+
+    #[test]
+    fn a_failed_download_is_logged_as_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = titled(sha(b"something else"), "Tampered Model");
+        let (base, _ranges) = host(DATA, DATA.len());
+        wait(&start_in(p, &base, dir.path(), egui::Context::default()));
+        let e = logged(
+            "Download of Tampered Model failed: The download didn't match its checksum, so it was deleted",
+        )
+        .expect("logged");
+        assert_eq!(e.tone, crate::activity::Tone::Error);
+    }
+
+    #[test]
+    fn a_cancelled_download_says_what_is_kept() {
+        let p = titled(sha(DATA), "Cancelled Model");
+        assert_eq!(
+            outcome(p, &Err("Download cancelled".into())),
+            (
+                crate::activity::Tone::Plain,
+                "Download of Cancelled Model cancelled: what arrived is kept for next time".into()
+            )
+        );
+    }
+
+    #[test]
+    fn removing_a_model_is_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = titled(sha(DATA), "Removed Model");
+        std::fs::write(path_in(p, dir.path()), DATA).unwrap();
+        remove_in(p, dir.path()).unwrap();
+        assert!(logged("Removed Removed Model from this Mac").is_some());
     }
 
     #[test]

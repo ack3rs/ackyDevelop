@@ -1638,3 +1638,40 @@ fn local_models_say_what_they_can_be_used_for() {
         "Code Suggestions can use any of these. AI Prompts need one marked AI PROMPTS TOO: the others only complete code."
     ));
 }
+
+#[test]
+fn ai_profile_changes_are_logged_to_activity() {
+    let logged = |text: &str| {
+        crate::activity::newest_first()
+            .iter()
+            .any(|e| e.text == text && e.kind == crate::activity::Kind::Ai)
+    };
+    let mut h = Harness::new("profile-activity");
+    let mut grok = profile(
+        "logged-grok",
+        "Logged Grok",
+        crate::settings::ProviderKind::Chat,
+    );
+    grok.endpoint = "https://api.x.ai/v1".into();
+    grok.model = "grok-4.3".into();
+    h.app.settings.ai_profiles = vec![grok];
+    profiles_page(&mut h);
+    // Allowing code to go to a host.
+    h.click("Allow");
+    h.click("Use OpenAI-compatible");
+    assert!(logged("Logged Grok may send your code to api.x.ai"));
+    h.click("Duplicate");
+    assert!(logged(
+        "Added AI profile Logged Grok copy, a copy of Logged Grok"
+    ));
+    h.click("Delete");
+    assert!(logged("Deleted AI profile Logged Grok copy"));
+    h.click("New Profile");
+    let name = h.app.settings.ai_profiles.last().unwrap().name.clone();
+    assert!(logged(&format!("Added AI profile {name}")));
+    h.mouse_click("Quick · Qwen2.5-Coder 1.5B Instruct");
+    h.frame(vec![]);
+    assert!(logged(&format!(
+        "{name} now uses Qwen2.5-Coder 1.5B Instruct"
+    )));
+}
