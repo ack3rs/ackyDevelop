@@ -224,3 +224,24 @@ fn the_menus_buttons_are_centred_in_it() {
         assert!(b.width() >= 339.0, "{label} spans the menu: {}", b.width());
     }
 }
+
+#[test]
+fn activity_says_which_modules_are_checked() {
+    let gomod = "module example.com/log114\n\ngo 1.23\n\nrequire (\n\texample.com/checked114 v1.0.0\n\tgolang.org/x/text v0.14.0\n\texample.com/replaced114 v1.0.0\n)\n\nreplace example.com/replaced114 => ../replaced\n";
+    let (_h, _) = modules_project("gomod-activity", &[("go.mod", gomod)]);
+    let line = crate::activity::newest_first()
+        .into_iter()
+        .find(|e| e.detail.contains("example.com/checked114"))
+        .expect("a line naming the modules");
+    assert_eq!(line.kind, crate::activity::Kind::Language);
+    assert_eq!(
+        line.text,
+        "Checking 2 modules in go.mod: example.com/checked114, golang.org/x/text"
+    );
+    assert!(
+        line.detail
+            .contains("Not asked, replaced or in the workspace: example.com/replaced114"),
+        "{}",
+        line.detail
+    );
+}

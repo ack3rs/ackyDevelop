@@ -304,6 +304,7 @@ impl Modules {
             .filter(|r| !entry.skip.contains(&r.path))
             .map(|r| r.path.clone())
             .collect();
+        log_checking(dir, self.root.as_deref(), &paths, &entry.gomod, &entry.skip);
         for source in &self.sources {
             let (source, send, dir, paths, ctx, limit) = (
                 source.clone(),
@@ -620,6 +621,49 @@ impl Modules {
 }
 
 /// `path` relative to the project, for messages.
+/// Which modules a check asks about, in Activity (#114): the line names
+/// them; on hover, one a line, and those not asked.
+fn log_checking(
+    dir: &Path,
+    root: Option<&Path>,
+    paths: &[String],
+    gomod: &GoMod,
+    skip: &HashSet<String>,
+) {
+    if paths.is_empty() {
+        return;
+    }
+    let file = show(&dir.join("go.mod"), root);
+    let n = paths.len();
+    let text = format!(
+        "Checking {n} {} in {file}: {}",
+        if n == 1 { "module" } else { "modules" },
+        paths.join(", ")
+    );
+    let mut detail = format!(
+        "Asking for newer versions of, in {file}:\n{}",
+        paths.join("\n")
+    );
+    let skipped: Vec<&str> = gomod
+        .requires
+        .iter()
+        .filter(|r| skip.contains(&r.path))
+        .map(|r| r.path.as_str())
+        .collect();
+    if !skipped.is_empty() {
+        detail.push_str(&format!(
+            "\nNot asked, replaced or in the workspace: {}",
+            skipped.join(", ")
+        ));
+    }
+    crate::activity::add_with_detail(
+        crate::activity::Kind::Language,
+        crate::activity::Tone::Plain,
+        text,
+        detail,
+    );
+}
+
 fn show(path: &Path, root: Option<&Path>) -> String {
     root.and_then(|r| path.strip_prefix(r).ok())
         .filter(|p| !p.as_os_str().is_empty())
