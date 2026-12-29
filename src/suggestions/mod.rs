@@ -576,28 +576,15 @@ pub mod tests {
 
     #[test]
     fn ask_with_a_provider_that_cannot_chat_says_so() {
-        for kind in [crate::settings::ProviderKind::Fim] {
-            let config = Suggestions {
-                enabled: true,
-                provider: Some(kind),
-                ..Default::default()
-            };
-            let answer = ask(
-                config,
-                "s".into(),
-                "main.go".into(),
-                json!({}),
-                egui::Context::default(),
-            );
-            let error = answer.recv().unwrap().unwrap_err();
-            assert_eq!(
-                error,
-                format!(
-                    "AI Prompts need a chat provider: Code Suggestions is set to {}",
-                    kind.title()
-                )
-            );
-        }
+        let config = Suggestions {
+            enabled: true,
+            provider: Some(crate::settings::ProviderKind::Fim),
+            ..Default::default()
+        };
+        assert_eq!(
+            ask_now(config),
+            Err("FIM endpoint only completes code: choose a profile that follows prompts".into())
+        );
     }
 
     /// One request as a fixture server saw it.

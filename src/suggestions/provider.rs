@@ -132,7 +132,7 @@ impl Provider {
             }
             Some(kind) if !kind.can_chat() => {
                 return Err(format!(
-                    "AI Prompts need a chat provider: Code Suggestions is set to {}",
+                    "{} only completes code: choose a profile that follows prompts",
                     kind.title()
                 ));
             }

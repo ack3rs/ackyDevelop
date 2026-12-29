@@ -272,25 +272,63 @@ impl Settings {
         }
     }
 
-    /// The profile `p` runs on (its own, else AI Prompts' default), ready to
-    /// ask, with its name; else what to fix, said as the fix.
+    /// What AI prompts need to find their profiles.
+    pub fn ai_setup(&self) -> AiSetup {
+        AiSetup {
+            profiles: self.ai_profiles.clone(),
+            default: self.ai.profile.clone(),
+            base: self.suggestions.clone(),
+        }
+    }
+
+    /// The profile `p` runs on, ready to ask, with its name; else what to
+    /// fix. See [`AiSetup::resolve`].
+    #[cfg(test)]
     pub fn prompt_config(
         &self,
         p: &crate::ai_prompts::Prompt,
     ) -> Result<(Suggestions, String), String> {
-        let id = if p.profile.is_empty() {
-            &self.ai.profile
+        self.ai_setup().resolve(p)
+    }
+}
+
+/// Your profiles and AI Prompts' default, as an editor tab keeps them for
+/// its right-click AI menu.
+#[derive(Clone, Default, PartialEq)]
+pub struct AiSetup {
+    pub profiles: Vec<Profile>,
+    /// AI Prompts' default profile, by id.
+    pub default: String,
+    /// Code Suggestions' settings, which every profile starts from.
+    pub base: Suggestions,
+}
+
+impl AiSetup {
+    /// The id of the profile `p` runs on: its own, else the default.
+    pub fn profile_of<'a>(&'a self, p: &'a crate::ai_prompts::Prompt) -> &'a str {
+        if p.profile.is_empty() {
+            &self.default
         } else {
             &p.profile
-        };
-        let profile = self.profile(id).ok_or(CHOOSE)?;
+        }
+    }
+
+    /// The profile `p` runs on (its own, else the default), ready to ask,
+    /// with its name; else what to fix, said as the fix.
+    pub fn resolve(&self, p: &crate::ai_prompts::Prompt) -> Result<(Suggestions, String), String> {
+        let id = self.profile_of(p);
+        let profile = self
+            .profiles
+            .iter()
+            .find(|q| !id.is_empty() && q.id == id)
+            .ok_or(CHOOSE)?;
         let name = profile.name.clone();
         if !profile.can_chat() {
             return Err(format!(
                 "{name} only completes code: choose a profile that follows prompts in Settings › AI Prompts"
             ));
         }
-        let config = profile.config(&self.suggestions);
+        let config = profile.config(&self.base);
         if let Some(missing) = config.missing() {
             return Err(format!("{name}: {missing}"));
         }
@@ -415,11 +453,13 @@ mod tests {
 
     #[test]
     fn prompt_config_says_what_a_profile_still_needs() {
-        let mut settings = Settings::default();
-        settings.ai_profiles = vec![
-            local("fast", "Qwen Fast", "qwen2.5-coder-0.5b"),
-            profile("claude", "Claude", ProviderKind::Anthropic),
-        ];
+        let mut settings = Settings {
+            ai_profiles: vec![
+                local("fast", "Qwen Fast", "qwen2.5-coder-0.5b"),
+                profile("claude", "Claude", ProviderKind::Anthropic),
+            ],
+            ..Settings::default()
+        };
         settings.ai.profile = "fast".into();
         assert_eq!(
             settings.prompt_config(&Prompt::default()).unwrap_err(),
@@ -434,8 +474,10 @@ mod tests {
 
     #[test]
     fn suggestions_use_their_profile() {
-        let mut settings = Settings::default();
-        settings.ai_profiles = vec![local("qwen-fast", "Qwen Fast", "qwen2.5-coder-0.5b")];
+        let mut settings = Settings {
+            ai_profiles: vec![local("qwen-fast", "Qwen Fast", "qwen2.5-coder-0.5b")],
+            ..Settings::default()
+        };
         settings.suggestions.enabled = true;
         settings.suggestions.profile = "qwen-fast".into();
         let s = settings.suggestions_config();

@@ -29,6 +29,9 @@ pub struct AiAnswer {
     pub system: String,
     pub user: serde_json::Value,
     pub sent_path: String,
+    /// The AI profile it came from, by id: Ask again asks it again, as it
+    /// is set up now.
+    pub profile: String,
 }
 
 /// What a click in the panel asks for.
@@ -61,19 +64,30 @@ impl AiPanel {
     pub fn ask_again(
         &mut self,
         i: usize,
-        config: crate::settings::Suggestions,
+        setup: &crate::ai_profiles::AiSetup,
         ctx: &egui::Context,
     ) {
         let Some(a) = self.answers.get(i) else {
             return;
         };
-        let reply = crate::suggestions::ask(
-            config,
-            a.system.clone(),
-            a.sent_path.clone(),
-            a.user.clone(),
-            ctx.clone(),
-        );
+        let asked = crate::ai_prompts::Prompt {
+            profile: a.profile.clone(),
+            ..Default::default()
+        };
+        let reply = match setup.resolve(&asked) {
+            Ok((config, _)) => crate::suggestions::ask(
+                config,
+                a.system.clone(),
+                a.sent_path.clone(),
+                a.user.clone(),
+                ctx.clone(),
+            ),
+            Err(why) => {
+                let (send, reply) = std::sync::mpsc::channel();
+                let _ = send.send(Err(why));
+                reply
+            }
+        };
         self.pending = Some((i, reply));
     }
 

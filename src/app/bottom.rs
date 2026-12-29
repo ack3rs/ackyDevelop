@@ -443,7 +443,7 @@ impl Workspace {
                         }
                     }
                     Some(PanelAction::AskAgain(i)) => {
-                        self.ai.ask_again(i, settings.suggestions.clone(), ui.ctx());
+                        self.ai.ask_again(i, &settings.ai_setup(), ui.ctx());
                     }
                     None => {}
                 }

@@ -370,7 +370,7 @@ fn newest_answer_first() {
     h.until("one", |h| h.ws().ai.answers.len() == 1);
     server.1.join().unwrap();
     let (endpoint, _wire, server) = crate::suggestions::tests::mock_reply("Second.");
-    h.app.settings.suggestions.endpoint = endpoint;
+    h.app.settings.ai_profiles[0].endpoint = endpoint;
     h.frame(vec![]);
     ask_explain(&mut h);
     h.until("two", |h| h.ws().ai.answers.len() == 2);
@@ -409,7 +409,8 @@ fn ask_again_replaces_the_answer() {
     h.until("the answer", |h| !h.ws().ai.answers.is_empty());
     server.1.join().unwrap();
     let (endpoint, _wire, server) = crate::suggestions::tests::mock_reply("Better.");
-    h.app.settings.suggestions.endpoint = endpoint;
+    // Asked of the same profile, as it is now.
+    h.app.settings.ai_profiles[0].endpoint = endpoint;
     h.frame(vec![]);
     h.click("Ask again");
     h.until("the new answer", |h| h.ws().ai.answers[0].text == "Better.");
@@ -817,12 +818,15 @@ fn each_provider_shows_its_own_settings() {
 fn ai_prompts_work_with_a_provider_that_needs_no_endpoint() {
     use crate::settings::ProviderKind;
     let mut h = Harness::with_files("provider-menu", &[("add.go", COMMENT_ME)]);
-    let s = &mut h.app.settings.suggestions;
-    s.enabled = true;
-    s.automatic = false;
-    s.cloud_ok = true;
-    s.choose(ProviderKind::Anthropic);
-    s.anthropic.api_key = "k".into();
+    h.app.settings.ai_profiles = vec![crate::ai_profiles::Profile {
+        id: "claude".into(),
+        name: "Claude".into(),
+        kind: ProviderKind::Anthropic,
+        api_key: "k".into(),
+        cloud_ok: true,
+        ..Default::default()
+    }];
+    h.app.settings.ai.profile = "claude".into();
     let file = h.dir.join("add.go");
     h.ws().editor.open(&file);
     h.frame(vec![]);
