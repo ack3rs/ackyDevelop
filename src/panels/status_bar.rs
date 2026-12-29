@@ -337,10 +337,17 @@ pub fn modules_menu(
         let response = ui
             .add_enabled_ui(enabled, |ui| {
                 ui.horizontal(|ui| {
+                    // The actions span the menu, so their words sit in its
+                    // middle (#113); a go.mod row leaves room for its count.
+                    let width = if right.is_some() {
+                        300.0
+                    } else {
+                        ui.available_width()
+                    };
                     let button = ui.add(
                         egui::Button::new(job)
                             .frame_when_inactive(false)
-                            .min_size(egui::vec2(300.0, 0.0)),
+                            .min_size(egui::vec2(width, 0.0)),
                     );
                     if let Some((text, colour)) = right {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
