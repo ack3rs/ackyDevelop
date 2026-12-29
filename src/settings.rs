@@ -434,14 +434,22 @@ pub struct Suggestions {
     pub profile: String,
     /// Ask after a pause in typing. Off: only the trigger shortcut asks.
     pub automatic: bool,
+    /// The rest of these are what the chosen profile fills in (see
+    /// [`crate::ai_profiles::Profile::config`]); read from files from before
+    /// profiles, to make profiles of, and never written.
     /// None until you choose one (or, from before providers (#13), a chat
     /// endpoint); see `provider()`.
+    #[serde(skip_serializing)]
     pub provider: Option<ProviderKind>,
     /// You agreed, once, to code going to a cloud provider.
+    #[serde(skip_serializing)]
     pub cloud_ok: bool,
     /// The OpenAI-compatible chat provider's endpoint, key and model.
+    #[serde(skip_serializing)]
     pub endpoint: String,
+    #[serde(skip_serializing)]
     pub api_key: String,
+    #[serde(skip_serializing)]
     pub model: String,
     pub delay_ms: u32,
     pub trigger_shortcut: String,
@@ -449,9 +457,13 @@ pub struct Suggestions {
     /// package and imports are always sent too.
     pub lines_before: u32,
     pub lines_after: u32,
+    #[serde(skip_serializing)]
     pub fim: Remote,
+    #[serde(skip_serializing)]
     pub anthropic: Remote,
+    #[serde(skip_serializing)]
     pub google: Remote,
+    #[serde(skip_serializing)]
     pub local: Local,
 }
 impl Default for Suggestions {
@@ -1069,6 +1081,7 @@ impl Settings {
         // Your AI prompts (#29), one at a time: a mistake in one leaves it
         // out, never the whole file.
         let raw_ai = table.remove("ai");
+        let had_profiles = table.contains_key("ai_profiles");
         if let Some(toml::Value::Table(s)) = table.get_mut("suggestions") {
             move_local_server(s);
         }
@@ -1076,6 +1089,10 @@ impl Settings {
         let mut settings: Self = toml::Value::Table(table).try_into()?;
         if let Some(raw) = raw_ai {
             settings.ai = crate::ai_prompts::Ai::from_toml(raw, &mut problems);
+        }
+        if !had_profiles {
+            settings.ai_profiles =
+                crate::ai_profiles::migrate(&mut settings.suggestions, &mut settings.ai);
         }
         settings.themes.clear();
         match raw_themes {
@@ -1440,14 +1457,21 @@ mod tests {
 
     #[test]
     fn old_settings_with_an_endpoint_stay_on_chat() {
-        let s: Settings = toml::from_str(
+        // Before providers: only an endpoint. It becomes a profile, still
+        // allowed to have code sent to it, and stays so once saved.
+        let s = Settings::from_toml(
             "[suggestions]\nenabled = true\nendpoint = \"https://api.x.ai/v1\"\nmodel = \"grok\"\n",
         )
         .unwrap();
-        assert_eq!(s.suggestions.provider(), Some(ProviderKind::Chat));
-        let back: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
-        assert_eq!(back.suggestions.endpoint, "https://api.x.ai/v1");
-        assert_eq!(back.suggestions.provider(), Some(ProviderKind::Chat));
+        assert_eq!(s.suggestions_config().provider(), Some(ProviderKind::Chat));
+        assert_eq!(s.suggestions_config().missing(), None);
+        let back = Settings::from_toml(&toml::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.suggestions_config().endpoint, "https://api.x.ai/v1");
+        assert_eq!(
+            back.suggestions_config().provider(),
+            Some(ProviderKind::Chat)
+        );
+        assert_eq!(back.suggestions_config().missing(), None);
     }
 
     #[test]
@@ -1604,6 +1628,78 @@ mod tests {
         s.google.api_key = "key-google".into();
         let shown = format!("{s:?}");
         assert!(!shown.contains("key-"), "{shown}");
+    }
+
+    #[test]
+    fn old_settings_become_profiles() {
+        let s = Settings::from_toml(
+            "[suggestions]\nenabled = true\nprovider = \"local\"\nendpoint = \"https://api.x.ai/v1\"\napi_key = \"k\"\nmodel = \"grok-4.7\"\ncloud_ok = true\n[suggestions.local]\nmodel = \"qwen2.5-coder-0.5b\"\n",
+        )
+        .unwrap();
+        let ids: Vec<_> = s.ai_profiles.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["qwen2-5-coder-0-5b", "grok"]);
+        let grok = &s.ai_profiles[1];
+        assert_eq!(grok.name, "Grok");
+        assert_eq!(grok.kind, ProviderKind::Chat);
+        assert_eq!(grok.api_key, "k");
+        assert_eq!(grok.model, "grok-4.7");
+        assert!(grok.cloud_ok);
+        assert_eq!(s.ai_profiles[0].name, "Qwen2.5-Coder 0.5B");
+        assert_eq!(s.suggestions.profile, "qwen2-5-coder-0-5b");
+        assert_eq!(s.ai.profile, "grok");
+        let config = s.suggestions_config();
+        assert_eq!(config.provider(), Some(ProviderKind::Local));
+        assert!(config.enabled);
+    }
+
+    #[test]
+    fn migrates_only_once() {
+        let s = Settings::from_toml(
+            "[[ai_profiles]]\nid = \"mine\"\nname = \"Mine\"\nkind = \"apple\"\n[suggestions]\nendpoint = \"https://api.x.ai/v1\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.ai_profiles.len(), 1);
+        assert_eq!(s.ai_profiles[0].id, "mine");
+        let none = Settings::from_toml(
+            "ai_profiles = []\n[suggestions]\nendpoint = \"https://api.x.ai/v1\"\n",
+        )
+        .unwrap();
+        assert!(none.ai_profiles.is_empty());
+    }
+
+    #[test]
+    fn saved_settings_have_no_old_fields() {
+        let s = Settings::from_toml(
+            "[suggestions]\nprovider = \"anthropic\"\ncloud_ok = true\n[suggestions.anthropic]\napi_key = \"secret\"\n",
+        )
+        .unwrap();
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert!(text.contains("[[ai_profiles]]"), "{text}");
+        assert_eq!(text.matches("secret").count(), 1, "{text}");
+        assert!(!text.contains("[suggestions.anthropic]"), "{text}");
+        assert!(!text.contains("cloud_ok = true\n[suggestions"), "{text}");
+        let again = Settings::from_toml(&text).unwrap();
+        assert_eq!(again.ai_profiles, s.ai_profiles);
+        assert_eq!(again.suggestions.profile, "anthropic");
+        assert_eq!(again.ai.profile, "anthropic");
+    }
+
+    #[test]
+    fn nothing_set_up_makes_no_profiles() {
+        let s = Settings::from_toml("").unwrap();
+        assert!(s.ai_profiles.is_empty());
+        assert!(s.suggestions.profile.is_empty());
+        assert!(s.ai.profile.is_empty());
+    }
+
+    #[test]
+    fn a_server_on_this_mac_is_named_for_it() {
+        let s = Settings::from_toml(
+            "[suggestions]\nprovider = \"chat\"\nendpoint = \"http://localhost:11434/v1\"\nmodel = \"qwen\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.ai_profiles[0].name, "Ollama");
+        assert_eq!(s.suggestions.profile, "ollama");
     }
 
     #[test]

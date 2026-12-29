@@ -49,10 +49,9 @@ pub(super) fn groups<'a>(
     let anthropic_query = query(s, ProviderKind::Anthropic);
     let google_query = query(s, ProviderKind::Google);
     // What On this Mac still needs, or None when it can run.
-    let local_status = s.missing().map(|m| {
-        m.trim_end_matches(" in Settings › AI Profiles")
-            .to_owned()
-    });
+    let local_status = s
+        .missing()
+        .map(|m| m.trim_end_matches(" in Settings › AI Profiles").to_owned());
     let Suggestions {
         enabled,
         automatic,
@@ -1288,10 +1287,9 @@ fn acceptance_section(
 fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highlight>) {
     use crate::suggestions::catalog;
     let c = theme::c();
-    let status = s.missing().map(|m| {
-        m.trim_end_matches(" in Settings › AI Profiles")
-            .to_owned()
-    });
+    let status = s
+        .missing()
+        .map(|m| m.trim_end_matches(" in Settings › AI Profiles").to_owned());
     let local = &mut s.local;
     caption(ui, "MODEL ON THIS MAC");
     card(ui, true, |ui| {

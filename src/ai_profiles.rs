@@ -88,6 +88,42 @@ impl Profile {
         s
     }
 
+    /// Copy the kind's slot back from `s`, as Settings edited it.
+    pub fn take(&mut self, s: &Suggestions) {
+        if let Some(kind) = s.provider {
+            self.kind = kind;
+        }
+        self.cloud_ok = s.cloud_ok;
+        let remote = |r: &Remote| {
+            (
+                r.endpoint.clone(),
+                r.api_key.clone(),
+                r.model.clone(),
+                r.template.clone(),
+            )
+        };
+        let (endpoint, api_key, model, template) = match self.kind {
+            ProviderKind::Chat => (
+                s.endpoint.clone(),
+                s.api_key.clone(),
+                s.model.clone(),
+                String::new(),
+            ),
+            ProviderKind::Fim => remote(&s.fim),
+            ProviderKind::Anthropic => remote(&s.anthropic),
+            ProviderKind::Google => remote(&s.google),
+            ProviderKind::Local => {
+                self.local = s.local.clone();
+                return;
+            }
+            ProviderKind::Apple => return,
+        };
+        self.endpoint = endpoint;
+        self.api_key = api_key;
+        self.model = model;
+        self.template = template;
+    }
+
     /// Can answer AI Prompts: a provider that chats, or On this Mac with a
     /// model that follows prompts (or your own GGUF file).
     pub fn can_chat(&self) -> bool {
@@ -126,6 +162,93 @@ pub fn unique_id(name: &str, taken: &[Profile]) -> String {
         .map(|n| format!("{base}-{n}"))
         .find(|id| free(id))
         .unwrap_or_default()
+}
+
+/// Profiles for what a settings file from before profiles set up in
+/// `[suggestions]`; points suggestions and AI Prompts at them. Run once,
+/// when the file has no `ai_profiles`.
+pub fn migrate(s: &mut Suggestions, ai: &mut crate::ai_prompts::Ai) -> Vec<Profile> {
+    let blank = |t: &str| t.trim().is_empty();
+    let mut found: Vec<(String, ProviderKind)> = Vec::new();
+    if !blank(&s.local.model) {
+        let name = if s.local.model == "custom" {
+            std::path::Path::new(s.local.custom_path.trim())
+                .file_stem()
+                .map_or_else(
+                    || "Custom model".to_owned(),
+                    |n| n.to_string_lossy().into_owned(),
+                )
+        } else {
+            crate::suggestions::catalog::find(&s.local.model)
+                .map_or_else(|| s.local.model.clone(), |p| p.title.to_owned())
+        };
+        found.push((name, ProviderKind::Local));
+    }
+    if s.provider == Some(ProviderKind::Apple) {
+        found.push(("Apple Intelligence".into(), ProviderKind::Apple));
+    }
+    if !blank(&s.endpoint) {
+        found.push((chat_name(s), ProviderKind::Chat));
+    }
+    if !blank(&s.fim.endpoint) {
+        found.push(("FIM endpoint".into(), ProviderKind::Fim));
+    }
+    if !blank(&s.anthropic.api_key) {
+        found.push(("Anthropic".into(), ProviderKind::Anthropic));
+    }
+    if !blank(&s.google.api_key) {
+        found.push(("Google".into(), ProviderKind::Google));
+    }
+    let cloud_ok = s.cloud_agreed();
+    let mut profiles: Vec<Profile> = Vec::new();
+    for (name, kind) in found {
+        let mut p = Profile {
+            id: unique_id(&name, &profiles),
+            name,
+            kind,
+            ..Profile::default()
+        };
+        let mut slot = s.clone();
+        slot.provider = Some(kind);
+        slot.cloud_ok = cloud_ok;
+        p.take(&slot);
+        profiles.push(p);
+    }
+    let used = s.provider();
+    if let Some(p) = profiles.iter().find(|p| Some(p.kind) == used) {
+        s.profile = p.id.clone();
+    }
+    let chat = profiles
+        .iter()
+        .find(|p| p.id == s.profile && p.can_chat())
+        .or_else(|| profiles.iter().find(|p| p.can_chat()));
+    if let Some(p) = chat {
+        ai.profile = p.id.clone();
+    }
+    profiles
+}
+
+/// An OpenAI-compatible endpoint's name: the server on this Mac, or who
+/// runs it.
+fn chat_name(s: &Suggestions) -> String {
+    if s.endpoint_on_this_mac() {
+        return match crate::settings::Server::on_this_mac(&s.endpoint, "", "").kind {
+            crate::settings::ServerKind::Ollama => "Ollama",
+            crate::settings::ServerKind::LmStudio => "LM Studio",
+            crate::settings::ServerKind::Other => "Local server",
+        }
+        .to_owned();
+    }
+    let host = reqwest::Url::parse(s.endpoint.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_else(|| "OpenAI-compatible".to_owned());
+    match host.as_str() {
+        "api.x.ai" => "Grok".to_owned(),
+        "api.openai.com" => "OpenAI".to_owned(),
+        "api.groq.com" => "Groq".to_owned(),
+        _ => host,
+    }
 }
 
 impl Settings {
