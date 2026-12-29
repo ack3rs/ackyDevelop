@@ -138,7 +138,7 @@ pub async fn complete(
         }
     };
     result.map_err(|e| match server.kind {
-        ServerKind::Ollama if e.ends_with("HTTP 404") => {
+        ServerKind::Ollama if e.contains("HTTP 404") => {
             format!("Run `ollama pull {model}`, then try again")
         }
         _ if e.starts_with("Could not reach") => not_running(server),
