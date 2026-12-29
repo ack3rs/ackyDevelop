@@ -1420,7 +1420,13 @@ fn the_profile_list_has_no_reorder_note() {
 impl Harness {
     /// Click the middle of a button with the mouse, as a person would.
     fn mouse_click(&mut self, label: &str) {
-        let id = self.button(label).unwrap_or_else(|| panic!("no {label}"));
+        let id = self
+            .button(label)
+            .or_else(|| {
+                let found = self.nodes.iter().find(|(_, n)| n.label() == Some(label));
+                found.map(|(i, _)| *i)
+            })
+            .unwrap_or_else(|| panic!("no {label}"));
         let b = self
             .nodes
             .iter()
@@ -1566,4 +1572,37 @@ fn a_profile_can_be_tested_and_says_why_it_failed() {
     h.frame(vec![]);
     h.frame(vec![]);
     assert!(!h.has_text(why));
+}
+
+#[test]
+fn a_new_local_profile_with_an_instruct_model_can_run_ai_comments() {
+    use crate::settings::ProviderKind;
+    let mut h = Harness::new("instruct-profile");
+    let mut mellum = profile("local-high", "Local High", ProviderKind::Local);
+    mellum.local.model = "mellum-4b".into();
+    h.app.settings.ai_profiles = vec![mellum];
+    profiles_page(&mut h);
+    h.mouse_click("New Profile");
+    let i = h.app.settings.ai_profiles.len() - 1;
+    // As the user did: On this Mac, then the Quick Instruct model.
+    h.app.settings.ai_profiles[i].kind = ProviderKind::Local;
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h.mouse_click("Quick · Qwen2.5-Coder 1.5B Instruct");
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(
+        h.app.settings.ai_profiles[i].local.model, "qwen2.5-coder-1.5b-instruct",
+        "the pick sticks"
+    );
+    assert!(h.app.settings.ai_profiles[i].can_chat());
+    let name = h.app.settings.ai_profiles[i].name.clone();
+    prompts_page(&mut h);
+    h.mouse_click("AI Comments");
+    h.mouse_click("Profile");
+    let item = h.button(&name).expect("listed");
+    assert!(!h.is_disabled(item), "{name} can be picked");
+    h.mouse_click(&name);
+    let id = h.app.settings.ai_profiles[i].id.clone();
+    assert_eq!(h.app.settings.ai.prompts[0].profile, id);
 }
