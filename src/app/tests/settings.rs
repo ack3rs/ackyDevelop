@@ -1109,3 +1109,117 @@ mod breadcrumbs {
         assert!(h.has_button("Path › panels"));
     }
 }
+
+fn profiles_page(h: &mut Harness) {
+    h.app.settings_ui.open = true;
+    h.app
+        .settings_ui
+        .show_pane(settings_window::Pane::AiProfiles);
+    for _ in 0..4 {
+        h.frame(vec![]);
+    }
+}
+
+fn local_profile(id: &str, name: &str) -> crate::ai_profiles::Profile {
+    crate::ai_profiles::Profile {
+        id: id.into(),
+        name: name.into(),
+        kind: crate::settings::ProviderKind::Local,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn new_profiles_get_unique_names() {
+    let mut h = Harness::new("profiles-new");
+    profiles_page(&mut h);
+    assert!(h.has_text("None yet: New Profile adds one"));
+    h.click("New Profile");
+    // The new row is called "New Profile" too: the button is the top one.
+    let header = h
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == accesskit::Role::Button && n.label() == Some("New Profile"))
+        .min_by(|a, b| {
+            let y = |n: &accesskit::Node| n.bounds().map_or(f64::MAX, |r| r.y0);
+            y(&a.1).total_cmp(&y(&b.1))
+        })
+        .map(|(id, _)| *id)
+        .unwrap();
+    h.frame(vec![Event::AccessKitActionRequest(
+        accesskit::ActionRequest {
+            action: accesskit::Action::Click,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: header,
+            data: None,
+        },
+    )]);
+    h.frame(vec![]);
+    let p = &h.app.settings.ai_profiles;
+    assert_eq!(p.len(), 2);
+    assert_eq!(
+        (p[0].name.as_str(), p[0].id.as_str()),
+        ("New Profile", "new-profile")
+    );
+    assert_eq!(
+        (p[1].name.as_str(), p[1].id.as_str()),
+        ("New Profile 2", "new-profile-2")
+    );
+    assert!(h.has_text("Not used yet"), "the new one is chosen");
+}
+
+#[test]
+fn a_profile_can_run_on_another_provider() {
+    let mut h = Harness::new("profiles-kind");
+    h.app.settings.ai_profiles = vec![local_profile("mine", "Mine")];
+    profiles_page(&mut h);
+    h.click("Runs on");
+    h.click("Anthropic");
+    h.frame(vec![]);
+    h.click("Use Anthropic");
+    h.frame(vec![]);
+    let p = &h.app.settings.ai_profiles[0];
+    assert_eq!(p.kind, crate::settings::ProviderKind::Anthropic);
+    assert!(p.cloud_ok);
+    assert_eq!(
+        h.app.settings.suggestions.provider, None,
+        "suggestions untouched"
+    );
+    assert!(h.has_text("ANTHROPIC"), "its own fields show");
+}
+
+#[test]
+fn a_profile_in_use_cannot_be_deleted() {
+    let mut h = Harness::new("profiles-delete");
+    h.app.settings.ai_profiles = vec![local_profile("a", "A"), local_profile("b", "B")];
+    h.app.settings.suggestions.profile = "a".into();
+    profiles_page(&mut h);
+    assert!(h.has_text("Code Suggestions"), "used by");
+    let id = h.button("Delete").expect("Delete");
+    assert!(h.is_disabled(id));
+    h.app.settings.suggestions.profile = "b".into();
+    h.frame(vec![]);
+    h.click("Delete");
+    let ids: Vec<_> = h
+        .app
+        .settings
+        .ai_profiles
+        .iter()
+        .map(|p| p.id.clone())
+        .collect();
+    assert_eq!(ids, ["b"]);
+}
+
+#[test]
+fn renaming_a_profile_keeps_what_uses_it() {
+    let mut h = Harness::new("profiles-rename");
+    h.app.settings.ai_profiles = vec![local_profile("a", "A")];
+    h.app.settings.ai.profile = "a".into();
+    profiles_page(&mut h);
+    h.click("Duplicate");
+    assert_eq!(h.app.settings.ai_profiles[1].name, "A copy");
+    assert_eq!(h.app.settings.ai_profiles[1].id, "a-copy");
+    h.app.settings.ai_profiles[0].name = "Renamed".into();
+    h.frame(vec![]);
+    assert_eq!(h.app.settings.ai.profile, "a");
+}

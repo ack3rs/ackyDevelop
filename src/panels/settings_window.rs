@@ -14,6 +14,7 @@ use crate::settings::{BUNDLED_FONT, DEFAULT_THEME, Palette, Settings, Theme};
 use crate::theme;
 use crate::widgets;
 
+mod ai_profiles;
 pub mod ai_prompts;
 mod appearance;
 mod github;
@@ -25,6 +26,7 @@ pub enum Pane {
     Editor,
     Terminal,
     Languages,
+    AiProfiles,
     Suggestions,
     AiPrompts,
     Mcp,
@@ -35,11 +37,12 @@ pub enum Pane {
 }
 
 impl Pane {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Appearance,
         Self::Editor,
         Self::Terminal,
         Self::Languages,
+        Self::AiProfiles,
         Self::Suggestions,
         Self::AiPrompts,
         Self::Mcp,
@@ -56,6 +59,7 @@ impl Pane {
             Self::Terminal => "Terminal",
             Self::Languages => "Go, HTML & HTMX",
             Self::VersionControl => "Version Control",
+            Self::AiProfiles => "AI Profiles",
             Self::Suggestions => "Code Suggestions",
             Self::AiPrompts => "AI Prompts",
             Self::Mcp => "MCP Server",
@@ -72,6 +76,7 @@ impl Pane {
             Self::Terminal => icon::TERMINAL_WINDOW,
             Self::Languages => icon::BRACKETS_CURLY,
             Self::VersionControl => icon::GIT_BRANCH,
+            Self::AiProfiles => icon::CPU,
             Self::Suggestions => icon::CODE,
             Self::AiPrompts => icon::SPARKLE,
             Self::Mcp => icon::PLUGS_CONNECTED,
@@ -89,6 +94,7 @@ impl Pane {
             Self::Terminal => c.green,
             Self::Languages => c.orange,
             Self::VersionControl => c.pink,
+            Self::AiProfiles => c.yellow,
             Self::Suggestions => c.cyan,
             Self::AiPrompts => c.function,
             Self::Mcp => c.green,
@@ -112,6 +118,10 @@ pub struct SettingsUi {
     /// The "Sent for" line last worked out.
     ai_sent: Option<(u64, crate::ai_prompts::Prompt, String)>,
     suggest: suggestions::State,
+    /// The profile shown on Settings › AI Profiles.
+    profile_selected: usize,
+    /// That profile's model list and "Send your code to …?".
+    profile_suggest: suggestions::State,
     pub notices: super::notices::Notices,
     /// Frames drawn since opening; a new window needs a few to appear.
     frames: u8,
@@ -278,6 +288,8 @@ impl Default for SettingsUi {
         Self {
             open: false,
             suggest: suggestions::State::default(),
+            profile_selected: 0,
+            profile_suggest: suggestions::State::default(),
             notices: Default::default(),
             frames: 0,
             pane: Pane::Appearance,
@@ -434,6 +446,12 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
             .layout(Layout::right_to_left(Align::Center));
         ui.scope_builder(builder, |ui| ai_prompts::new_prompt(ui, state, settings));
     }
+    if !searching && state.pane == Pane::AiProfiles {
+        let builder = egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::right_to_left(Align::Center));
+        ui.scope_builder(builder, |ui| ai_profiles::new_profile(ui, state, settings));
+    }
     ui.add_space(design::TITLE_GAP - ui.spacing().item_spacing.y);
 
     // The Plugin Editor (#12) has its own list and scrolling: it fills
@@ -458,6 +476,10 @@ fn content(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
             }
             if !searching && state.pane == Pane::AiPrompts {
                 ai_prompts::page(ui, state, settings);
+                return;
+            }
+            if !searching && state.pane == Pane::AiProfiles {
+                ai_profiles::page(ui, state, settings);
                 return;
             }
             // Drawn to the Code Suggestions boards (#20).

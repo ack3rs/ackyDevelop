@@ -134,6 +134,24 @@ impl Profile {
     }
 }
 
+impl Profile {
+    /// "On this Mac · Qwen2.5-Coder 0.5B", "OpenAI-compatible · grok-4.7".
+    pub fn summary(&self) -> String {
+        self.config(&Suggestions::default())
+            .model_label()
+            .unwrap_or_else(|| self.kind.title().to_owned())
+    }
+
+    /// Code sent to it stays on this Mac.
+    pub fn on_this_mac(&self) -> bool {
+        match self.kind {
+            ProviderKind::Local | ProviderKind::Apple => true,
+            ProviderKind::Chat => self.config(&Suggestions::default()).endpoint_on_this_mac(),
+            _ => false,
+        }
+    }
+}
+
 /// On this Mac's model follows prompts: an instruct model from the
 /// catalog, or a file of your own (which may be either).
 pub fn local_can_chat(local: &Local) -> bool {
@@ -270,6 +288,27 @@ impl Settings {
                 ..self.suggestions.clone()
             },
         }
+    }
+
+    /// What uses profile `id`: "Code Suggestions", "Default for AI
+    /// Prompts" and each prompt that chose it, by title.
+    pub fn used_by(&self, id: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        if id.is_empty() {
+            return out;
+        }
+        if self.suggestions.profile == id {
+            out.push("Code Suggestions".to_owned());
+        }
+        if self.ai.profile == id {
+            out.push("Default for AI Prompts".to_owned());
+        }
+        for p in &self.ai.prompts {
+            if p.profile == id {
+                out.push(p.title.clone());
+            }
+        }
+        out
     }
 
     /// What AI prompts need to find their profiles.
@@ -486,6 +525,46 @@ mod tests {
         assert!(s.enabled);
         settings.suggestions.profile = "gone".into();
         assert_eq!(settings.suggestions_config().provider(), None);
+    }
+
+    #[test]
+    fn take_copies_the_kinds_slot_back() {
+        let mut p = grok();
+        let mut s = p.config(&Suggestions::default());
+        s.model = "grok-5".into();
+        s.anthropic.api_key = "not mine".into();
+        p.take(&s);
+        assert_eq!(p.model, "grok-5");
+        assert_eq!(p.api_key, "k");
+        let mut q = local("q", "Q", "qwen2.5-coder-0.5b");
+        let mut s = q.config(&Suggestions::default());
+        s.local.model = "mellum-4b".into();
+        q.take(&s);
+        assert_eq!(q.local.model, "mellum-4b");
+    }
+
+    #[test]
+    fn used_by_names_what_uses_a_profile() {
+        let mut settings = Settings {
+            ai_profiles: vec![grok()],
+            ..Settings::default()
+        };
+        assert!(settings.used_by("grok").is_empty());
+        settings.suggestions.profile = "grok".into();
+        settings.ai.profile = "grok".into();
+        settings.ai.prompts.push(Prompt {
+            title: "New Web Function".into(),
+            profile: "grok".into(),
+            ..Prompt::default()
+        });
+        assert_eq!(
+            settings.used_by("grok"),
+            [
+                "Code Suggestions",
+                "Default for AI Prompts",
+                "New Web Function"
+            ]
+        );
     }
 
     #[test]

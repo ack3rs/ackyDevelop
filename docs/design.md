@@ -226,6 +226,13 @@ restyled to suit one page. The numbers are locked by `card_style_is_locked` in
 
 `settings-go-html-htmx.png`. Two sections: Go, then HTML & HTMX.
 
+### Settings › AI Profiles
+
+`settings-ai-profiles.png`. Your profiles on the left, local ones first, then cloud; the
+chosen one on the right: its name, what it runs on, that kind's own fields (On this Mac's
+models tagged Completes code or Follows prompts; a cloud one's endpoint, key, model and
+where code goes), then what uses it. Delete is greyed while something does.
+
 ### Settings › Code Suggestions
 
 `settings-code-suggestions.png`. The advice to use a local model, always shown. Then the

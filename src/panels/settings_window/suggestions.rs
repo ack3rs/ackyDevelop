@@ -20,9 +20,9 @@ use std::sync::mpsc::Receiver;
 pub(in crate::panels) struct State {
     pub(super) models: ModelPicker,
     /// A provider clicked in the picker, applied once the page is drawn.
-    picked: Option<ProviderKind>,
+    pub(super) picked: Option<ProviderKind>,
     /// A cloud provider waiting for an answer to "Send your code to …?".
-    confirm: Option<ProviderKind>,
+    pub(super) confirm: Option<ProviderKind>,
     server: ServerState,
 }
 
@@ -864,7 +864,12 @@ fn provider_about(k: ProviderKind) -> String {
 }
 
 /// The provider field (320 wide, a dot, the name, a chevron) and its list.
-fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind>) {
+pub(super) fn provider_field(
+    ui: &mut Ui,
+    s: &Suggestions,
+    picked: &mut Option<ProviderKind>,
+    label: &str,
+) {
     let c = theme::c();
     let kind = s.provider();
     let text = provider_text(s);
@@ -886,13 +891,12 @@ fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind
         egui::pos2(rect.left() + 14.0, rect.center().y),
         kind.map_or(c.text_dim, |k| dot_for(s, k)),
     );
-    ui.painter().text(
-        egui::pos2(rect.left() + 26.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        &text,
-        text_font(0.0),
-        c.text,
-    );
+    // Cut with "…" before the caret: a model's name can be long.
+    let mut words = LayoutJob::simple_singleline(text.clone(), text_font(0.0), c.text);
+    words.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 26.0 - 34.0);
+    let words = ui.painter().layout_job(words);
+    let at = egui::pos2(rect.left() + 26.0, rect.center().y - words.size().y / 2.0);
+    ui.painter().galley(at, words, c.text);
     ui.painter().text(
         egui::pos2(rect.right() - 14.0, rect.center().y),
         egui::Align2::RIGHT_CENTER,
@@ -901,7 +905,7 @@ fn provider_field(ui: &mut Ui, s: &Suggestions, picked: &mut Option<ProviderKind
         c.text_dim,
     );
     response.widget_info(|| {
-        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, "Provider");
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, label);
         info.current_text_value = Some(text.clone());
         info
     });
@@ -994,7 +998,7 @@ fn choice(
 /// "Code you edit is sent to api.anthropic.com".
 /// Where code goes. Until you agree, it says where it would go, with
 /// Allow: true when that was clicked.
-fn banner(ui: &mut Ui, host: &str, agreed: bool) -> bool {
+pub(super) fn banner(ui: &mut Ui, host: &str, agreed: bool) -> bool {
     let c = theme::c();
     let mut allow = false;
     ui.add_space(12.0);
@@ -1116,7 +1120,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut crate::se
             help_rich(provider_help(kind)),
             320.0,
             |ui| {
-                provider_field(ui, &shown, &mut st.picked);
+                provider_field(ui, &shown, &mut st.picked, "Provider");
             },
         );
     });
@@ -1284,7 +1288,7 @@ fn acceptance_section(
     });
 }
 
-fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highlight>) {
+pub(super) fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highlight>) {
     use crate::suggestions::catalog;
     let c = theme::c();
     let status = s
@@ -1349,10 +1353,16 @@ fn local_section(ui: &mut Ui, s: &mut Suggestions, highlight: &mut Option<Highli
                     .layout(Layout::top_down(Align::Min)),
             );
             w.spacing_mut().item_spacing.y = 6.0;
+            let (tag, tag_colour) = if p.follows_prompts {
+                ("   FOLLOWS PROMPTS", c.accent)
+            } else {
+                ("   COMPLETES CODE", c.green)
+            };
             w.add(
                 egui::Label::new(job(&[
                     (p.tier, LABEL_SIZE, c.text),
                     (&format!(" · {}", p.title), LABEL_SIZE, c.text_dim),
+                    (tag, HELP_SIZE - 1.0, tag_colour),
                 ]))
                 .selectable(false)
                 .truncate(),
@@ -1642,7 +1652,7 @@ fn server_models(ui: &mut Ui, s: &mut Suggestions, st: &mut State) {
     }
 }
 
-fn cloud_section(
+pub(super) fn cloud_section(
     ui: &mut Ui,
     kind: ProviderKind,
     s: &mut Suggestions,
@@ -1839,7 +1849,7 @@ pub(super) fn after(ctx: &egui::Context, st: &mut State, s: &mut Suggestions) {
         dialog::text(
             ui,
             format!(
-                "{now}With {}, the code around your caret goes to {host} as you type.",
+                "{now}With {}, code goes to {host}: the code around your caret as you type, and what your AI prompts send.",
                 k.title()
             ),
         );
@@ -1881,6 +1891,14 @@ const APPLE_HELP: &str =
 /// The line under Apple Intelligence in the list: what it is, or the fix.
 fn apple_about() -> String {
     apple::status().unwrap_or_else(|| "Apple's on-device model".into())
+}
+
+/// Apple Intelligence's own group: whether it's ready.
+pub(super) fn apple_section(ui: &mut Ui, highlight: &mut Option<Highlight>) {
+    caption(ui, "APPLE INTELLIGENCE");
+    card(ui, false, |ui| {
+        Rows::new(highlight).row(ui, "Status", help_rich(APPLE_HELP), 200.0, apple_status);
+    });
 }
 
 /// Ready, or what Apple Intelligence still needs.
