@@ -21,7 +21,6 @@ enum ListOp {
     New,
     Duplicate(usize),
     Delete(usize),
-    Move(usize, usize),
 }
 
 /// Apply `op`; the profile to show after it.
@@ -47,11 +46,6 @@ fn apply(list: &mut Vec<Profile>, op: ListOp) -> usize {
         ListOp::Delete(i) => {
             list.remove(i);
             i.min(list.len().saturating_sub(1))
-        }
-        ListOp::Move(from, to) => {
-            let p = list.remove(from);
-            list.insert(to, p);
-            to
         }
     }
 }
@@ -165,8 +159,8 @@ fn group_caption(ui: &mut Ui, name: &str, colour: Color32) {
     ui.add_space(4.0);
 }
 
-/// The list: local profiles, then cloud ones. Drag a row to reorder.
-fn profile_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Profile], op: &mut Option<ListOp>) {
+/// The list: local profiles, then cloud ones.
+fn profile_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Profile]) {
     let c = theme::c();
     for (local, name, colour) in [
         (true, "LOCAL · STAYS ON THIS MAC", c.green),
@@ -180,13 +174,7 @@ fn profile_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Profile], op: &mut 
             if p.on_this_mac() != local {
                 continue;
             }
-            let row = profile_row(ui, Sense::click_and_drag(), state.profile_selected == i, p);
-            row.dnd_set_drag_payload(i);
-            if let Some(from) = row.dnd_release_payload::<usize>()
-                && *from != i
-            {
-                *op = Some(ListOp::Move(*from, i));
-            }
+            let row = profile_row(ui, Sense::click(), state.profile_selected == i, p);
             if row.clicked() {
                 state.profile_selected = i;
             }
@@ -203,17 +191,7 @@ fn profile_list(ui: &mut Ui, state: &mut SettingsUi, list: &[Profile], op: &mut 
             );
         });
         ui.add_space(10.0);
-        return;
     }
-    let y = ui.cursor().top();
-    ui.painter()
-        .hline(ui.max_rect().x_range(), y, Stroke::new(1.0, c.hairline));
-    ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        ui.add(egui::Label::new(help_rich("Drag to reorder")).selectable(false));
-    });
-    ui.add_space(4.0);
 }
 
 pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings) {
@@ -241,7 +219,7 @@ pub(super) fn page(ui: &mut Ui, state: &mut SettingsUi, settings: &mut Settings)
         ui.vertical(|ui| {
             ui.set_width(LIST_WIDTH);
             card(ui, true, |ui| {
-                profile_list(ui, state, &settings.ai_profiles, &mut op);
+                profile_list(ui, state, &settings.ai_profiles);
             });
         });
         if state.profile_selected < settings.ai_profiles.len() {

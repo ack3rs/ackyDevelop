@@ -1370,3 +1370,15 @@ fn switching_kind_and_back_keeps_the_key() {
         "not the xAI key, nor a stale one"
     );
 }
+
+#[test]
+fn the_profile_list_has_no_reorder_note() {
+    let mut h = Harness::new("profiles-no-drag");
+    h.app.settings.ai_profiles = three_profiles();
+    profiles_page(&mut h);
+    assert!(h.has_text("Qwen Fast"));
+    assert!(
+        !h.has_text("Drag to reorder"),
+        "grouped by where they run, not by hand"
+    );
+}
