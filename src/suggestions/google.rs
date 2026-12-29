@@ -5,13 +5,14 @@ use serde_json::{Value, json};
 
 const BASE: &str = "https://generativelanguage.googleapis.com";
 
-fn base(remote: &Remote) -> String {
-    let b = remote.endpoint.trim().trim_end_matches('/');
-    if b.is_empty() {
-        BASE.to_owned()
-    } else {
-        b.to_owned()
+/// The endpoint, checked like every other provider's: plain HTTP only to
+/// this Mac, so the key and code never cross a network unencrypted.
+fn base(remote: &Remote) -> Result<String, String> {
+    if remote.endpoint.trim().is_empty() {
+        return Ok(BASE.to_owned());
     }
+    let url = super::chat::checked(&remote.endpoint)?;
+    Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
 /// One answer from a system instruction and a user message.
@@ -27,6 +28,11 @@ pub async fn chat(
     if model.is_empty() {
         return Err("Choose a Google model in Settings › Code Suggestions".into());
     }
+    // It goes into the URL's path: nothing that could change the URL.
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+    if !model.chars().all(plain) {
+        return Err("Enter a model name like gemini-flash".into());
+    }
     let body = json!({
         "systemInstruction": {"parts": [{"text": system}]},
         "contents": [{"role": "user", "parts": [{"text": serde_json::to_string(user).unwrap()}]}],
@@ -35,7 +41,7 @@ pub async fn chat(
     let request = client
         .post(format!(
             "{}/v1beta/models/{model}:generateContent",
-            base(remote)
+            base(remote)?
         ))
         .header("x-goog-api-key", &remote.api_key)
         .json(&body);
@@ -61,7 +67,7 @@ pub async fn chat(
 /// The models that write text.
 pub async fn models(client: &reqwest::Client, remote: &Remote) -> Result<Vec<String>, String> {
     let request = client
-        .get(format!("{}/v1beta/models?pageSize=200", base(remote)))
+        .get(format!("{}/v1beta/models?pageSize=200", base(remote)?))
         .header("x-goog-api-key", &remote.api_key);
     let value = send_json(request, 1024 * 1024).await?;
     Ok(value["models"]
@@ -156,5 +162,22 @@ mod tests {
             seen.recv().unwrap().body["systemInstruction"]["parts"][0]["text"],
             "Explain"
         );
+    }
+
+    #[test]
+    fn google_refuses_plain_http_to_another_computer() {
+        let err = suggest(&config("http://example.com"), request("a.go", "x := ", "")).unwrap_err();
+        assert!(err.contains("https://"), "{err}");
+    }
+
+    #[test]
+    fn google_refuses_a_model_that_would_change_the_url() {
+        let (base, _seen) = fixture(json!({}));
+        for model in ["gemini/../x", "gemini?x=1", "gemini#x", "gemini flash"] {
+            let mut c = config(&base);
+            c.google.model = model.into();
+            let err = suggest(&c, request("a.go", "x := ", "")).unwrap_err();
+            assert!(err.contains("model name"), "{model}: {err}");
+        }
     }
 }
