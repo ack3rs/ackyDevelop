@@ -262,6 +262,12 @@ fn replace_puts_the_answer_in_place_as_one_undo() {
     h.until("replaced", |h| h.doc_text().contains("b + a"));
     assert_eq!(h.doc_text(), format!("package main\n\n{answer}\n"));
     server.1.join().unwrap();
+    h.frame(vec![]);
+    let said = h.ws().notices.said.last().cloned().unwrap();
+    assert_eq!(
+        (said.title.as_str(), said.body.as_str()),
+        ("Rewrite", "+1 line -1 line")
+    );
     h.menu(Cmd::Undo);
     assert_eq!(h.doc_text(), COMMENT_ME);
 }
@@ -278,6 +284,12 @@ fn insert_below_adds_after_the_function() {
         format!("package main\n\nfunc Add(a, b int) int {{\n\treturn a + b\n}}\n{answer}\n")
     );
     server.1.join().unwrap();
+    h.frame(vec![]);
+    let said = h.ws().notices.said.last().cloned().unwrap();
+    assert_eq!(
+        (said.title.as_str(), said.body.as_str()),
+        ("Rewrite", "+1 line")
+    );
 }
 
 #[test]

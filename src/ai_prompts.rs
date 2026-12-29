@@ -436,9 +436,40 @@ pub fn strip_fences(answer: &str) -> String {
     lines.join("\n")
 }
 
+/// What an answer did to the code, in lines: "+3 lines -1 line", "+1
+/// line", "no lines changed". Said in Activity after every prompt that
+/// edits the file.
+pub fn line_change(old: &str, new: &str) -> String {
+    let diff = similar::TextDiff::from_lines(old, new);
+    let (mut added, mut removed) = (0, 0);
+    for change in diff.iter_all_changes() {
+        match change.tag() {
+            similar::ChangeTag::Insert => added += 1,
+            similar::ChangeTag::Delete => removed += 1,
+            similar::ChangeTag::Equal => {}
+        }
+    }
+    let lines = |n: usize| if n == 1 { "line" } else { "lines" };
+    match (added, removed) {
+        (0, 0) => "no lines changed".to_owned(),
+        (a, 0) => format!("+{a} {}", lines(a)),
+        (0, r) => format!("-{r} {}", lines(r)),
+        (a, r) => format!("+{a} {} -{r} {}", lines(a), lines(r)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_is_counted_in_lines() {
+        let old = "a\nb\nc\n";
+        assert_eq!(line_change(old, "a\nx\nb\nc\n"), "+1 line");
+        assert_eq!(line_change(old, "a\nx\ny\nz\nc\n"), "+3 lines -1 line");
+        assert_eq!(line_change(old, "a\n"), "-2 lines");
+        assert_eq!(line_change(old, old), "no lines changed");
+    }
     use crate::settings::Settings;
 
     fn explain() -> Prompt {

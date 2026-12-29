@@ -708,15 +708,9 @@ impl ViewState {
                     });
                     return false;
                 }
-                let name = &job.sent.name;
-                if insert {
-                    done(
-                        self,
-                        format!("Inserted below {name}. Undo (⌘Z) takes it out."),
-                    );
-                } else {
-                    done(self, format!("Replaced {name}. Undo (⌘Z) puts it back."));
-                }
+                // What it did, in lines: "+3 lines -1 line".
+                let was = if insert { "" } else { job.sent.code.as_str() };
+                done(self, crate::ai_prompts::line_change(was, &code));
                 true
             }
             Reply::Panel => {
@@ -767,16 +761,9 @@ impl ViewState {
         });
         match checked {
             Ok((range, text)) => {
-                let added = text.lines().count() - original.lines().count();
+                let body = crate::ai_prompts::line_change(original, &text);
                 core.replace_ranges(&[(range, text)], None);
-                self.ai_notes.push(AiNote::Done {
-                    title,
-                    body: format!(
-                        "Added {added} comment line{} to {}. Undo (⌘Z) takes them out.",
-                        if added == 1 { "" } else { "s" },
-                        job.sent.name
-                    ),
-                });
+                self.ai_notes.push(AiNote::Done { title, body });
                 true
             }
             Err(body) => {
