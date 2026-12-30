@@ -450,7 +450,8 @@ impl AckyDevelop {
                 }
             }
             (Cmd::CloseTab, Some(ws)) => {
-                if let Some(id) = ws.editor.active_tab_id() {
+                // An Open Files row with focus closes its own file (#45).
+                if let Some(id) = ws.editor.list_focus.or_else(|| ws.editor.active_tab_id()) {
                     ws.editor.request_close(id);
                 }
             }
