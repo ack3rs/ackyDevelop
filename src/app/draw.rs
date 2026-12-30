@@ -77,6 +77,8 @@ pub(super) fn show_workspace(
     mcp: crate::panels::status_bar::Item,
     actions: &mut Vec<Action>,
 ) {
+    // Set again below while an Open Files row has keyboard focus.
+    ws.editor.list_focus = None;
     // The project's colour bleeds into the window edge around its badge;
     // the edge panels over it paint nothing of their own.
     theme::paint_glow(
@@ -165,6 +167,20 @@ pub(super) fn show_workspace(
             if let Some(open) = &github {
                 items.extend(status_bar::github_items(open, settings.github.panel_on()));
             }
+            if ws.git.is_repo() == Some(true)
+                && let Some(stat) = ws.git.diff_stat()
+            {
+                items.push(status_bar::changes_item(stat));
+            }
+            // List mode with the list out of sight: say what's unsaved.
+            let list_shown = settings.editor.list() && ws.layout.side == Some(SideTool::Project);
+            if !settings.editor.tabs()
+                && !list_shown
+                && let Some(item) =
+                    status_bar::unsaved_item(ws.editor.docs.iter().filter(|d| d.is_dirty()).count())
+            {
+                items.push(item);
+            }
             let module_summary = ws.modules.summary();
             if settings.languages.check_module_updates
                 && let Some(item) = status_bar::modules_item(
@@ -219,6 +235,14 @@ pub(super) fn show_workspace(
                     }
                 }
                 Some((status_bar::Click::ModuleUpdates, rect)) => ws.modules_menu = (true, rect),
+                Some((status_bar::Click::Changes, _)) => ws.layout.side = Some(SideTool::Commit),
+                // The list, or Recent Files when it's switched off.
+                Some((status_bar::Click::Unsaved, _)) if settings.editor.list() => {
+                    ws.layout.side = Some(SideTool::Project);
+                }
+                Some((status_bar::Click::Unsaved, _)) => {
+                    actions.push(Action::Command(Cmd::RecentFiles));
+                }
                 None | Some((status_bar::Click::Index, _)) => {}
             }
             let dirty = ws.module_files_dirty();
@@ -498,6 +522,10 @@ pub(super) fn show_workspace(
                 }
                 ui.take_available_space();
             });
+    }
+    if let Some(path) = ws.editor.reveal_request.take() {
+        ws.layout.side = Some(SideTool::Project);
+        ws.file_tree.reveal(&path);
     }
     if let Some(path) = ws.file_tree.diff_request.take() {
         ws.editor.open_diff(crate::panels::diff::Viewer::open(

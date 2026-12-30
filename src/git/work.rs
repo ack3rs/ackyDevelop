@@ -102,6 +102,79 @@ pub fn status_and_ignored(top: &Path) -> Result<(Vec<Change>, Vec<PathBuf>), Str
     Ok((changes, ignored))
 }
 
+/// How much the working tree differs from HEAD (#136): text files only,
+/// staged and unstaged together, untracked files counted as all added.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiffStat {
+    pub files: usize,
+    pub added: usize,
+    pub removed: usize,
+}
+
+/// An untracked file bigger than this isn't read for its lines.
+const MOST_UNTRACKED_BYTES: u64 = 4 << 20;
+
+/// The working tree's [`DiffStat`]. Binary files are left out: git marks
+/// them `-` in `--numstat`, and an untracked file with a NUL byte in its
+/// first 8 KiB counts as binary, as git decides it.
+pub fn diff_stat(top: &Path, changes: &[Change]) -> DiffStat {
+    let mut stat = DiffStat::default();
+    // No commit yet: everything is new, so diff the index against nothing.
+    let base = if git(top, &["rev-parse", "-q", "--verify", "HEAD"]).is_ok() {
+        "HEAD"
+    } else {
+        // The empty tree's id, for SHA-1 repositories.
+        "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    };
+    if let Ok(out) = git(
+        top,
+        &["diff", base, "--numstat", "-z", "--no-renames", "--"],
+    ) {
+        stat = parse_numstat(&out);
+    }
+    for change in changes.iter().filter(|c| c.status == Status::Untracked) {
+        if let Some(lines) = text_lines(&change.path) {
+            stat.files += 1;
+            stat.added += lines;
+        }
+    }
+    stat
+}
+
+/// `git diff --numstat -z`: "added\tremoved\tpath\0" per file, "-\t-" for
+/// a binary one.
+fn parse_numstat(out: &[u8]) -> DiffStat {
+    let mut stat = DiffStat::default();
+    for entry in out.split(|b| *b == 0).filter(|f| !f.is_empty()) {
+        let line = String::from_utf8_lossy(entry);
+        let mut parts = line.splitn(3, '\t');
+        let (Some(a), Some(r)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let (Ok(a), Ok(r)) = (a.parse::<usize>(), r.parse::<usize>()) else {
+            continue; // binary
+        };
+        stat.files += 1;
+        stat.added += a;
+        stat.removed += r;
+    }
+    stat
+}
+
+/// A text file's line count, or None for a binary, huge or unreadable one.
+fn text_lines(path: &Path) -> Option<usize> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MOST_UNTRACKED_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    if bytes[..bytes.len().min(8000)].contains(&0) {
+        return None;
+    }
+    let newlines = bytes.iter().filter(|b| **b == b'\n').count();
+    Some(newlines + usize::from(bytes.last().is_some_and(|b| *b != b'\n')))
+}
+
 pub(super) fn relative(top: &Path, path: &Path) -> Result<String, String> {
     path.strip_prefix(top)
         .map(|p| p.to_string_lossy().replace('\\', "/"))
@@ -462,6 +535,60 @@ mod tests {
             &["clone", "-q", remote.path().to_str().unwrap(), "clone"],
         );
         (dir, top, remote, clone, other)
+    }
+
+    #[test]
+    fn diff_stat_counts_text_files_and_lines_but_not_binary_ones() {
+        let dir = repo("acky-diffstat");
+        let top = dir.path().canonicalize().unwrap();
+        // main.go: 4 lines, one changed and one added.
+        fs::write(
+            top.join("main.go"),
+            "package main\n\nfunc main() {\n\tprintln()\n}\n",
+        )
+        .unwrap();
+        fs::write(top.join("logo.png"), [0u8, 1, 2, 0, 3]).unwrap();
+        fs::write(top.join("notes.txt"), "one\ntwo\nthree").unwrap();
+        let changes = status(&top).unwrap();
+        assert_eq!(
+            diff_stat(&top, &changes),
+            DiffStat {
+                files: 2,
+                added: 1 + 3,
+                removed: 0
+            }
+        );
+        // Staged binary files are left out too; a deletion counts.
+        git_isolated(&top, &["add", "logo.png"]);
+        fs::remove_file(top.join("main.go")).unwrap();
+        let changes = status(&top).unwrap();
+        assert_eq!(
+            diff_stat(&top, &changes),
+            DiffStat {
+                files: 2,
+                added: 3,
+                removed: 4
+            }
+        );
+    }
+
+    #[test]
+    fn diff_stat_works_before_the_first_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let top = dir.path().canonicalize().unwrap();
+        git_isolated(&top, &["init", "-q", "-b", "main"]);
+        fs::write(top.join("a.txt"), "a\nb\n").unwrap();
+        git_isolated(&top, &["add", "a.txt"]);
+        fs::write(top.join("b.txt"), "c\n").unwrap();
+        let changes = status(&top).unwrap();
+        assert_eq!(
+            diff_stat(&top, &changes),
+            DiffStat {
+                files: 2,
+                added: 3,
+                removed: 0
+            }
+        );
     }
 
     #[test]

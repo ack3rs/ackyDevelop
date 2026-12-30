@@ -433,9 +433,9 @@ impl Workspace {
             self.index.scanner.request();
             self.yaml.request();
             self.git.refresh();
-            // The tree's colours need it too (#7), not only Commit; only
-            // while a side panel shows them, so a hidden one costs nothing.
-            if self.layout.side.is_some() && self.git.is_repo() == Some(true) {
+            // The tree's colours need it too (#7), not only Commit, and the
+            // status bar's count of changes (#136).
+            if self.git.is_repo() == Some(true) {
                 self.git.load_status();
             }
             if self.layout.side == Some(SideTool::Commit) {

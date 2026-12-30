@@ -611,6 +611,38 @@ impl Doc {
     }
 }
 
+/// Which tabs a menu's close item closes (#45).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closing {
+    This,
+    Others,
+    All,
+    Saved,
+}
+
+/// The close items of a tab's menu, shared by the tab bar and Open Files.
+pub fn close_menu(ui: &mut Ui, state: &EditorState) -> Option<Closing> {
+    let mut picked = None;
+    let others = state.docs.len() > 1;
+    let saved = state.docs.iter().any(|d| !d.is_dirty());
+    for (label, what, enabled, key) in [
+        ("Close", Closing::This, true, "⌘W"),
+        ("Close Others", Closing::Others, others, ""),
+        ("Close All", Closing::All, true, ""),
+        ("Close Saved", Closing::Saved, saved, ""),
+    ] {
+        let mut button = egui::Button::new(label);
+        if !key.is_empty() {
+            button = button.shortcut_text(key);
+        }
+        if ui.add_enabled(enabled, button).clicked() {
+            picked = Some(what);
+            ui.close();
+        }
+    }
+    picked
+}
+
 /// What the editor needs the app to do (dialogs live in the app).
 #[derive(Debug, Clone, PartialEq)]
 pub enum EditorAction {
@@ -626,6 +658,12 @@ pub struct EditorState {
     next_id: u64,
     /// A tab waiting on "Save changes?".
     pub confirm_close: Option<u64>,
+    /// Unsaved tabs still to ask about after it (Close All, Close Others).
+    close_queue: Vec<u64>,
+    /// The Open Files row with keyboard focus (#45), so ⌘W closes it.
+    pub list_focus: Option<u64>,
+    /// A tab's menu asked to show its file in the Project tree.
+    pub reveal_request: Option<PathBuf>,
     /// A save refused because the file changed on disk; waiting on
     /// Overwrite / Reload / Cancel. `close` closes the tab after saving.
     pub conflict: Option<(u64, bool)>,
@@ -1137,6 +1175,63 @@ impl EditorState {
             SaveError::Io(e) => e,
             _ => format!("{} changed on disk", doc.title()),
         })
+    }
+
+    /// Close several tabs: saved ones at once, then "Save changes?" for
+    /// each unsaved one in turn. Cancel stops there and keeps the rest.
+    pub fn request_close_many(&mut self, ids: &[u64]) {
+        let mut ask = Vec::new();
+        for &id in ids {
+            match self.docs.iter().find(|d| d.id == id) {
+                Some(doc) if doc.is_dirty() => ask.push(id),
+                Some(_) => self.close(id),
+                None => {}
+            }
+        }
+        self.close_queue = ask;
+        self.close_queue.reverse();
+        self.ask_next_close();
+    }
+
+    /// The tabs a close item in a tab's menu acts on.
+    pub fn closing(&self, what: Closing, id: u64) -> Vec<u64> {
+        self.docs
+            .iter()
+            .filter(|d| match what {
+                Closing::This => d.id == id,
+                Closing::Others => d.id != id,
+                Closing::All => true,
+                Closing::Saved => !d.is_dirty(),
+            })
+            .map(|d| d.id)
+            .collect()
+    }
+
+    /// The next queued "Save changes?", if nothing else is being asked.
+    fn ask_next_close(&mut self) {
+        if self.confirm_close.is_none() {
+            while let Some(id) = self.close_queue.pop() {
+                if self.docs.iter().any(|d| d.id == id && d.is_dirty()) {
+                    self.confirm_close = Some(id);
+                    return;
+                }
+                self.close(id);
+            }
+        }
+    }
+
+    /// Move tab `from` to `to` (Open Files, by dragging), keeping the same
+    /// file active. The session keeps the order.
+    pub fn move_doc(&mut self, from: usize, to: usize) {
+        if from >= self.docs.len() || to >= self.docs.len() || from == to {
+            return;
+        }
+        let active = self.docs.get(self.active).map(|d| d.id);
+        let doc = self.docs.remove(from);
+        self.docs.insert(to, doc);
+        if let Some(i) = active.and_then(|id| self.docs.iter().position(|d| d.id == id)) {
+            self.active = i;
+        }
     }
 
     /// Close, asking first if there are unsaved changes.
@@ -1709,22 +1804,53 @@ fn disk_conflict(ui: &mut Ui, state: &mut EditorState, id: u64, close: bool) {
 
 fn tab_bar(ui: &mut Ui, state: &mut EditorState) {
     let mut close = None;
+    let mut pick = None;
+    let mut closing = None;
+    let mut reveal = None;
     egui::ScrollArea::horizontal()
         .id_salt("tabs")
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (i, doc) in state.docs.iter().enumerate() {
                     let selected = i == state.active;
-                    match tab(ui, doc, selected) {
-                        TabClick::Select => state.active = i,
+                    let (click, response) = tab(ui, doc, selected);
+                    match click {
+                        TabClick::Select => pick = Some(i),
                         TabClick::Close => close = Some(doc.id),
                         TabClick::None => {}
                     }
+                    // The same menu as an Open Files row's close items (#45).
+                    response.context_menu(|ui| {
+                        if let Some(what) = close_menu(ui, state) {
+                            closing = Some((what, doc.id));
+                        }
+                        if let Some(path) = doc.path.as_ref().filter(|_| !doc.is_diff()) {
+                            ui.separator();
+                            if ui.button("Reveal in Project").clicked() {
+                                reveal = Some(path.clone());
+                                ui.close();
+                            }
+                            if ui.button("Copy Path").clicked() {
+                                ui.ctx().copy_text(path.display().to_string());
+                                ui.close();
+                            }
+                        }
+                    });
                 }
             });
         });
+    if let Some(i) = pick {
+        state.active = i;
+    }
     if let Some(id) = close {
         state.request_close(id);
+    }
+    if let Some((what, id)) = closing {
+        let ids = state.closing(what, id);
+        state.request_close_many(&ids);
+    }
+    if reveal.is_some() {
+        state.reveal_request = reveal;
     }
 }
 
@@ -1735,7 +1861,7 @@ enum TabClick {
 }
 
 /// One tab: name, then a dot for unsaved changes that turns into × on hover.
-fn tab(ui: &mut Ui, doc: &Doc, selected: bool) -> TabClick {
+fn tab(ui: &mut Ui, doc: &Doc, selected: bool) -> (TabClick, egui::Response) {
     let c = theme::c();
     let font = theme::interface_font(0.0);
     let title = doc.title();
@@ -1807,15 +1933,20 @@ fn tab(ui: &mut Ui, doc: &Doc, selected: bool) -> TabClick {
             .map_or_else(|| "Not saved yet".to_owned(), |p| crate::projects::tilde(p))
     };
     let response = response.on_hover_text(hover_path);
-    let said = doc.title();
+    let said = if doc.is_dirty() {
+        format!("{}, unsaved", doc.title())
+    } else {
+        doc.title()
+    };
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, &said));
-    if response.middle_clicked() || (response.clicked() && close_hovered) {
+    let click = if response.middle_clicked() || (response.clicked() && close_hovered) {
         TabClick::Close
     } else if response.clicked() {
         TabClick::Select
     } else {
         TabClick::None
-    }
+    };
+    (click, response)
 }
 
 /// Keep the active tab's change markers (#16, #25) up to date: diff the
@@ -2046,13 +2177,24 @@ fn confirm_close(ui: &mut Ui, state: &mut EditorState, id: u64) -> Option<Editor
         Some(1) => {
             state.confirm_close = None;
             let _ = has_path;
-            return state.save(id, true);
+            let action = state.save(id, true);
+            // A name to ask for, a clash or an error: stop the queue there.
+            if action.is_some() || state.conflict.is_some() || state.error.is_some() {
+                state.close_queue.clear();
+            } else {
+                state.ask_next_close();
+            }
+            return action;
         }
         Some(2) => {
             state.confirm_close = None;
             state.close(id);
+            state.ask_next_close();
         }
-        Some(_) => state.confirm_close = None,
+        Some(_) => {
+            state.confirm_close = None;
+            state.close_queue.clear();
+        }
         None => {}
     }
     None
