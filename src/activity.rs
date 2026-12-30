@@ -6,8 +6,13 @@
 //! Kept in memory only, for the whole app (every window adds to one log),
 //! and gone when the app quits. Never file contents or secrets: just what
 //! happened, to which file.
+//!
+//! Each line records the project it came from (#44): the app sets the
+//! project with [`scope`] while it works on a window, so a line added then,
+//! on that thread, carries it. Lines from background threads have none.
 
-use std::collections::VecDeque;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Mutex;
 
 /// The most lines kept; the oldest go first.
@@ -51,6 +56,8 @@ pub struct Entry {
     /// Everything there is to say, when more than the line (git's output):
     /// shown on hover and copied. Otherwise the line itself.
     pub detail: String,
+    /// The project whose window it came from, if any.
+    pub project: Option<String>,
 }
 
 #[derive(Default)]
@@ -59,12 +66,37 @@ struct Log {
     entries: VecDeque<Entry>,
     /// The worst tone added since the window was last looked at.
     unread: Option<Tone>,
+    /// Every project a line has come from since the last Clear.
+    projects: BTreeSet<String>,
 }
 
 static LOG: Mutex<Log> = Mutex::new(Log {
     entries: VecDeque::new(),
     unread: None,
+    projects: BTreeSet::new(),
 });
+
+thread_local! {
+    /// The project lines added on this thread belong to, while in [`scope`].
+    static PROJECT: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Lines added on this thread belong to `project` until this is dropped;
+/// then it's as it was.
+#[must_use]
+pub struct Scope(Option<String>);
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        let before = self.0.take();
+        PROJECT.with(|p| *p.borrow_mut() = before);
+    }
+}
+
+/// Tag the lines added on this thread with `project` (None: no project).
+pub fn scope(project: Option<String>) -> Scope {
+    Scope(PROJECT.with(|p| p.replace(project)))
+}
 
 fn with<R>(f: impl FnOnce(&mut Log) -> R) -> R {
     let mut log = LOG.lock().unwrap_or_else(|e| e.into_inner());
@@ -89,10 +121,16 @@ pub fn add_with_detail(kind: Kind, tone: Tone, text: impl AsRef<str>, detail: im
         tone,
         text,
         detail: detail.into(),
+        project: PROJECT.with(|p| p.borrow().clone()),
     };
     with(|log| {
         if log.entries.len() >= KEPT {
             log.entries.pop_front();
+        }
+        if let Some(project) = &entry.project
+            && !log.projects.contains(project)
+        {
+            log.projects.insert(project.clone());
         }
         log.entries.push_back(entry);
         if tone > Tone::Plain {
@@ -113,9 +151,32 @@ pub fn error(kind: Kind, text: impl AsRef<str>) {
     add(kind, Tone::Error, text);
 }
 
-/// Every line, newest first.
+/// Every line, newest first (tests; the window reads [`rows`]).
+#[cfg(test)]
 pub fn newest_first() -> Vec<Entry> {
     with(|log| log.entries.iter().rev().cloned().collect())
+}
+
+/// Only the lines in `rows`, counted newest first: what's on screen, so
+/// the window doesn't copy the whole log every frame.
+pub fn rows(rows: std::ops::Range<usize>) -> Vec<Entry> {
+    with(|log| newest_rows(&log.entries, rows))
+}
+
+/// `rows` of `entries` (oldest first), counted from the newest.
+fn newest_rows(entries: &VecDeque<Entry>, rows: std::ops::Range<usize>) -> Vec<Entry> {
+    entries
+        .iter()
+        .rev()
+        .skip(rows.start)
+        .take(rows.len())
+        .cloned()
+        .collect()
+}
+
+/// Lines have come from more than one project: worth saying which.
+pub fn many_projects() -> bool {
+    with(|log| log.projects.len() > 1)
 }
 
 pub fn newest() -> Option<Entry> {
@@ -130,6 +191,7 @@ pub fn clear() {
     with(|log| {
         log.entries.clear();
         log.unread = None;
+        log.projects.clear();
     });
 }
 
@@ -194,6 +256,46 @@ mod tests {
         assert_eq!(got, ["zebra-2 rewrote a.yaml", "Saved zebra-1.go"]);
         assert_eq!(mine("zebra-2")[0].tone, Tone::Warning);
         assert_eq!(mine("zebra-1")[0].time.len(), "14:02:11".len());
+    }
+
+    #[test]
+    fn lines_carry_the_project_they_were_added_in() {
+        {
+            let _outer = scope(Some("yak-shop".into()));
+            note(Kind::Save, "Saved yak-1.go");
+            {
+                let _inner = scope(Some("yak-farm".into()));
+                note(Kind::Save, "Saved yak-2.go");
+            }
+            note(Kind::Save, "Saved yak-3.go");
+        }
+        note(Kind::Info, "yak-4 from no project");
+        let got: Vec<_> = mine("yak").into_iter().map(|e| e.project).collect();
+        let s = |p: &str| Some(p.to_owned());
+        assert_eq!(got, [None, s("yak-shop"), s("yak-farm"), s("yak-shop")]);
+        assert!(many_projects());
+    }
+
+    #[test]
+    fn rows_copies_only_the_lines_asked_for() {
+        let entry = |i: usize| Entry {
+            time: String::new(),
+            kind: Kind::Info,
+            tone: Tone::Plain,
+            text: i.to_string(),
+            detail: String::new(),
+            project: None,
+        };
+        let entries: VecDeque<Entry> = (0..5).map(entry).collect();
+        let texts = |rows: std::ops::Range<usize>| -> Vec<String> {
+            newest_rows(&entries, rows)
+                .into_iter()
+                .map(|e| e.text)
+                .collect()
+        };
+        assert_eq!(texts(0..2), ["4", "3"]);
+        assert_eq!(texts(3..9), ["1", "0"]);
+        assert!(texts(7..9).is_empty());
     }
 
     #[test]

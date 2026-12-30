@@ -104,6 +104,8 @@ impl AckyDevelop {
     /// One frame of the window in `self.win`, inside its own viewport.
     pub(super) fn window_frame(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        // What this window does goes in Activity under its project (#44).
+        let _scope = self.win.activity_scope();
         // Chrome colour under everything: the rounded corners of the pane
         // block show this, seamlessly, instead of the clear colour.
         ui.painter()

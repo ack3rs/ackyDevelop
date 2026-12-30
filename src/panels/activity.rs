@@ -2,7 +2,8 @@
 //! editor so it can stay open while you work. Each line is a time, an icon
 //! and a description, newest first. Clear empties the log; collapse leaves
 //! the title bar with the newest line; close hides it until the status bar's
-//! icon opens it again. Its title bar is in the interface font; the lines
+//! icon opens it again. With lines from more than one project, each says
+//! which, dimmed at its end (#44). Its title bar is in the interface font; the lines
 //! are panel content, in the panel font and size (Settings › Appearance).
 //! Drag its edges or corners to resize it.
 
@@ -166,7 +167,7 @@ fn header(ui: &mut Ui, state: &mut State) {
             if let Some(entry) = newest {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add_space(8.0);
-                    line(ui, &entry);
+                    line(ui, &entry, activity::many_projects());
                 });
             }
         });
@@ -174,9 +175,11 @@ fn header(ui: &mut Ui, state: &mut State) {
 }
 
 fn list(ui: &mut Ui) {
-    let entries = activity::newest_first();
+    let count = activity::len();
+    // Which project each line is from, once there's more than one (#44).
+    let projects = activity::many_projects();
     ui.add(egui::Separator::default().spacing(4.0));
-    if entries.is_empty() {
+    if count == 0 {
         ui.horizontal(|ui| {
             ui.add_space(14.0);
             ui.label(widgets::dim(
@@ -190,12 +193,13 @@ fn list(ui: &mut Ui) {
     egui::ScrollArea::vertical()
         .id_salt("activity_list")
         .auto_shrink([false, false])
-        .show_rows(ui, row_height(ui), entries.len(), |ui, rows| {
-            for entry in &entries[rows] {
+        .show_rows(ui, row_height(ui), count, |ui, rows| {
+            // Only the rows on screen are copied out of the log.
+            for entry in activity::rows(rows) {
                 ui.horizontal(|ui| {
                     ui.set_min_height(row_height(ui));
                     ui.add_space(14.0);
-                    line(ui, entry);
+                    line(ui, &entry, projects);
                 });
             }
         });
@@ -205,8 +209,9 @@ fn row_height(ui: &Ui) -> f32 {
     ui.text_style_height(&egui::TextStyle::Body) + 8.0
 }
 
-/// One line: time, icon, description (cut to fit, whole in the tooltip).
-fn line(ui: &mut Ui, entry: &Entry) {
+/// One line: time, icon, description (cut to fit, whole in the tooltip),
+/// and the project it's from, dimmed, when `project` and it has one.
+fn line(ui: &mut Ui, entry: &Entry, project: bool) {
     let c = theme::c();
     let small = ui.style().text_styles[&egui::TextStyle::Small].size;
     ui.spacing_mut().item_spacing.x = 10.0;
@@ -223,7 +228,24 @@ fn line(ui: &mut Ui, entry: &Entry) {
             .font(FontId::new(size * 0.85, theme::icons()))
             .color(colour),
     );
-    // The whole message on hover (git's output, say), and Copy for it.
+    // The project at the right end, so the text is cut before it.
+    if let Some(name) = entry.project.as_deref().filter(|_| project) {
+        let small = ui.style().text_styles[&egui::TextStyle::Small].size;
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_space(14.0);
+            ui.label(RichText::new(name).size(small).color(c.text_dim));
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                message(ui, entry);
+            });
+        });
+    } else {
+        message(ui, entry);
+    }
+}
+
+/// The line's text: the whole message on hover (git's output, say), and
+/// Copy for it.
+fn message(ui: &mut Ui, entry: &Entry) {
     let text = ui
         .add(
             egui::Label::new(RichText::new(&entry.text).color(text_colour(entry.tone)))

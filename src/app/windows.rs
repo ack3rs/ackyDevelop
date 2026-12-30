@@ -239,10 +239,15 @@ impl AckyDevelop {
         match self.others.iter().position(|w| w.viewport == id) {
             Some(i) => {
                 std::mem::swap(&mut self.win, &mut self.others[i]);
+                let scope = self.win.activity_scope();
                 f(self);
+                drop(scope);
                 std::mem::swap(&mut self.win, &mut self.others[i]);
             }
-            None => f(self),
+            None => {
+                let _scope = self.win.activity_scope();
+                f(self);
+            }
         }
     }
 

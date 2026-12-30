@@ -96,6 +96,9 @@ enum Event {
     Done(PathBuf, String),
     Failed(PathBuf, String, String),
     TidyFailed(PathBuf, String),
+    /// A failed `go get` left this file alone: it was saved by hand while
+    /// go ran, and putting it back would undo that.
+    KeptSave(PathBuf),
     Finished(PathBuf),
     WorkSyncFailed(String),
     AllDone,
@@ -121,6 +124,8 @@ pub struct Modules {
     pub max_age: Duration,
     /// Checks running, and a wake-up when one ends.
     limit: Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>,
+    /// go.mod files saved by hand during the current update (#95).
+    hand_saved: Arc<std::sync::Mutex<HashSet<PathBuf>>>,
 }
 
 /// Every go.mod under `root` (the file walker's folders), and the go.work
@@ -197,6 +202,7 @@ impl Modules {
             finished: Vec::new(),
             max_age: MAX_AGE,
             limit: Arc::default(),
+            hand_saved: Arc::default(),
         }
     }
 
@@ -381,6 +387,16 @@ impl Modules {
         }
     }
 
+    /// `path` (a go.mod or go.sum) was saved by hand. During an update, a
+    /// `go get` that fails then leaves it as saved, not as it was before.
+    pub fn saved_by_hand(&self, path: &Path) {
+        if self.run.is_some()
+            && let Ok(mut saved) = self.hand_saved.lock()
+        {
+            saved.insert(path.to_path_buf());
+        }
+    }
+
     /// What's newer for the module in `dir`: the last finished check, or
     /// while the first one runs, what has come in so far.
     pub fn report(&self, dir: &Path) -> Option<Report> {
@@ -404,11 +420,15 @@ impl Modules {
         self.finding = Some(recv);
     }
 
-    /// Check every go.mod in the project again.
+    /// Check every go.mod in the project again (the menu's Check for newer
+    /// versions). Failed updates are forgotten: their "!" and the status
+    /// bar's "failed" go until they fail again (#95).
     pub fn refresh_all(&mut self, ctx: &egui::Context) {
         for entry in self.entries.values_mut() {
             entry.stale = true;
         }
+        self.lines
+            .retain(|_, (state, _)| !matches!(state, LineState::Failed(_)));
         if let Some(root) = self.root.clone() {
             self.watch_project(&root, ctx);
         }
@@ -491,6 +511,10 @@ impl Modules {
         ctx: &egui::Context,
     ) {
         if self.run.is_some() {
+            crate::activity::warn(
+                crate::activity::Kind::Language,
+                "Modules are already updating: try again when they're done",
+            );
             return;
         }
         let total = work.iter().map(|(_, items)| items.len()).sum();
@@ -504,6 +528,10 @@ impl Modules {
         }
         let (send, events) = mpsc::channel();
         let (go, ctx) = (self.go.clone(), ctx.clone());
+        let hand_saved = self.hand_saved.clone();
+        if let Ok(mut saved) = hand_saved.lock() {
+            saved.clear();
+        }
         std::thread::spawn(move || {
             let say = |e: Event| {
                 let _ = send.send(e);
@@ -516,10 +544,20 @@ impl Modules {
                         .iter()
                         .map(|f| (dir.join(f), std::fs::read(dir.join(f)).ok()))
                         .collect();
+                    // Only saves made during this go get count.
+                    if let Ok(mut hand) = hand_saved.lock() {
+                        for (file, _) in &saved {
+                            hand.remove(file);
+                        }
+                    }
                     match go.run(&dir, &["get", &format!("{path}@{version}")]) {
                         Ok(_) => say(Event::Done(dir.clone(), path)),
                         Err(why) => {
                             for (file, bytes) in &saved {
+                                if hand_saved.lock().is_ok_and(|h| h.contains(file)) {
+                                    say(Event::KeptSave(file.clone()));
+                                    continue;
+                                }
                                 match bytes {
                                     Some(bytes) => {
                                         let _ = std::fs::write(file, bytes);
@@ -579,6 +617,13 @@ impl Modules {
                     format!(
                         "go mod tidy failed in {}: {why}",
                         show(&dir, root.as_deref())
+                    ),
+                ),
+                Event::KeptSave(file) => activity::warn(
+                    Kind::Language,
+                    format!(
+                        "Left {} as you saved it: an update failed while you saved it",
+                        show(&file, root.as_deref())
                     ),
                 ),
                 Event::Finished(dir) => {
@@ -839,6 +884,80 @@ mod tests {
         );
         assert_eq!(m.line_state(&dir, "golang.org/x/sync"), LineState::Done);
         assert_eq!(go.ran.lock().unwrap().len(), 3, "carried on, then tidy");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn check_again_forgets_failed_updates() {
+        let dir = temp_module("fail-forget");
+        let go = Arc::new(FakeGo {
+            fail: vec!["golang.org/x/text".into()],
+            ..Default::default()
+        });
+        let mut m = Modules::new(vec![], go);
+        let items = vec![("golang.org/x/text".to_owned(), "v0.31.0".to_owned())];
+        m.update(vec![(dir.clone(), items)], None, &ctx());
+        until(&mut m, |m| m.progress().is_none());
+        assert_eq!(m.summary().failed, 1);
+        m.refresh_all(&ctx());
+        assert_eq!(m.summary().failed, 0);
+        assert_eq!(m.line_state(&dir, "golang.org/x/text"), LineState::Idle);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_second_update_while_one_runs_is_said_not_dropped() {
+        let dir = temp_module("second-update");
+        let (open, gate) = mpsc::channel();
+        let go = Arc::new(FakeGo {
+            gate: std::sync::Mutex::new(Some(gate)),
+            ..Default::default()
+        });
+        let mut m = Modules::new(vec![], go.clone());
+        let items = || vec![("golang.org/x/text".to_owned(), "v0.31.0".to_owned())];
+        m.update(vec![(dir.clone(), items())], None, &ctx());
+        m.update(vec![(dir.clone(), items())], None, &ctx());
+        let said = crate::activity::newest_first()
+            .into_iter()
+            .any(|e| e.text.starts_with("Modules are already updating"));
+        assert!(said);
+        open.send(()).unwrap();
+        until(&mut m, |m| m.progress().is_none());
+        assert_eq!(go.commands(), ["get golang.org/x/text@v0.31.0", "mod tidy"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_failed_get_keeps_a_go_mod_saved_by_hand_meanwhile() {
+        let dir = temp_module("hand-save");
+        let (open, gate) = mpsc::channel();
+        let go = Arc::new(FakeGo {
+            fail: vec!["golang.org/x/text".into()],
+            gate: std::sync::Mutex::new(Some(gate)),
+            ..Default::default()
+        });
+        let mut m = Modules::new(vec![], go);
+        let items = vec![("golang.org/x/text".to_owned(), "v0.31.0".to_owned())];
+        m.update(vec![(dir.clone(), items)], None, &ctx());
+        // While go runs (it has scribbled already), go.mod is saved from the
+        // editor.
+        let gomod = dir.join("go.mod");
+        let start = Instant::now();
+        while std::fs::read_to_string(&gomod).unwrap() != "broken" {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mine = GOMOD.replace("module", "// mine\nmodule");
+        std::fs::write(&gomod, &mine).unwrap();
+        m.saved_by_hand(&gomod);
+        open.send(()).unwrap();
+        until(&mut m, |m| m.progress().is_none());
+        // The save stays: putting the old go.mod back would undo it.
+        assert_eq!(std::fs::read_to_string(&gomod).unwrap(), mine);
+        let said = crate::activity::newest_first()
+            .into_iter()
+            .any(|e| e.text.starts_with("Left ") && e.text.contains("go.mod as you saved it"));
+        assert!(said);
         let _ = std::fs::remove_dir_all(dir);
     }
 

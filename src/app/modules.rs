@@ -74,6 +74,8 @@ impl Workspace {
             } else if self.modules_dirty.remove(&doc.id) {
                 if gomod::is_go_mod(path) {
                     self.modules.refresh(&dir_of(path));
+                    // A failed go get running now leaves this save be (#95).
+                    self.modules.saved_by_hand(path);
                 }
                 saved = true;
             }

@@ -544,12 +544,17 @@ Modules** and **Check for Newer Module Versions**.
 
 Updating runs `go get path@version` for each module, then `go mod tidy`
 (and `go work sync` for a workspace). If a `go get` fails, go.mod and
-go.sum are put back and that line keeps its **!** with Go's message. The
-open go.mod takes the new text as one edit, so ⌘Z undoes it. Save go.mod
-first: Update is greyed out while it has unsaved edits.
+go.sum are put back and that line keeps its **!** with Go's message, until
+**Check for Newer Module Versions** clears it. A go.mod you save while
+`go get` runs is never put back over: Activity says it was left as you
+saved it. The open go.mod takes the new text as one edit, so ⌘Z undoes it.
+Save go.mod first: Update is greyed out while it has unsaved edits. One
+update runs at a time; asking for another meanwhile says so in Activity. A
+`go` that takes too long is stopped with everything it started (git, with
+`GOPROXY=direct`).
 
 Two checks run in the background, `go list -m path@latest` and
-`go list -m -u all`, and the newest version either finds is shown, so one
+`go list -mod=readonly -m -u all` (so a `vendor/` folder doesn't stop it), and the newest version either finds is shown, so one
 failing (a private module, no network) hides nothing. They ask your Go
 module proxy, as `go get` does, and respect `GOPROXY`, `GOPRIVATE` and
 `GOFLAGS`. Results are kept for an hour and checked again when you save.
@@ -860,7 +865,8 @@ anywhere, and drag its edges to resize it. **Clear** empties the log,
 **Collapse** shrinks it to its title bar with the newest line, and **×** closes
 it. The lines use the panel font and size (Settings › Appearance). When
 something worth a look is logged while the window is closed, the icon turns
-orange, or red for a failure, until you open it.
+orange, or red for a failure, until you open it. With more than one project
+open, each line says which project it came from, dimmed at its end.
 
 **A failure opens the window by itself** and it closes again after
 8 seconds, unless you point at it (then it stays until you close it). If

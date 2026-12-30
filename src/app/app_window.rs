@@ -65,6 +65,14 @@ impl WindowState {
         }
     }
 
+    /// The open project's name, for the Activity lines its work adds (#44).
+    pub fn activity_scope(&self) -> crate::activity::Scope {
+        crate::activity::scope(match &self.screen {
+            Screen::Workspace(ws) => Some(ws.project.name.clone()),
+            Screen::Welcome(_) => None,
+        })
+    }
+
     /// The project open in this window, or about to open in it.
     pub fn project(&self) -> Option<&std::path::Path> {
         if let Screen::Workspace(ws) = &self.screen {
