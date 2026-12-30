@@ -339,7 +339,7 @@ pub fn show(ctx: &egui::Context, state: &mut SettingsUi, settings: &mut Settings
         .with_fullsize_content_view(true)
         .with_titlebar_shown(false)
         .with_title_shown(false)
-        .with_icon(crate::icon::window_icon());
+        .with_icon(crate::icon::builder_icon());
 
     ctx.show_viewport_immediate(viewport_id(), builder, |ui, _class| {
         let inject = std::mem::take(&mut state.inject);

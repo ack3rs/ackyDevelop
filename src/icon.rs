@@ -15,6 +15,27 @@ pub fn window_icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(PNG).unwrap_or_default()
 }
 
+/// The icon for a window's builder. Run from the Mac app bundle, it is
+/// empty, which tells eframe to leave the Dock alone: the bundle's icon
+/// already has macOS's own margins, and our PNG set at runtime would draw
+/// a little larger than it (#130). An empty icon is not the same as none:
+/// with none, eframe sets egui's own icon. Elsewhere (Linux, or a Mac
+/// `cargo run` with no bundle icon to fall back on) it is our PNG.
+pub fn builder_icon() -> egui::IconData {
+    if in_mac_bundle() {
+        egui::IconData::default()
+    } else {
+        window_icon()
+    }
+}
+
+/// Whether this process runs from inside a Mac `.app` bundle.
+fn in_mac_bundle() -> bool {
+    cfg!(target_os = "macos")
+        && std::env::current_exe()
+            .is_ok_and(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"))
+}
+
 /// The app icon, for Settings › About.
 pub fn app_texture(ctx: &egui::Context) -> TextureHandle {
     let icon = window_icon();

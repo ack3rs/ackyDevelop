@@ -88,5 +88,5 @@ pub fn builder() -> egui::ViewportBuilder {
         .with_titlebar_shown(false)
         .with_title_shown(false)
         .with_drag_and_drop(true)
-        .with_icon(crate::icon::window_icon())
+        .with_icon(crate::icon::builder_icon())
 }
