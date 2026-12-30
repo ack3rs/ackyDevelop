@@ -1021,8 +1021,10 @@ text and dirty flag alone.
 
 ## Testing
 
-`make check` runs clippy (warnings as errors), the format check and all
-tests (446 on 2026-12-15). Whole-app tests in `src/app/tests.rs` and `src/app/tests/` drive
+`make check` runs clippy (warnings as errors), the format check, all
+tests (446 on 2026-12-15) and, when cargo-deny is installed (CI installs
+it), `make audit` against `deny.toml` (#43). Dependabot opens weekly pull
+requests for crates and actions. Whole-app tests in `src/app/tests.rs` and `src/app/tests/` drive
 `AckyDevelop::frame` headlessly in a temporary project
 (`AckyDevelop::for_tests` never touches the user's settings or recent
 projects) and press prompt buttons through AccessKit. The look lock

@@ -107,7 +107,9 @@ Other dependencies (egui, eframe, tree-sitter grammars, rfd, toml, serde…)
 are mostly MIT and/or Apache-2.0. The complete list, with each crate's version,
 licence and link, is `assets/acknowledgements.txt`, shown on Settings › About (#73).
 Run `make acknowledgements` after changing dependencies; `make check` fails until you
-do. What isn't a crate (fonts, icons, Ghostty's own parts) is listed by hand in
+do. `make audit` (cargo-deny, `deny.toml`) fails on a licence GPLv3 can't
+take in; the fonts' OFL and Ubuntu Font Licence and the root certificates'
+CDLA are allowed only for the crates that carry them. What isn't a crate (fonts, icons, Ghostty's own parts) is listed by hand in
 `src/acknowledgements.rs`.
 
 **Still to do for a release (#7):** the list names each licence, but MIT, BSD and

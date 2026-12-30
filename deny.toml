@@ -1,0 +1,59 @@
+# cargo-deny (#43): `make audit`, and part of `make check` when cargo-deny
+# is installed (brew install cargo-deny). Advisories come from RustSec;
+# licences must be ones GPLv3 can take in.
+
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+ignore = [
+    # Unmaintained, not a vulnerability, and with no safe upgrade. The app
+    # reads font names and metrics with it (fonts.rs, theme.rs), and winit,
+    # fontdb and resvg use it too, so moving to skrifa would still leave it
+    # in. Look again when they move.
+    { id = "RUSTSEC-2026-0192", reason = "unmaintained; no fix, and winit, fontdb and resvg need it too" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "GPL-3.0-only",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+# Not code: allowed only for the crates that carry them.
+[[licenses.exceptions]]
+# egui's built-in fonts (Ubuntu Light, Hack, Noto Emoji, emoji-icon-font).
+crate = "epaint_default_fonts"
+allow = ["OFL-1.1", "Ubuntu-font-1.0"]
+
+[[licenses.exceptions]]
+# Mozilla's root certificates, as data; only ghostty-vt's build downloads with them.
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
