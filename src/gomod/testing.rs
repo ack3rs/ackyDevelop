@@ -88,6 +88,9 @@ pub struct FakeGo {
     pub ran: Mutex<Vec<(PathBuf, String)>>,
     pub fail: Vec<String>,
     pub tidy_fails: bool,
+    /// When given, each `go get` waits for a message on it before it ends
+    /// (a failing one after scribbling).
+    pub gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl FakeGo {
@@ -110,11 +113,19 @@ impl GoRunner for FakeGo {
             .push((dir.to_path_buf(), args.join(" ")));
         match args {
             ["get", what] => {
+                let wait = || {
+                    if let Some(gate) = self.gate.lock().unwrap().as_ref() {
+                        let _ = gate.recv_timeout(std::time::Duration::from_secs(10));
+                    }
+                };
                 let path = what.split('@').next().unwrap();
                 if self.fail.iter().any(|f| f == path) {
+                    // Scribbled on, then (at the gate) still running.
                     std::fs::write(dir.join("go.mod"), "broken").unwrap();
+                    wait();
                     return Err(format!("go: {path}: no matching versions"));
                 }
+                wait();
                 // As go get would: the require line gets the new version.
                 let version = what.split('@').nth(1).unwrap_or_default();
                 if let Ok(text) = std::fs::read_to_string(dir.join("go.mod")) {

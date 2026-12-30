@@ -3,7 +3,7 @@
 //!
 //! - [`Latest`]: `go list -m -e -json <path>@latest …`, which works the
 //!   same in a workspace and needs nothing downloaded;
-//! - [`Outdated`]: `go list -m -u -e -json all` with `GOWORK=off`, Go's own
+//! - [`Outdated`]: `go list -mod=readonly -m -u -e -json all` with `GOWORK=off`, Go's own
 //!   "what's outdated" listing.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -152,7 +152,9 @@ impl Source for Outdated {
     fn ask(&self, dir: &Path, _paths: &[String]) -> Result<HashMap<String, Found>, String> {
         let out = go(
             dir,
-            &["list", "-m", "-u", "-e", "-json", "all"],
+            // -mod=readonly: a vendor folder would otherwise refuse "all"
+            // (#95), and the check must never write go.mod.
+            &["list", "-mod=readonly", "-m", "-u", "-e", "-json", "all"],
             &[("GOWORK", "off")],
             Duration::from_secs(180),
         )?;
@@ -170,14 +172,19 @@ fn run(
     timeout: Duration,
 ) -> Result<String, String> {
     use std::io::Read;
-    let mut child = Command::new(program)
-        .args(args)
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .current_dir(dir)
         .env("PATH", crate::lsp::child_path())
         .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Its own process group, so a timeout stops what it started too: git,
+    // with GOPROXY=direct (#95).
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("Couldn't run {}: {e}", program.display()))?;
     // Read as it comes: a full pipe would stall it.
@@ -198,6 +205,11 @@ fn run(
             Ok(Some(status)) => break status,
             Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(50)),
             Ok(None) => {
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                if let Some(group) = rustix::process::Pid::from_raw(child.id() as i32) {
+                    use rustix::process::{Signal, kill_process_group};
+                    let _ = kill_process_group(group, Signal::KILL);
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!("Gave up after {} s", timeout.as_secs()));
@@ -218,6 +230,37 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_timeout_stops_what_it_started_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let script = format!("sleep 30 & echo $! > {}; wait", pid_file.display());
+        let got = run(
+            dir.path(),
+            Path::new("/bin/sh"),
+            &["-c", &script],
+            &[],
+            Duration::from_millis(500),
+        );
+        assert_eq!(got, Err("Gave up after 0 s".into()));
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let pid = rustix::process::Pid::from_raw(pid).unwrap();
+        // Gone, or a zombie for a moment: either way, signal 0 soon fails.
+        let start = Instant::now();
+        while rustix::process::test_kill_process(pid).is_ok() {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "the sleep is still running"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 
     const LATEST: &str = r#"{
 	"Path": "golang.org/x/text",

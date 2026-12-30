@@ -1335,3 +1335,31 @@ fn a_quit_that_stops_without_cancel_still_asks_before_closing() {
     h.settle();
     assert!(h.has_button("Don’t Save"), "its edits are asked about");
 }
+
+#[test]
+fn activity_lines_say_which_window_s_project_they_came_from() {
+    let mut h = Harness::windowed("mw-activity", &[]);
+    let other = second_project("mw-activity-b");
+    h.open_project(&other);
+    h.other_ws(0).editor.open(&other.join("main.go"));
+    edit_active(h.ws());
+    edit_active(h.other_ws(0));
+    // Each window saves from its own frame.
+    h.app.win.actions.push(Action::Command(Cmd::SaveAll));
+    h.app.others[0].actions.push(Action::Command(Cmd::SaveAll));
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    let name = |dir: &Path| dir.file_name().unwrap().to_string_lossy().into_owned();
+    let mut saved: Vec<_> = crate::activity::newest_first()
+        .into_iter()
+        .filter(|e| e.text == "Saved main.go")
+        .filter_map(|e| e.project)
+        .filter(|p| p.contains("mw-activity"))
+        .collect();
+    saved.sort();
+    let mut want = vec![name(&h.dir), name(&other)];
+    want.sort();
+    assert_eq!(saved, want);
+    assert!(crate::activity::many_projects());
+}
