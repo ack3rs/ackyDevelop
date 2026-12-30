@@ -33,6 +33,10 @@ pub enum Click {
     Issues,
     /// Newer module versions (#94): its menu.
     ModuleUpdates,
+    /// The changes since HEAD (#136): the Commit tool.
+    Changes,
+    /// Unsaved files while the Open Files list is hidden (#45): show it.
+    Unsaved,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -244,6 +248,57 @@ pub fn github_items(open: &crate::github::counts::Open, panel: bool) -> Vec<Item
         first.divider = true;
     }
     out
+}
+
+/// What changed since the last commit (#136), at the left: the Git icon,
+/// how many files and lines. Binary files aren't counted. A clean tree
+/// stays, dim, so the bar doesn't shift. Click for the Commit tool.
+pub fn changes_item(stat: crate::git::work::DiffStat) -> Item {
+    let c = theme::c();
+    let n = stat.files;
+    let files = if n == 1 { "file" } else { "files" };
+    let text = if n == 0 {
+        "0".to_owned()
+    } else {
+        format!("{n} · +{} −{}", stat.added, stat.removed)
+    };
+    let tip = if n == 0 {
+        "No changes since the last commit".to_owned()
+    } else {
+        format!(
+            "{n} {files} changed since the last commit\n{} {} added, {} removed\n\
+             Binary files aren’t counted\nClick for the Commit tool",
+            stat.added,
+            if stat.added == 1 { "line" } else { "lines" },
+            stat.removed,
+        )
+    };
+    Item {
+        icon: Some((icon::GIT_DIFF, if n == 0 { c.text_dim } else { c.orange })),
+        colour: (n > 0).then_some(c.text),
+        left: true,
+        divider: true,
+        ..Item::plain(text, tip).click(Click::Changes)
+    }
+}
+
+/// Unsaved files, when nothing else shows them (#45): List mode with the
+/// Open Files list out of sight. None when every file is saved.
+pub fn unsaved_item(unsaved: usize) -> Option<Item> {
+    (unsaved > 0).then(|| {
+        let files = if unsaved == 1 { "file" } else { "files" };
+        Item {
+            icon: Some((icon::CIRCLE, theme::c().cyan)),
+            colour: Some(theme::c().text),
+            left: true,
+            divider: true,
+            ..Item::plain(
+                format!("{unsaved} unsaved"),
+                format!("{unsaved} {files} with unsaved changes\nClick to see them"),
+            )
+            .click(Click::Unsaved)
+        }
+    })
 }
 
 /// Newer module versions in the project (#94), at the left after the
@@ -626,6 +681,30 @@ pub fn indent_menu(
 mod tests {
     use super::*;
     use crate::github::counts::Open;
+
+    #[test]
+    fn the_changes_item_says_files_and_lines() {
+        use crate::git::work::DiffStat;
+        let item = changes_item(DiffStat {
+            files: 3,
+            added: 45,
+            removed: 12,
+        });
+        assert_eq!(item.text, "3 · +45 −12");
+        assert_eq!(item.click, Some(Click::Changes));
+        assert!(item.left);
+        let clean = changes_item(DiffStat::default());
+        assert_eq!(clean.text, "0");
+        assert_eq!(clean.tip, "No changes since the last commit");
+    }
+
+    #[test]
+    fn the_unsaved_item_is_there_only_with_unsaved_files() {
+        assert_eq!(unsaved_item(0), None);
+        let item = unsaved_item(2).unwrap();
+        assert_eq!(item.text, "2 unsaved");
+        assert_eq!(item.click, Some(Click::Unsaved));
+    }
 
     fn open(prs: Option<usize>, issues: Option<usize>, repo: Option<&str>) -> Open {
         Open {

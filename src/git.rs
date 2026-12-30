@@ -214,6 +214,8 @@ struct State {
     ignored: Option<Vec<PathBuf>>,
     /// A merge, rebase… in progress (#17), as of the last status.
     operation: Option<conflict::Operation>,
+    /// Files and lines changed since HEAD (#136), as of the last status.
+    stat: Option<work::DiffStat>,
     /// What a rejected push does (from the settings).
     sync: work::Sync,
 }
@@ -621,14 +623,17 @@ impl Repo {
                     Job::Status => {
                         let (changes, ignored) = work::status_and_ignored(&top).ok().unzip();
                         let operation = conflict::operation(&top);
+                        let stat = changes.as_deref().map(|c| work::diff_stat(&top, c));
                         if let Ok(mut s) = shared.lock()
                             && (s.changes != changes
                                 || s.ignored != ignored
-                                || s.operation != operation)
+                                || s.operation != operation
+                                || s.stat != stat)
                         {
                             s.changes = changes;
                             s.ignored = ignored;
                             s.operation = operation;
+                            s.stat = stat;
                             s.version += 1;
                             drop(s);
                             wake();
@@ -640,6 +645,7 @@ impl Repo {
                         let result = run(&top, &action, &branches, sync);
                         let (changes, ignored) = work::status_and_ignored(&top).ok().unzip();
                         let operation = conflict::operation(&top);
+                        let stat = changes.as_deref().map(|c| work::diff_stat(&top, c));
                         // Afterwards: fresh HEAD, branch, list and bases.
                         let head = git(&top, &["rev-parse", "HEAD"]).ok().map(text);
                         let branch = git(&top, &["symbolic-ref", "--short", "-q", "HEAD"])
@@ -661,6 +667,7 @@ impl Repo {
                             s.changes = changes;
                             s.ignored = ignored;
                             s.operation = operation;
+                            s.stat = stat;
                             s.outcome = Some(Outcome { action, result });
                             s.version += 1;
                         }
@@ -801,6 +808,11 @@ impl Repo {
     /// The changed files, once listed.
     pub fn changes(&self) -> Option<Vec<work::Change>> {
         self.state.lock().ok().and_then(|s| s.changes.clone())
+    }
+
+    /// Files and lines changed since HEAD, text files only (#136).
+    pub fn diff_stat(&self) -> Option<work::DiffStat> {
+        self.state.lock().ok().and_then(|s| s.stat)
     }
 
     /// The paths git ignores, once listed (#7).

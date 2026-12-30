@@ -585,3 +585,232 @@ fn an_open_files_row_has_the_project_menu() {
         "the open file follows"
     );
 }
+
+// ---- Open Files: Close All, the close items, keys and order (#135, #45) ----
+
+/// List mode with a.go, b.go and c.go open after main.go; b.go edited.
+fn open_files_list(name: &str) -> Harness {
+    use crate::settings::OpenFiles;
+    let mut h = Harness::with_files(
+        name,
+        &[
+            ("cmd/a.go", "package a\n"),
+            ("cmd/b.go", "package b\n"),
+            ("cmd/c.go", "package c\n"),
+        ],
+    );
+    // In cmd, closed in the tree, so the only rows by these names are the
+    // list's.
+    for f in ["cmd/a.go", "cmd/b.go", "cmd/c.go"] {
+        let path = h.dir.join(f);
+        h.ws().editor.open(&path);
+    }
+    let b = h.dir.join("cmd/b.go");
+    let id = h.ws().editor.doc_at(&b).unwrap().id;
+    h.ws()
+        .editor
+        .doc_mut(id)
+        .unwrap()
+        .text
+        .insert_str(0, "// edited\n");
+    h.app.settings.editor.open_files = OpenFiles::List;
+    h.settle();
+    h
+}
+
+fn open_titles(h: &mut Harness) -> Vec<String> {
+    h.ws().editor.docs.iter().map(|d| d.title()).collect()
+}
+
+#[test]
+fn close_all_in_the_open_files_header_asks_about_unsaved_files() {
+    let mut h = open_files_list("open-files-close-all");
+    // The edited row says so.
+    assert!(h.has_button("b.go, unsaved"));
+    h.click("Close All");
+    h.settle();
+    assert_eq!(open_titles(&mut h), ["b.go"], "saved ones go at once");
+    assert!(h.has_text("Save changes to “b.go”?"));
+    h.click("Don’t Save");
+    h.settle();
+    assert!(open_titles(&mut h).is_empty());
+}
+
+#[test]
+fn cancel_keeps_the_unsaved_files_close_all_would_close() {
+    let mut h = open_files_list("open-files-close-cancel");
+    let c = h.dir.join("cmd/c.go");
+    let id = h.ws().editor.doc_at(&c).unwrap().id;
+    h.ws()
+        .editor
+        .doc_mut(id)
+        .unwrap()
+        .text
+        .insert_str(0, "// edited\n");
+    h.settle();
+    h.click("Close All");
+    h.settle();
+    h.click("Cancel");
+    h.settle();
+    assert_eq!(
+        open_titles(&mut h),
+        ["b.go", "c.go"],
+        "nothing more is asked"
+    );
+    assert!(!h.has_text("Save changes to “c.go”?"));
+}
+
+#[test]
+fn an_open_files_row_has_the_close_items() {
+    let mut h = open_files_list("open-files-close-items");
+    h.tree_menu("a.go");
+    for item in [
+        "Close ⌘W",
+        "Close Others",
+        "Close All",
+        "Close Saved",
+        "Reveal in Project",
+    ] {
+        assert!(h.has_button(item), "missing {item}");
+    }
+    h.click("Close Saved");
+    h.settle();
+    assert_eq!(open_titles(&mut h), ["b.go"], "only the unsaved one stays");
+
+    let mut h = open_files_list("open-files-close-others");
+    h.tree_menu("c.go");
+    h.click("Close Others");
+    h.settle();
+    h.click("Don’t Save");
+    h.settle();
+    assert_eq!(open_titles(&mut h), ["c.go"]);
+}
+
+#[test]
+fn open_files_rows_answer_the_keyboard() {
+    let mut h = open_files_list("open-files-keys");
+    h.click("a.go");
+    h.settle();
+    let a = h.dir.join("cmd/a.go");
+    assert_eq!(h.ws().editor.active_path(), Some(a.as_path()));
+    // Down twice to c.go, past the unsaved b.go, and Enter shows it.
+    h.key(Key::ArrowDown);
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    h.settle();
+    let c = h.dir.join("cmd/c.go");
+    assert_eq!(h.ws().editor.active_path(), Some(c.as_path()));
+    // Back on a row, Delete closes that file, and ⌘W the next one.
+    h.click("a.go");
+    h.settle();
+    h.key(Key::Delete);
+    h.settle();
+    assert_eq!(open_titles(&mut h), ["main.go", "b.go", "c.go"]);
+    // (b.go, not main.go: that's in the Project tree too.)
+    h.click("b.go, unsaved");
+    h.settle();
+    h.key(Key::ArrowDown);
+    h.settle();
+    h.key_with(Key::W, Modifiers::COMMAND);
+    h.settle();
+    assert_eq!(
+        open_titles(&mut h),
+        ["main.go", "b.go"],
+        "⌘W closed the focused c.go"
+    );
+}
+
+#[test]
+fn dragging_an_open_files_row_reorders_the_files() {
+    let mut h = open_files_list("open-files-drag");
+    // The highest button by that name: main.go is in the Project tree
+    // too, below the list.
+    let centre = |h: &Harness, label: &str| {
+        let b = h
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == accesskit::Role::Button && n.label() == Some(label))
+            .filter_map(|(_, n)| n.bounds())
+            .min_by(|a, b| a.y0.total_cmp(&b.y0))
+            .unwrap_or_else(|| panic!("no {label}"));
+        egui::pos2(
+            ((b.x0 + b.x1) / 2.0) as f32 - 20.0,
+            ((b.y0 + b.y1) / 2.0) as f32,
+        )
+    };
+    let (from, to) = (centre(&h, "c.go"), centre(&h, "main.go"));
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.frame(vec![Event::PointerMoved(from), button(from, true)]);
+    for step in 1..=6 {
+        let at = from + (to - from) * (step as f32 / 6.0);
+        h.frame(vec![Event::PointerMoved(at)]);
+    }
+    h.frame(vec![button(to, false)]);
+    h.settle();
+    assert_eq!(open_titles(&mut h), ["c.go", "main.go", "a.go", "b.go"]);
+    // The session keeps the order.
+    let (tabs, _) = h.ws().editor.session_tabs();
+    assert_eq!(tabs[0].path, std::path::PathBuf::from("cmd/c.go"));
+}
+
+#[test]
+fn tabs_have_the_close_items_too() {
+    use crate::settings::OpenFiles;
+    let mut h = open_files_list("tabs-close-items");
+    h.app.settings.editor.open_files = OpenFiles::Tabs;
+    h.settle();
+    let b = h
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == accesskit::Role::Tab && n.label() == Some("a.go"))
+        .and_then(|(_, n)| n.bounds())
+        .expect("a.go's tab");
+    let pos = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+    for pressed in [true, false] {
+        h.frame(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+    }
+    h.settle();
+    for item in [
+        "Close ⌘W",
+        "Close Others",
+        "Close All",
+        "Close Saved",
+        "Reveal in Project",
+        "Copy Path",
+    ] {
+        assert!(h.has_button(item), "missing {item}");
+    }
+    h.click("Reveal in Project");
+    h.settle();
+    assert_eq!(h.ws().layout.side, Some(SideTool::Project));
+}
+
+#[test]
+fn the_status_bar_counts_unsaved_files_when_the_list_is_hidden() {
+    // Items are named by their tips.
+    const UNSAVED: &str = "1 file with unsaved changes\nClick to see them";
+    let mut h = open_files_list("open-files-unsaved");
+    // The list is showing them: no count.
+    h.ws().layout.side = Some(SideTool::Project);
+    h.settle();
+    assert!(!h.has_text(UNSAVED));
+    h.ws().layout.side = None;
+    h.settle();
+    assert!(h.has_text(UNSAVED));
+    h.click(UNSAVED);
+    h.settle();
+    assert_eq!(h.ws().layout.side, Some(SideTool::Project));
+}

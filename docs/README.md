@@ -59,9 +59,19 @@ Editor › **Open files**. In List mode there are no tabs; the open files are
 listed at the top of the Project panel, under **Open Files**, each with its
 folder dimmed after the name. Names take the same Git colours as the
 Project view, and a dot marks unsaved changes. Click a file to show it; its
-× (on hover) or a middle click closes it. Right-click a file for the
-same menu as in the Project view: Reveal in Finder, Copy Path, Rename…,
-Git and the rest. **Show the open files list** turns
+× (on hover) or a middle click closes it, and the × in the **Open Files**
+header closes them all, asking about each unsaved one (Cancel stops there).
+Right-click a file for **Close**, **Close Others**, **Close All**, **Close
+Saved** and **Reveal in Project**, then the same menu as in the Project
+view: Reveal in Finder, Copy Path, Rename…, Git and the rest. A tab's
+right-click has the same close items, Reveal in Project and Copy Path.
+
+A clicked file keeps the keyboard in the list: **↑/↓** move through it,
+**Enter** shows that file and goes to it, **Delete** or **⌘W** closes it, and
+typing goes on into the file. Drag a file up or down to reorder the list;
+the order is kept with the project, as tabs' is. When the list is out of
+sight (another tool in the side panel, or no panel), the status bar counts
+the unsaved files; click it to see them. **Show the open files list** turns
 the list off as well, for no tabs and no list at all: switch files with
 Recent Files (⌘E) or Go to File (⇧⌘O).
 
@@ -813,6 +823,12 @@ the indent (click to choose
 Tab or 2/4/8 spaces for this file) · line endings · encoding · `line:col`
 (click for Go to Line) · whether the [MCP server](#mcp-server) is on (click for
 its settings) · the project index (click for counts).
+
+At the left end, after the bookmark and GitHub counts, the **Git** icon
+counts what changed since the last commit: files, then lines added and
+removed (**3 · +45 −12**), staged or not, new files included. Binary files
+aren't counted. Click it for the Commit tool. Unsaved edits count once
+they're saved.
 
 The lock is open for a file you can write and closed, in orange, for a
 read-only one. Clicking it changes the file's permission on disk, so Git, other

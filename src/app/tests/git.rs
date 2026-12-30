@@ -558,24 +558,25 @@ fn the_tree_colours_files_by_git_status_without_the_commit_panel() {
 }
 
 #[test]
-fn git_status_is_not_polled_with_the_side_panel_hidden() {
-    let mut h = branch_project("tree-hidden");
+fn the_status_bar_counts_changed_files_and_lines_with_the_side_panel_hidden() {
+    let mut h = branch_project("status-changes");
     h.ws().layout.side = None;
-    fs::write(h.dir.join("new.go"), "package n\n").unwrap();
     h.wait(2.5);
-    // Git runs on its own thread: give a status time to land if one was asked for.
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    // Items are named by their tips.
+    h.until("a clean count", |h| {
+        h.has_text("No changes since the last commit")
+    });
+    // One line changed in b.go, a new two-line file, and a binary one.
+    fs::write(h.dir.join("b.go"), "package b // changed\n").unwrap();
+    fs::write(h.dir.join("new.go"), "package n\n\nvar x = 1").unwrap();
+    fs::write(h.dir.join("logo.png"), [0u8, 159, 146, 150]).unwrap();
+    h.wait(2.5);
+    let tip = "2 files changed since the last commit\n4 lines added, 1 removed\n\
+               Binary files aren’t counted\nClick for the Commit tool";
+    h.until("the count", |h| h.has_text(tip));
+    h.click(tip);
     h.settle();
-    let listed = |h: &mut Harness| {
-        h.ws()
-            .git
-            .changes()
-            .is_some_and(|c| c.iter().any(|c| c.path.ends_with("new.go")))
-    };
-    assert!(!listed(&mut h), "no status while nothing shows it");
-    h.ws().layout.side = Some(SideTool::Project);
-    h.wait(2.5);
-    h.until("the status", listed);
+    assert_eq!(h.ws().layout.side, Some(SideTool::Commit));
 }
 
 #[test]

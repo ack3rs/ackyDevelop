@@ -21,6 +21,8 @@ tracks cleanup of Git notifications, branch controls and the project tree.
 
 ## Done
 
+- #136 Git info, #135 Close all, #45 Open files follow-ups (2026-12-30): the status bar counts files and lines changed since HEAD, leaving out binary files (git status now runs every 2 s whatever the side panel shows). The Open Files header has a × that closes every file, asking about unsaved ones in turn. Rows and tabs have Close, Close Others, Close All, Close Saved and Reveal in Project. The list takes ↑/↓, Enter, Delete and ⌘W, reorders by dragging (kept in the session), and says "unsaved" to screen readers. With the list out of sight the status bar counts unsaved files. See the [guide](README.md#status-bar).
+
 - #43 Dependency checks (2026-12-30): `make audit` runs cargo-deny against `deny.toml`: RustSec advisories, licences GPLv3 can take, crates only from crates.io, duplicate versions as warnings. `make check` runs it when cargo-deny is installed, and the Build workflow installs it (pinned release binary). The first run found three advisories in zbus and zvariant (D-Bus, Linux accessibility only), fixed by updating the lockfile, and a yanked `field-offset`, also updated. `ttf-parser` is unmaintained with no upgrade, and winit, fontdb and resvg need it too; it's recorded in `deny.toml` with the reason. Dependabot opens weekly pull requests for crates and actions.
 
 - #100 CI on pull requests (2026-12-29): the Build workflow runs `make check` on every pull request and every push to `master`, not only for a release tag; only a tag packages the app. A second job proves Cargo.toml's `rust-version = "1.96"` (the oldest Rust ghostty-vt builds with).
