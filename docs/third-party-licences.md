@@ -97,7 +97,7 @@ keys Hack doesn't have come from macOS's own Apple Symbols.
 
 | Component | What we use | Licence |
 | --- | --- | --- |
-| `yaml-rust2` 0.10 | Event parser that finds and locates YAML syntax errors | MIT OR Apache-2.0 |
+| `yaml-rust2` 0.13 | Event parser that finds and locates YAML syntax errors | MIT OR Apache-2.0 |
 | `hashlink`, `arraydeque`, `core_detect`, `multiversion_no_op` | Its dependencies | MIT OR Apache-2.0 |
 | `encoding_rs` | Its dependency (character encodings) | (Apache-2.0 OR MIT) AND BSD-3-Clause |
 
