@@ -706,9 +706,8 @@ fn open_files_rows_answer_the_keyboard() {
     h.key(Key::Delete);
     h.settle();
     assert_eq!(open_titles(&mut h), ["main.go", "b.go", "c.go"]);
-    h.click("main.go");
-    h.settle();
-    h.key(Key::ArrowDown);
+    // (b.go, not main.go: that's in the Project tree too.)
+    h.click("b.go, unsaved");
     h.settle();
     h.key(Key::ArrowDown);
     h.settle();
@@ -724,16 +723,16 @@ fn open_files_rows_answer_the_keyboard() {
 #[test]
 fn dragging_an_open_files_row_reorders_the_files() {
     let mut h = open_files_list("open-files-drag");
+    // The highest button by that name: main.go is in the Project tree
+    // too, below the list.
     let centre = |h: &Harness, label: &str| {
-        let id = h.button(label).unwrap();
         let b = h
             .nodes
             .iter()
-            .find(|(i, _)| *i == id)
-            .unwrap()
-            .1
-            .bounds()
-            .unwrap();
+            .filter(|(_, n)| n.role() == accesskit::Role::Button && n.label() == Some(label))
+            .filter_map(|(_, n)| n.bounds())
+            .min_by(|a, b| a.y0.total_cmp(&b.y0))
+            .unwrap_or_else(|| panic!("no {label}"));
         egui::pos2(
             ((b.x0 + b.x1) / 2.0) as f32 - 20.0,
             ((b.y0 + b.y1) / 2.0) as f32,
