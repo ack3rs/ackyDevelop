@@ -22,7 +22,7 @@ APP_DIR   := $(DIST)/$(APP).app
 # Licences that must go out with every package (docs/third-party-licences.md).
 LICENCES  := licences
 
-.PHONY: help build build-release release run run-release test mcp-test gallery screenshots acknowledgements bench-completion bench-completion-quick lint fmt check dist app icons install clean distclean website website-deploy website-screenshots
+.PHONY: help build build-release release run run-release test mcp-test gallery screenshots acknowledgements bench-completion bench-completion-quick lint fmt audit check dist app icons install clean distclean website website-deploy website-screenshots
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-20s %s\n", $$1, $$2}'
@@ -70,7 +70,13 @@ lint: ## Clippy (warnings are errors) and a format check
 fmt: ## Format the code
 	$(CARGO) fmt
 
-check: lint test ## Everything CI would run
+audit: ## Dependencies: advisories, licences, bans and sources (deny.toml; needs cargo-deny)
+	$(CARGO) deny check
+
+# The audit too when cargo-deny is installed (brew install cargo-deny).
+HAS_DENY := $(shell $(CARGO) deny --version >/dev/null 2>&1 && echo yes)
+
+check: lint test $(if $(HAS_DENY),audit) ## Everything CI would run
 
 ifeq ($(OS),Darwin)
 dist: app ## Release build packaged in dist/ (.app zip on macOS, tarball elsewhere)

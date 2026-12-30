@@ -37,11 +37,13 @@ jobs:
           #     runner: ubuntu-24.04
           #     zig_arch: x86_64
           #     zig_sha256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+          #     deny_sha256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
           #   - platform: linux
           #     arch: arm64
           #     runner: ubuntu-24.04-arm
           #     zig_arch: aarch64
           #     zig_sha256: a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+          #     deny_sha256: 7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d
           - platform: macos
             arch: arm64
             runner: macos-26
@@ -106,9 +108,26 @@ jobs:
           ditto -x -k "${RUNNER_TEMP}/${archive}.zip" "${RUNNER_TEMP}"
           printf '%s\n' "${RUNNER_TEMP}/${archive}/Contents/Resources/base/usr/local/bin" >> "${GITHUB_PATH}"
 
+      # make check runs `make audit` (deny.toml, #43) when cargo-deny is on
+      # the PATH. The release binary, pinned like fish above.
+      - name: Install cargo-deny
+        env:
+          DENY_VERSION: '0.22.3'
+          DENY_TARGET: ${{ matrix.platform == 'macos' && 'aarch64-apple-darwin' || format('{0}-unknown-linux-musl', matrix.zig_arch) }}
+          DENY_SHA256: ${{ matrix.platform == 'macos' && 'be9bf38764d7b87998a27cd1897e507161bd6ac18fca12609cb292b6853ba4c9' || matrix.deny_sha256 }}
+        run: |
+          name="cargo-deny-${DENY_VERSION}-${DENY_TARGET}"
+          curl --fail --show-error --silent --location --retry 3 \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/${name}.tar.gz" \
+            --output "${RUNNER_TEMP}/${name}.tar.gz"
+          printf '%s  %s\n' "${DENY_SHA256}" "${RUNNER_TEMP}/${name}.tar.gz" | shasum -a 256 -c
+          tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}"
+          printf '%s\n' "${RUNNER_TEMP}/${name}" >> "${GITHUB_PATH}"
+
       - name: Check
         run: |
           cargo fetch --locked
+          cargo deny --version
           fish --version
           make check
 

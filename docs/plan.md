@@ -21,6 +21,8 @@ tracks cleanup of Git notifications, branch controls and the project tree.
 
 ## Done
 
+- #43 Dependency checks (2026-12-30): `make audit` runs cargo-deny against `deny.toml`: RustSec advisories, licences GPLv3 can take, crates only from crates.io, duplicate versions as warnings. `make check` runs it when cargo-deny is installed, and the Build workflow installs it (pinned release binary). The first run found three advisories in zbus and zvariant (D-Bus, Linux accessibility only), fixed by updating the lockfile, and a yanked `field-offset`, also updated. `ttf-parser` is unmaintained with no upgrade, and winit, fontdb and resvg need it too; it's recorded in `deny.toml` with the reason. Dependabot opens weekly pull requests for crates and actions.
+
 - #100 CI on pull requests (2026-12-29): the Build workflow runs `make check` on every pull request and every push to `master`, not only for a release tag; only a tag packages the app. A second job proves Cargo.toml's `rust-version = "1.96"` (the oldest Rust ghostty-vt builds with).
 
 - #94 Newer module versions (2026-12-29): a **!** in the gutter beside each go.mod `require` (dim for indirect ones) and each go.work `use` with a newer version, with **Update**, **Update all** and **Update workspace**. The status bar counts every go.mod in the project. Two `go list` checks are merged so one failing hides nothing; gopls's check_upgrades comes later behind a switch. See the [guide](README.md#newer-module-versions) and the [design](superpowers/specs/2026-12-29-gomod-updates-design.md). Follow-ups: #95. Also found: #96, a release test failing on master since #91.
