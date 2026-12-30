@@ -1237,7 +1237,8 @@ the Git-ignored `_ai/` directory at the repository root.
     make mcp-test     # drive the real app, without a window, as an MCP client
     make gallery      # pictures of every page, in dist/gallery
     make screenshots  # the README's pictures and animations (needs ffmpeg)
-    make check        # clippy (warnings as errors), format check, tests
+    make check        # clippy (warnings as errors), format check, tests; audit if cargo-deny is installed
+    make audit        # dependencies: RustSec advisories, licences, sources (deny.toml; needs cargo-deny)
     make app          # macOS: dist/ackyDevelop.app (icon compiled with Xcode's actool)
     make dist         # macOS: dist/ackyDevelop.app plus a zip; elsewhere: a tarball
     make install      # macOS: copy the app to /Applications

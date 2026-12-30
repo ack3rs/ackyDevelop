@@ -1,0 +1,21 @@
+# Weekly pull requests for newer crates and actions (#43), so RustSec
+# advisories turn into fixes. `make audit` (cargo-deny) checks what's in.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # One pull request for the small updates, one each for the rest.
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
