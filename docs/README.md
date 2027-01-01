@@ -1152,6 +1152,16 @@ it is. bash needs `PROMPT_COMMAND` for this: if your `.bash_profile` sets it, ke
 what was there (`PROMPT_COMMAND="yours; $PROMPT_COMMAND"`), or bash is treated as
 another shell.
 
+**Links**: hold ⌘ over a file reference in the output and it's
+underlined; ⌘-click opens it in the editor. That covers what `grep -n`,
+`go vet`, compilers and `go test` print (`./app/crud.go:144:`,
+`main.go:12:7:`), and bare paths. A relative path is looked for in the
+shell's folder, then in the folder the terminal started in, and is a link
+only if the file is there. Web addresses open in your browser, and so do
+links a program marks itself (OSC 8, such as `ls --hyperlink` or
+`rg --hyperlink-format=default`); a `file://` one opens in the editor.
+⌘-click works in programs that use the mouse too.
+
 **Find** (⌘F in a terminal) opens the same find bar as the editor, over
 the tab's whole scrollback. It matches plain text, ignoring case for
 ASCII letters, so the match-case, whole-word and regex options aren't

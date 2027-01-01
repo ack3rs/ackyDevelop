@@ -3,6 +3,7 @@
 //! A child module of `app`, so it works on the workspace's private state.
 
 use super::*;
+use crate::terminal::links::Target;
 
 impl eframe::App for AckyDevelop {
     /// Also called while the window is hidden, when `ui` isn't: an MCP
@@ -256,6 +257,29 @@ impl AckyDevelop {
                 ws.sync_debug();
                 if let Some(link) = ws.editor.link.take() {
                     ws.go(bookmarks::navigate(&ws.project.path, &link), true);
+                }
+                // A link ⌘-clicked in a terminal (#148).
+                match ws.terminal.opened.take() {
+                    Some(Target::File { path, line, column }) => {
+                        let line = line.map(|l| l - 1);
+                        ws.editor.open_at(&path, line);
+                        if let (Some(line), Some(column)) = (line, column)
+                            && let Some(doc) = ws.editor.docs.get_mut(ws.editor.active)
+                        {
+                            doc.go_to_position(line, column - 1);
+                        }
+                        ws.editor.focus_active();
+                        // From a terminal in a window of its own: this one.
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                        ctx.request_repaint();
+                    }
+                    Some(Target::Url(url)) => {
+                        #[cfg(test)]
+                        self.opened_urls.push(url);
+                        #[cfg(not(test))]
+                        open_url(&url);
+                    }
+                    None => {}
                 }
                 // Background tabs keep reading their output.
                 let shown = ws.layout.bottom == Some(BottomTool::Terminal);

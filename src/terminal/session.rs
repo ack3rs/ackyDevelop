@@ -16,6 +16,8 @@ use ghostty_vt::screen::CellWide;
 use ghostty_vt::style::{Palette, RgbColor};
 use ghostty_vt::terminal::{Event, Mode, ScrollViewport};
 use ghostty_vt::{RenderState, Terminal, TerminalOptions};
+
+use super::links::Link;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 /// What to start.
@@ -47,6 +49,8 @@ pub enum Effect {
         title: String,
         body: String,
     },
+    /// A link was ⌘-clicked (#148).
+    Open(super::links::Target),
 }
 
 /// A find match on screen, in viewport cells: row, first and last column
@@ -636,6 +640,67 @@ impl Session {
         self.screen_cells().into_iter().map(line).collect()
     }
 
+    /// The link at a cell on screen (#148): an OSC 8 hyperlink the program
+    /// printed, else a path that names a file in one of `folders`, or a web
+    /// address.
+    pub fn link_at(&mut self, col: u16, row: u16, folders: &[PathBuf]) -> Option<Link> {
+        use super::links::{self, Found, Target};
+        if let Some(uri) = self.hyperlink(col, row) {
+            // The cells either side with the same link.
+            let cols = self.size.0;
+            let same = |s: &Self, c: u16| s.hyperlink(c, row).as_deref() == Some(uri.as_str());
+            let start = (0..col)
+                .rev()
+                .take_while(|&c| same(self, c))
+                .last()
+                .unwrap_or(col);
+            let end = (col..cols)
+                .take_while(|&c| same(self, c))
+                .last()
+                .unwrap_or(col)
+                + 1;
+            let target = links::target_of_uri(&uri)?;
+            return Some(Link {
+                row,
+                cols: start..end,
+                target,
+            });
+        }
+        let cells = self.screen_cells().into_iter().nth(row as usize)?;
+        let (cols, found) = links::at(&cells, col)?;
+        let target = match found {
+            Found::Url(url) => Target::Url(url),
+            Found::Path { path, line, column } => {
+                let home = std::env::var_os("HOME").map(PathBuf::from);
+                let path = links::resolve(&path, folders, home.as_deref())?;
+                Target::File { path, line, column }
+            }
+        };
+        Some(Link { row, cols, target })
+    }
+
+    /// The OSC 8 hyperlink on a cell on screen, if it has one.
+    fn hyperlink(&self, col: u16, row: u16) -> Option<String> {
+        use ghostty_vt::terminal::{Point, PointCoordinate};
+        let cell = self
+            .term
+            .grid_ref(Point::Viewport(PointCoordinate {
+                x: col,
+                y: row as u32,
+            }))
+            .ok()?;
+        let mut buf = vec![0u8; 1024];
+        let len = match cell.hyperlink_uri(&mut buf) {
+            Ok(len) => len,
+            Err(ghostty_vt::Error::OutOfSpace { required }) => {
+                buf.resize(required, 0);
+                cell.hyperlink_uri(&mut buf).ok()?
+            }
+            Err(_) => return None,
+        };
+        (len > 0).then(|| String::from_utf8_lossy(&buf[..len]).into_owned())
+    }
+
     /// The text in each cell on screen. A wide character's second cell is
     /// empty; a blank one is a space.
     pub fn screen_cells(&mut self) -> Vec<Vec<String>> {
@@ -795,6 +860,36 @@ pub(super) mod tests {
             cols: 40,
             rows: 8,
         }
+    }
+
+    /// #148: links the program marked with OSC 8, and paths and addresses
+    /// in its text.
+    #[test]
+    fn links_on_screen() {
+        use crate::terminal::links::Target;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.go"), "").unwrap();
+        let cmd = "printf '\\033]8;;https://x.dev/p\\033\\\\here\\033]8;;\\033\\\\ a.go:2 b.go:1 http://y.dev\\n'; sleep 5";
+        let mut s = Session::spawn(&spec(Some(cmd)), || {}).unwrap();
+        pump_until(&mut s, |s| s.screen_lines().join("").contains("y.dev"));
+        let folders = [dir.path().to_path_buf()];
+        let link = s.link_at(2, 0, &folders).unwrap();
+        assert_eq!(link.target, Target::Url("https://x.dev/p".into()));
+        assert_eq!(link.cols, 0..4, "the cells it marks");
+        let link = s.link_at(6, 0, &folders).unwrap();
+        assert_eq!(
+            link.target,
+            Target::File {
+                path: dir.path().join("a.go"),
+                line: Some(2),
+                column: None
+            }
+        );
+        assert_eq!(link.cols, 5..11);
+        assert_eq!(s.link_at(13, 0, &folders), None, "no such file");
+        let url = s.link_at(20, 0, &folders).unwrap();
+        assert_eq!(url.target, Target::Url("http://y.dev".into()));
+        assert_eq!(s.link_at(4, 0, &folders), None, "a space");
     }
 
     #[test]
