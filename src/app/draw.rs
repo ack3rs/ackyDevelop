@@ -440,6 +440,7 @@ pub(super) fn show_workspace(
                             actions.push(Action::Command(Cmd::UpdateProject))
                         }
                         Some(CommitAction::Push) => actions.push(Action::Command(Cmd::Push)),
+                        Some(CommitAction::Sync) => actions.push(Action::Command(Cmd::Sync)),
                         None => {}
                     }
                     ui.take_available_space();

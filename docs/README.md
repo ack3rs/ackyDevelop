@@ -775,6 +775,19 @@ update stops with conflicts, the notification names the files and says how
 to resolve them, and that your changes are still in the stash. It's described
 under [conflicts](#git-log-conflicts-and-worktrees).
 
+**Sync** (⌥⌘K, Git › Sync, or the Commit tool's ⇅) does the whole round trip
+in one go: it commits what's ticked in the Commit tool with its message,
+runs Update Project, then pushes. It's the safe version of a `make commit`
+target that runs `git commit`, `git pull` and `git push`, which breaks when
+the branches have diverged.
+
+- With nothing ticked it just updates and pushes. With files ticked and no
+  message it opens the Commit tool for one, and does nothing else. Sync never
+  amends.
+- A branch that's never been pushed is pushed and its upstream set.
+- If the update stops with conflicts, nothing is pushed and your commit is
+  safe: resolve them as for Update Project, then Sync again.
+
 **Stash** (the Commit tool's other tab) puts your changes aside and lists every
 stash in the repository, newest first, with its branch and age.
 

@@ -85,6 +85,7 @@ pub enum Cmd {
     Commit,
     Push,
     UpdateProject,
+    Sync,
     ShowDiff,
     Annotate,
     NewWorktree,
@@ -318,6 +319,12 @@ pub const COMMANDS: &[Command] = &[
     c(C::Commit, "git.commit", "Commit…", Some("Cmd+K")),
     c(C::Push, "git.push", "Push…", Some("Cmd+Shift+K")),
     c(C::UpdateProject, "git.update", "Update Project…", None),
+    c(
+        C::Sync,
+        "git.sync",
+        "Sync (Commit, Update and Push)",
+        Some("Cmd+Alt+K"),
+    ),
     c(C::ShowDiff, "git.diff", "Show Git Diff…", None),
     c(C::NewWorktree, "git.new_worktree", "New Worktree…", None),
     c(C::Annotate, "git.annotate", "Toggle Git Blame", None),
@@ -599,7 +606,7 @@ pub fn available(cmd: Cmd, s: &State) -> Result<(), &'static str> {
         C::Run | C::Debug | C::Build => need(s.workspace, NO_PROJECT),
         C::Stop => need(s.running, "Nothing is running"),
         C::Annotate => need(s.git && s.doc_has_path, "Open a file in a Git repository"),
-        C::ToggleCommit | C::Commit | C::Push | C::UpdateProject => {
+        C::ToggleCommit | C::Commit | C::Push | C::UpdateProject | C::Sync => {
             need(s.git, "Not a Git repository")
         }
         C::NewWorktree

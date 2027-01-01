@@ -3,7 +3,7 @@
 //!
 //! Changed files with tick boxes (changes ticked, new files not, until you
 //! say otherwise), a message box with recent messages, Amend, and Commit /
-//! Commit and Push. What's ticked is committed as it is on disk, whatever
+//! Commit and Push, and Sync in the header (#144). What's ticked is committed as it is on disk, whatever
 //! is staged (see `git::work::commit`). Clicking a file opens it;
 //! double-clicking shows its diff. Conflicted files are listed for #17.
 //!
@@ -34,6 +34,8 @@ pub enum CommitAction {
     Diff(PathBuf),
     Update,
     Push,
+    /// Commit what's ticked (with the message), update and push (#144).
+    Sync,
     /// Open the conflict resolver for a file (#17).
     Resolve(PathBuf),
     /// Finish or give up the merge/rebase in progress (#17).
@@ -183,6 +185,10 @@ pub fn show(
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let sync = "Sync (⌥⌘K): commit what's ticked, update and push";
+            if widgets::icon_button(ui, icon::ARROWS_DOWN_UP, false, sync).clicked() {
+                action = Some(CommitAction::Sync);
+            }
             if widgets::icon_button(ui, icon::UPLOAD_SIMPLE, false, "Push… (⇧⌘K)").clicked() {
                 action = Some(CommitAction::Push);
             }

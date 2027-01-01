@@ -1005,6 +1005,87 @@ fn update_project_pulls_and_keeps_local_edits() {
     assert_eq!(h.git_out(&["stash", "list"]), "", "stash popped");
 }
 
+// ---- Sync (#144) -----------------------------------------------------------------
+
+/// The round trip `make commit` breaks on: the branches have diverged and
+/// there's an unsaved edit. One Sync commits it, brings in their commit
+/// and pushes, leaving the file that wasn't ticked alone.
+#[test]
+fn sync_commits_updates_and_pushes_a_diverged_branch() {
+    let (mut h, remote, clone, _other) = commit_project("sync-144");
+    let dir = h.dir.clone();
+    let g = |d: &std::path::Path, args: &[&str]| crate::git::tests::git_isolated(d, args);
+    fs::write(clone.join("theirs.txt"), "t\n").unwrap();
+    g(&clone, &["add", "."]);
+    g(&clone, &["commit", "-qm", "Theirs"]);
+    g(&clone, &["push", "-q"]);
+    fs::write(dir.join("b.txt"), "b not ticked\n").unwrap();
+    h.ws().editor.open(&dir.join("a.txt"));
+    h.frame(vec![]);
+    h.doc_named("a.txt")
+        .replace_ranges(&[(0..1, "A mine".into())], None);
+    h.commit_tool();
+    h.ws().commit.ticked.remove(&dir.join("b.txt"));
+    h.ws().commit.message = "Mine".into();
+    h.click("Sync (⌥⌘K): commit what's ticked, update and push");
+    let toast = h.wait_notice();
+    assert!(!toast.error, "{toast:?}");
+    assert_eq!(toast.title, "Synced: committed, updated and pushed");
+    let pushed = h.git_out(&[
+        "--git-dir",
+        remote.path().to_str().unwrap(),
+        "log",
+        "--format=%s",
+        "main",
+    ]);
+    assert!(
+        pushed.contains("Mine") && pushed.contains("Theirs"),
+        "{pushed}"
+    );
+    assert!(dir.join("theirs.txt").exists());
+    assert_eq!(
+        h.git_out(&["show", "HEAD:a.txt"]).lines().next(),
+        Some("A mine")
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("b.txt")).unwrap(),
+        "b not ticked\n"
+    );
+    assert!(h.ws().commit.message.is_empty(), "message used");
+}
+
+/// With nothing ticked, Sync only updates and pushes; ticked changes with
+/// no message ask for one, and nothing runs.
+#[test]
+fn sync_asks_for_a_message_only_when_something_is_ticked() {
+    let (mut h, remote, _clone, _other) = commit_project("sync-144-message");
+    let dir = h.dir.clone();
+    fs::write(dir.join("a.txt"), "a changed\n").unwrap();
+    h.commit_tool();
+    h.menu(Cmd::Sync);
+    let toast = h.last_notice().unwrap();
+    assert!(toast.error && toast.title == "Can't sync yet", "{toast:?}");
+    assert!(h.ws().git.busy().is_none(), "nothing ran");
+    // A commit made elsewhere, with nothing ticked: just pushed.
+    crate::git::tests::git_isolated(&dir, &["commit", "-qam", "Outside"]);
+    h.ws().git.load_status();
+    h.until("no changes", |h| {
+        h.ws().git.changes().is_some_and(|c| c.is_empty())
+    });
+    h.ws().notices.said.clear();
+    h.menu(Cmd::Sync);
+    let toast = h.wait_notice();
+    assert_eq!(toast.title, "Synced: updated and pushed", "{toast:?}");
+    let pushed = h.git_out(&[
+        "--git-dir",
+        remote.path().to_str().unwrap(),
+        "log",
+        "--format=%s",
+        "main",
+    ]);
+    assert!(pushed.contains("Outside"), "{pushed}");
+}
+
 // ---- stashes (#65) --------------------------------------------------------------
 
 impl Harness {

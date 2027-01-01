@@ -222,6 +222,7 @@ pub const LAYOUT: &[(&str, &[Option<Cmd>])] = {
                 Some(C::Commit),
                 Some(C::Push),
                 Some(C::UpdateProject),
+                Some(C::Sync),
                 None,
                 Some(C::Branches),
                 Some(C::NewBranch),

@@ -404,6 +404,28 @@ pub fn update(top: &Path, rebase: bool) -> Result<String, String> {
     }
 }
 
+/// Sync (#144): bring in the remote's commits with Update Project (stash,
+/// pull, restore), then push. A branch with no upstream has nothing to
+/// bring in: it's pushed and its upstream set. Commits made before this
+/// are safe whatever happens; a stop says what's left to do.
+pub fn sync(top: &Path, branch: &str, rebase: bool) -> Result<String, String> {
+    let upstream = has_upstream(top, branch);
+    let updated = if upstream {
+        update(top, rebase).map_err(|e| {
+            if conflicts(top).is_empty() {
+                format!("Couldn't update from the remote, so nothing was pushed.\n{e}")
+            } else {
+                format!("{e}\nNothing was pushed: Sync again once it's resolved.")
+            }
+        })?
+    } else {
+        format!("{branch} is new on the remote.")
+    };
+    // The push's porcelain lines are noise once it worked.
+    push(top, branch, false, !upstream)?;
+    Ok(updated)
+}
+
 /// A commit waiting to be pushed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutCommit {
@@ -842,6 +864,71 @@ mod tests {
             let log = show(&clone, &["log", "--format=%s"]);
             assert!(log.contains("Mine") && log.contains("Theirs"), "{log}");
         }
+    }
+
+    /// #144: the round trip `make commit` tried, when the branches diverged.
+    #[test]
+    fn sync_brings_in_their_commits_then_pushes_mine() {
+        for rebase in [false, true] {
+            let (_d, top, remote, clone, _o) = with_remote("acky-sync144-");
+            diverge(&top, &clone, "theirs.txt", "mine.txt");
+            sync(&top, "main", rebase).unwrap();
+            let log = show(remote.path(), &["log", "--format=%s", "main"]);
+            assert!(log.contains("Mine") && log.contains("Theirs"), "{log}");
+            assert!(top.join("theirs.txt").exists());
+        }
+    }
+
+    #[test]
+    fn sync_keeps_uncommitted_edits_and_new_files() {
+        let (_d, top, remote, clone, _o) = with_remote("acky-sync144-dirty-");
+        diverge(&top, &clone, "theirs.txt", "mine.txt");
+        fs::write(top.join("main.go"), "package main // editing\n").unwrap();
+        fs::write(top.join("scratch.txt"), "s\n").unwrap();
+        sync(&top, "main", false).unwrap();
+        assert!(show(remote.path(), &["log", "--format=%s", "main"]).contains("Mine"));
+        let main = fs::read_to_string(top.join("main.go")).unwrap();
+        assert!(main.contains("editing"));
+        assert!(top.join("scratch.txt").exists());
+        assert_eq!(show(&top, &["stash", "list"]), "", "nothing left stashed");
+    }
+
+    #[test]
+    fn sync_with_nothing_to_push_just_updates() {
+        let (_d, top, _r, clone, _o) = with_remote("acky-sync144-none-");
+        fs::write(clone.join("theirs.txt"), "theirs\n").unwrap();
+        git_isolated(&clone, &["add", "."]);
+        git_isolated(&clone, &["commit", "-qm", "Theirs"]);
+        git_isolated(&clone, &["push", "-q"]);
+        sync(&top, "main", false).unwrap();
+        assert!(top.join("theirs.txt").exists());
+        // And again, with nothing either way.
+        sync(&top, "main", false).unwrap();
+    }
+
+    #[test]
+    fn sync_pushes_a_new_branch_and_sets_its_upstream() {
+        let (_d, top, remote, _c, _o) = with_remote("acky-sync144-new-");
+        git_isolated(&top, &["checkout", "-qb", "feature"]);
+        fs::write(top.join("f.txt"), "f\n").unwrap();
+        git_isolated(&top, &["add", "."]);
+        git_isolated(&top, &["commit", "-qm", "Feature"]);
+        let out = sync(&top, "feature", false).unwrap();
+        assert!(out.contains("feature is new on the remote."), "{out}");
+        assert!(show(remote.path(), &["log", "--format=%s", "feature"]).contains("Feature"));
+        assert!(has_upstream(&top, "feature"));
+    }
+
+    #[test]
+    fn sync_stops_on_conflicts_without_pushing() {
+        let (_d, top, remote, clone, _o) = with_remote("acky-sync144-conflict-");
+        diverge(&top, &clone, "main.go", "main.go");
+        let before = show(remote.path(), &["rev-parse", "main"]);
+        let err = sync(&top, "main", false).unwrap_err();
+        assert!(err.contains("main.go") && err.contains("Resolve"), "{err}");
+        assert!(err.contains("Nothing was pushed"), "{err}");
+        assert_eq!(show(remote.path(), &["rev-parse", "main"]), before);
+        assert!(show(&top, &["log", "--all", "--format=%s"]).contains("Mine"));
     }
 
     #[test]
