@@ -24,6 +24,18 @@ pub enum MenuAction {
     OpenRecent(PathBuf),
 }
 
+thread_local! {
+    /// The Dock icon was clicked with no window on screen (#145): a new
+    /// window is due. Main thread only, as AppKit and the frames are.
+    pub(crate) static REOPENED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the Dock icon was clicked with no window on screen since the
+/// last frame (#145). Asking clears it.
+pub fn reopened() -> bool {
+    REOPENED.take()
+}
+
 /// What a menu item's id asks for: a command, the Dock's Open… (#145), or
 /// a recent project, by its place in `recent`.
 #[cfg(target_os = "macos")]
@@ -504,6 +516,7 @@ mod mac {
         pub fn set_nothing_shown(&self, nothing: bool) {
             self.nothing_shown
                 .store(nothing, std::sync::atomic::Ordering::Relaxed);
+            NOTHING_SHOWN.set(nothing);
         }
 
         /// Menu picks since last frame.
@@ -594,6 +607,30 @@ mod mac {
             const { std::cell::RefCell::new(None) };
     }
 
+    thread_local! {
+        /// No window is on screen, as the last frame saw it (main thread).
+        static NOTHING_SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// `-applicationShouldHandleReopen:hasVisibleWindows:` on the app
+    /// delegate: the Dock icon was clicked (#145). With no window open
+    /// the app asks for a new one, woken to see it; AppKit's own flag
+    /// can't say, as the hidden root may be on screen invisibly. With
+    /// windows, minimised or not, AppKit does what it always does.
+    extern "C-unwind" fn reopen(
+        _this: *mut objc2::runtime::AnyObject,
+        _cmd: objc2::runtime::Sel,
+        _app: *mut objc2::runtime::AnyObject,
+        _visible: objc2::runtime::Bool,
+    ) -> objc2::runtime::Bool {
+        if !NOTHING_SHOWN.get() {
+            return objc2::runtime::Bool::YES;
+        }
+        super::REOPENED.set(true);
+        wake_root();
+        objc2::runtime::Bool::NO
+    }
+
     /// `-applicationDockMenu:` on the app delegate.
     extern "C-unwind" fn dock_menu(
         _this: *mut objc2::runtime::AnyObject,
@@ -607,8 +644,9 @@ mod mac {
         })
     }
 
-    /// AppKit asks the app delegate for a Dock menu, and winit owns the
-    /// delegate: add the one method to its class.
+    /// AppKit asks the app delegate for a Dock menu and what a click on the
+    /// Dock icon does, and winit owns the delegate: add the two methods to
+    /// its class.
     fn install_dock_menu() {
         let Some(mtm) = objc2::MainThreadMarker::new() else {
             return;
@@ -637,6 +675,29 @@ mod mac {
                 objc2::sel!(applicationDockMenu:),
                 imp,
                 c"@@:@".as_ptr(),
+            );
+        }
+        // BOOL is `c` on Intel and `B` on Apple silicon.
+        let flag = <objc2::runtime::Bool as objc2::Encode>::ENCODING.to_string();
+        let types = std::ffi::CString::new(format!("{flag}@:@{flag}")).unwrap_or_default();
+        // SAFETY: the signature matches the type encoding built above, and
+        // the method only uses main-thread values. As above, an existing
+        // method is kept.
+        unsafe {
+            let imp: objc2::runtime::Imp = std::mem::transmute(
+                reopen
+                    as extern "C-unwind" fn(
+                        *mut objc2::runtime::AnyObject,
+                        objc2::runtime::Sel,
+                        *mut objc2::runtime::AnyObject,
+                        objc2::runtime::Bool,
+                    ) -> objc2::runtime::Bool,
+            );
+            objc2::ffi::class_addMethod(
+                class.cast_mut(),
+                objc2::sel!(applicationShouldHandleReopen:hasVisibleWindows:),
+                imp,
+                types.as_ptr(),
             );
         }
         // AppKit may note what the delegate answers when it's set.
