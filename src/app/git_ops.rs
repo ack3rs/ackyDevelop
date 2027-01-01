@@ -94,6 +94,13 @@ impl Workspace {
                     }
                     Git::PushWith { branch, .. } | Git::Push(branch) => format!("Pushed {branch}"),
                     Git::Update { .. } => "Project updated".to_owned(),
+                    Git::Sync { paths, .. } if paths.is_empty() => {
+                        "Synced: updated and pushed".to_owned()
+                    }
+                    Git::Sync { .. } => {
+                        self.commit.committed();
+                        "Synced: committed, updated and pushed".to_owned()
+                    }
                     Git::Resolve { .. } => "Marked as resolved".to_owned(),
                     Git::Stash { .. } => {
                         self.commit.stash.message.clear();
@@ -145,9 +152,12 @@ impl Workspace {
                     self.branch_popup.prompt = Some(Prompt::ForceDelete(name.clone()));
                     return None;
                 }
-                // A commit that pushed but failed to push still committed.
-                if let Git::Commit { push: true, .. } = &outcome.action
-                    && e.starts_with("Committed, but")
+                // A commit that pushed (or synced) but failed to push
+                // still committed.
+                if matches!(
+                    &outcome.action,
+                    Git::Commit { push: true, .. } | Git::Sync { .. }
+                ) && e.starts_with("Committed, but")
                 {
                     self.commit.committed();
                 }
@@ -180,6 +190,50 @@ impl Workspace {
             paths,
             amend: self.commit.amend,
             push,
+        });
+    }
+
+    /// Sync (#144): commit what's ticked in the Commit tool (if anything),
+    /// bring in the remote's commits and push, in one go. Ticked changes
+    /// with no message open the Commit tool for one instead.
+    pub(super) fn start_sync(&mut self, rebase: bool) {
+        let Some(changes) = self.changes() else {
+            self.layout.side = Some(SideTool::Commit);
+            self.git.load_status();
+            self.notices.error(
+                "Can't sync yet",
+                "Still reading the changes: Sync again in a moment.",
+            );
+            return;
+        };
+        // Ticks as the Commit tool would show them, if it hasn't yet.
+        self.commit.sync(&changes);
+        let paths = self.commit.selection(&changes);
+        let message = self.commit.message.trim().to_owned();
+        let why = if paths.is_empty() {
+            None
+        } else if self.commit.amend {
+            Some("Untick Amend: Sync makes a new commit, and never rewrites one.")
+        } else if message.is_empty() {
+            Some("Write a commit message for the ticked files, then Sync again.")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            self.layout.side = Some(SideTool::Commit);
+            self.commit.tab = crate::panels::commit::Tab::Commit;
+            self.commit.focus_message = true;
+            self.notices.error("Can't sync yet", why);
+            return;
+        }
+        if let Err(e) = self.editor.save_files() {
+            self.notices.error("Couldn't save files before syncing", e);
+            return;
+        }
+        self.git.run(crate::git::Action::Sync {
+            message,
+            paths,
+            rebase,
         });
     }
 

@@ -106,6 +106,13 @@ pub enum Action {
     Update {
         rebase: bool,
     },
+    /// Sync (#144): commit `paths` (if any) with `message`, update the
+    /// current branch (as Update Project does) and push it.
+    Sync {
+        message: String,
+        paths: Vec<PathBuf>,
+        rebase: bool,
+    },
     /// Save a conflicted file's resolution and mark it resolved (#17).
     Resolve {
         path: PathBuf,
@@ -164,6 +171,7 @@ impl Action {
             Action::Commit { push: true, .. } => "Committing and pushing".to_owned(),
             Action::PushWith { branch, .. } => format!("Pushing {branch}"),
             Action::Update { .. } => "Updating the project".to_owned(),
+            Action::Sync { .. } => "Syncing".to_owned(),
             Action::Resolve { path, .. } => format!(
                 "Resolving {}",
                 path.file_name()
@@ -525,6 +533,22 @@ fn run(
             sync_here(branch),
         ),
         Action::Update { rebase } => work::update(top, *rebase),
+        Action::Sync {
+            message,
+            paths,
+            rebase,
+        } => {
+            let branch = current
+                .clone()
+                .ok_or("There's no branch to sync (detached HEAD)")?;
+            if paths.is_empty() {
+                return work::sync(top, &branch, *rebase);
+            }
+            let done = work::commit(top, message, paths, false)?;
+            work::sync(top, &branch, *rebase)
+                .map(|s| format!("{done}\n{s}"))
+                .map_err(|e| format!("Committed, but the sync stopped:\n{e}"))
+        }
         Action::Resolve { path, content } => {
             conflict::resolve(top, path, content).map(|()| "Resolved".to_owned())
         }

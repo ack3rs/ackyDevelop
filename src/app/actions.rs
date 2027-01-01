@@ -506,6 +506,7 @@ impl AckyDevelop {
             (Cmd::UpdateProject, Some(ws)) => {
                 ws.start_update(self.settings.git.rebase_on_update);
             }
+            (Cmd::Sync, Some(ws)) => ws.start_sync(self.settings.git.rebase_on_update),
             (Cmd::ToggleBookmarks, Some(ws)) => toggle_side(ws, SideTool::Bookmarks),
             (Cmd::ToggleStructure, Some(ws)) => toggle_side(ws, SideTool::Structure),
             (Cmd::TogglePullRequests, Some(ws)) => {
