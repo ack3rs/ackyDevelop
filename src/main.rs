@@ -72,6 +72,9 @@ fn main() -> eframe::Result {
     let folder = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     #[cfg(target_os = "macos")]
     repeat_held_keys();
+    // `open -a ackyDevelop .` and the like (#152).
+    #[cfg(target_os = "macos")]
+    menu::accept_opened_paths();
     let options = eframe::NativeOptions {
         viewport: app::window_builder(),
         ..Default::default()

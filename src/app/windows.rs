@@ -287,6 +287,43 @@ impl AckyDevelop {
         }
     }
 
+    /// Open a file macOS handed over (#152): in the window whose project
+    /// holds it, else its folder as the project, with the file in a tab.
+    pub(super) fn open_file(&mut self, ctx: &egui::Context, file: PathBuf) {
+        let file = file.canonicalize().unwrap_or(file);
+        if let Screen::Workspace(ws) = &mut self.win.screen
+            && file.starts_with(&ws.project.path)
+        {
+            ws.editor.open(&file);
+            return;
+        }
+        let holder = self
+            .others
+            .iter_mut()
+            .chain(&mut self.opening)
+            .filter(|w| !w.closed)
+            .find(|w| w.project().is_some_and(|p| file.starts_with(p)));
+        if let Some(win) = holder {
+            ctx.send_viewport_cmd_to(win.viewport, ViewportCommand::Focus);
+            win.actions.push(Action::OpenFile(file));
+            ctx.request_repaint_of(win.viewport);
+            return;
+        }
+        let Some(dir) = file.parent().map(Path::to_path_buf) else {
+            return;
+        };
+        self.open_project(ctx, dir);
+        // Opened here, from Welcome; or in a new window, on its way.
+        match &mut self.win.screen {
+            Screen::Workspace(ws) if file.starts_with(&ws.project.path) => ws.editor.open(&file),
+            _ => {
+                if let Some(win) = self.opening.last_mut() {
+                    win.actions.push(Action::OpenFile(file));
+                }
+            }
+        }
+    }
+
     /// A new window: Welcome, or opening `project` (in its own first frame,
     /// so its title and place go to it, not to this window).
     pub(super) fn open_window(&mut self, ctx: &egui::Context, project: Option<PathBuf>) {

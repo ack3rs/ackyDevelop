@@ -1446,3 +1446,68 @@ fn activity_lines_say_which_window_s_project_they_came_from() {
     assert_eq!(saved, want);
     assert!(crate::activity::many_projects());
 }
+
+/// #152: `open -a ackyDevelop main.go` with its project open: a tab in
+/// that window, no new window.
+#[test]
+fn a_file_handed_over_opens_in_the_window_with_its_project() {
+    let mut h = Harness::windowed("open-with-file", &[("pkg/util.go", "package pkg\n")]);
+    let file = h.dir.join("pkg/util.go");
+    crate::menu::OPENED.with_borrow_mut(|o| o.push(file.clone()));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(h.ws().editor.active_path(), Some(file.as_path()));
+    assert!(h.app.others.is_empty() && h.app.opening.is_empty());
+}
+
+/// #152: a file from elsewhere opens its folder in a new window, with the
+/// file in a tab; a folder that's open already only comes forward.
+#[test]
+fn a_file_from_elsewhere_opens_its_folder_in_a_new_window() {
+    let mut h = Harness::windowed("open-with-other", &[]);
+    let other = h.dir.with_file_name(format!("{}-other", h.dir.display()));
+    let _ = std::fs::remove_dir_all(&other);
+    std::fs::create_dir_all(&other).unwrap();
+    let other = other.canonicalize().unwrap();
+    std::fs::write(other.join("notes.md"), "# notes\n").unwrap();
+    crate::menu::OPENED.with_borrow_mut(|o| o.push(other.join("notes.md")));
+    for _ in 0..4 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.app.others.len(), 1);
+    let Screen::Workspace(ws) = &h.app.others[0].screen else {
+        panic!("no project in the new window");
+    };
+    assert_eq!(ws.project.path, other);
+    assert_eq!(
+        ws.editor.active_path(),
+        Some(other.join("notes.md").as_path())
+    );
+    let dir = h.dir.clone();
+    crate::menu::OPENED.with_borrow_mut(|o| o.push(dir));
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.app.others.len(), 1, "no window for a project that's open");
+    let _ = std::fs::remove_dir_all(&other);
+}
+
+/// #152: a folder handed over with no window open comes up in the hidden
+/// root, woken for it.
+#[test]
+fn a_folder_handed_over_with_no_window_open_opens_in_the_root() {
+    let mut h = Harness::windowed("open-with-hidden", &[]);
+    let dir = h.dir.clone();
+    h.run(vec![], true);
+    h.frame(vec![]);
+    assert!(!h.app.root_open);
+    crate::menu::OPENED.with_borrow_mut(|o| o.push(dir.clone()));
+    for _ in 0..3 {
+        h.frame(vec![]);
+    }
+    assert!(h.app.root_open);
+    let Screen::Workspace(ws) = &h.app.win.screen else {
+        panic!("no project in the root");
+    };
+    assert_eq!(ws.project.path, dir);
+}

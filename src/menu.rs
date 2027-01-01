@@ -391,6 +391,7 @@ mod mac {
             }
             let nothing_shown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let hidden = nothing_shown.clone();
+            OPEN_WAKE.set(Some((ctx.clone(), nothing_shown.clone())));
             MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event| {
                 let _ = tx.send(event);
                 // Muda calls this on the main thread, from the menu.
@@ -704,10 +705,111 @@ mod mac {
         // AppKit may note what the delegate answers when it's set.
         app.setDelegate(Some(&delegate));
     }
+
+    thread_local! {
+        /// Folders and files macOS asked the app to open (#152), until the
+        /// next frame takes them (main thread).
+        pub(crate) static OPENED: std::cell::RefCell<Vec<PathBuf>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+        /// What wakes the app for them: set once the menu bar is in.
+        static OPEN_WAKE: std::cell::RefCell<
+            Option<(egui::Context, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+        > = const { std::cell::RefCell::new(None) };
+    }
+
+    /// What macOS asked the app to open since the last frame (#152).
+    pub fn take_opened() -> Vec<PathBuf> {
+        OPENED.with_borrow_mut(std::mem::take)
+    }
+
+    /// `-application:openURLs:` on the app delegate: `open -a ackyDevelop
+    /// <path>`, a drop on the Dock icon, or Finder's Open With (#152).
+    extern "C-unwind" fn open_urls(
+        _this: *mut objc2::runtime::AnyObject,
+        _cmd: objc2::runtime::Sel,
+        _app: *mut objc2::runtime::AnyObject,
+        urls: *mut objc2_foundation::NSArray<objc2_foundation::NSURL>,
+    ) {
+        // SAFETY: AppKit passes an array of URLs, alive for the call.
+        let Some(urls) = (unsafe { urls.as_ref() }) else {
+            return;
+        };
+        OPENED.with_borrow_mut(|opened| {
+            opened.extend(urls.iter().filter_map(|url| url.to_file_path()));
+        });
+        // On a cold start there's no app yet: its first frame takes them.
+        OPEN_WAKE.with_borrow(|wake| {
+            if let Some((ctx, hidden)) = wake {
+                if hidden.load(std::sync::atomic::Ordering::Relaxed) {
+                    wake_root();
+                }
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// Let macOS hand the app folders and files (#152). On a cold start it
+    /// sends them before launching finishes, long before the menu bar is in,
+    /// so `-application:openURLs:` goes on winit's delegate as launching
+    /// starts: by then the delegate is set. Call before eframe runs.
+    pub fn accept_opened_paths() {
+        let block =
+            block2::RcBlock::new(|_: std::ptr::NonNull<objc2_foundation::NSNotification>| {
+                let Some(mtm) = objc2::MainThreadMarker::new() else {
+                    return;
+                };
+                let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+                let Some(delegate) = app.delegate() else {
+                    return;
+                };
+                let object =
+                    objc2::rc::Retained::as_ptr(&delegate).cast::<objc2::runtime::AnyObject>();
+                // SAFETY: a live Objective-C object, held by `delegate`.
+                let class: *const objc2::runtime::AnyClass = unsafe { &*object }.class();
+                // SAFETY: the signature matches the "v@:@@" type encoding, and
+                // the method only uses main-thread values. If the class already
+                // has the method, nothing is added.
+                unsafe {
+                    let imp: objc2::runtime::Imp = std::mem::transmute(
+                        open_urls
+                            as extern "C-unwind" fn(
+                                *mut objc2::runtime::AnyObject,
+                                objc2::runtime::Sel,
+                                *mut objc2::runtime::AnyObject,
+                                *mut objc2_foundation::NSArray<objc2_foundation::NSURL>,
+                            ),
+                    );
+                    objc2::ffi::class_addMethod(
+                        class.cast_mut(),
+                        objc2::sel!(application:openURLs:),
+                        imp,
+                        c"v@:@@".as_ptr(),
+                    );
+                }
+                // AppKit may note what the delegate answers when it's set.
+                app.setDelegate(Some(&delegate));
+            });
+        let center = objc2_foundation::NSNotificationCenter::defaultCenter();
+        // SAFETY: a name AppKit posts on the main thread; no object or queue,
+        // so the block runs there, where it posts it.
+        let observer = unsafe {
+            center.addObserverForName_object_queue_usingBlock(
+                Some(objc2_app_kit::NSApplicationWillFinishLaunchingNotification),
+                None,
+                None,
+                &block,
+            )
+        };
+        // Launching happens once: the observer can stay for good.
+        std::mem::forget(observer);
+    }
 }
 
+/// Tests hand paths over as AppKit would.
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use mac::OPENED;
 #[cfg(target_os = "macos")]
-pub use mac::{MenuBar, remember_root, root_shown};
+pub use mac::{MenuBar, accept_opened_paths, remember_root, root_shown, take_opened};
 
 #[cfg(not(target_os = "macos"))]
 pub fn root_shown() {}

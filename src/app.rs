@@ -38,6 +38,8 @@ pub enum Action {
     /// Choose where the Welcome screen's dialog puts a project (#69).
     ChooseProjectFolder,
     OpenProject(PathBuf),
+    /// Open a file macOS handed over (#152), in the project that holds it.
+    OpenFile(PathBuf),
     /// Open Settings at the MCP server (#34).
     McpSettings,
     /// Settings › AI Prompts (#29).

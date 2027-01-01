@@ -26,6 +26,7 @@ impl AckyDevelop {
                     .pick_folder()
             }),
             Action::OpenProject(path) => self.open_project(ctx, path),
+            Action::OpenFile(path) => self.open_file(ctx, path),
             Action::NewWindow => self.open_window(ctx, None),
             Action::McpSettings => {
                 self.settings_ui.open = true;

@@ -64,6 +64,20 @@ impl AckyDevelop {
         if menu::reopened() {
             self.queue(Cmd::NewWindow);
         }
+        // Folders and files macOS handed over (#152): `open -a ackyDevelop .`,
+        // a drop on the Dock icon, Finder's Open With. On a cold start they
+        // are here by the first frame, so Welcome is never seen.
+        #[cfg(target_os = "macos")]
+        for path in menu::take_opened() {
+            let action = match path.is_dir() {
+                true => Action::OpenProject(path),
+                false => Action::OpenFile(path),
+            };
+            match self.nothing_shown() {
+                true => self.handle(&ctx, action),
+                false => self.focused_window().actions.push(action),
+            }
+        }
         self.route_mcp(&ctx);
         // Picks with no window to go to run here, in the hidden root.
         for cmd in std::mem::take(&mut self.hidden_picks) {
