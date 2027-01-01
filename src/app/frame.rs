@@ -42,6 +42,8 @@ impl AckyDevelop {
     /// can drive it with a plain `egui::Context`.
     pub fn frame(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        // Before the windows resize under it this frame (#147).
+        crate::window_layers::anchor_contents();
         // Menu picks go to the window in front (#28).
         #[cfg(target_os = "macos")]
         if let Some(menu) = &self.menu {
