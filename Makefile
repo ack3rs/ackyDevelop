@@ -119,6 +119,16 @@ app: build-release ## Build dist/ackyDevelop.app (macOS)
 		'<key>CFBundleIconFile</key><string>$(APP)</string>' \
 		'<key>CFBundleIconName</key><string>$(APP)</string>' \
 		'<key>CFBundlePackageType</key><string>APPL</string>' \
+		'<key>CFBundleDocumentTypes</key><array>' \
+		'<dict><key>CFBundleTypeName</key><string>Folder</string>' \
+		'<key>CFBundleTypeRole</key><string>Editor</string>' \
+		'<key>LSHandlerRank</key><string>Alternate</string>' \
+		'<key>LSItemContentTypes</key><array><string>public.folder</string></array></dict>' \
+		'<dict><key>CFBundleTypeName</key><string>File</string>' \
+		'<key>CFBundleTypeRole</key><string>Editor</string>' \
+		'<key>LSHandlerRank</key><string>Alternate</string>' \
+		'<key>LSItemContentTypes</key><array><string>public.text</string><string>public.source-code</string><string>public.data</string></array></dict>' \
+		'</array>' \
 		'<key>LSMinimumSystemVersion</key><string>11.0</string>' \
 		'<key>NSHighResolutionCapable</key><true/>' \
 		'</dict></plist>' > $(APP_DIR)/Contents/Info.plist

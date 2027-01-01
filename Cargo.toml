@@ -53,7 +53,7 @@ muda = "0.22"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-quartz-core", "NSApplication", "NSEvent", "NSResponder", "NSScreen", "NSView", "NSWindow"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer"] }
-objc2-foundation = { version = "0.3", features = ["NSBundle", "NSString", "NSError", "NSDictionary", "NSUserDefaults", "NSValue"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSString", "NSError", "NSDictionary", "NSNotification", "NSOperation", "NSURL", "NSUserDefaults", "NSValue", "block2"] }
 raw-window-handle = "0.6"
 objc2-user-notifications = { version = "0.3", features = ["UNUserNotificationCenter", "UNNotificationRequest", "UNNotificationContent", "UNNotificationTrigger", "UNNotificationSettings", "block2"] }
 

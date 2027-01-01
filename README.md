@@ -39,6 +39,14 @@ brew trust ack3rs/tap   # Homebrew asks you to trust a tap before installing fro
 brew install --cask ack3rs/tap/ackydevelop
 ```
 
+To open a folder or file from the terminal in the running app (or start it), add an alias to `~/.zshrc`:
+
+```sh
+alias acky='open -a ackyDevelop'
+acky .          # this folder as a project
+acky main.go    # in the window whose project holds it
+```
+
 ## A quick look
 
 **Command palette** (⇧⌘P): every command and setting, filtered as you type.
