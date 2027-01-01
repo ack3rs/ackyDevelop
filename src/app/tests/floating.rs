@@ -929,6 +929,30 @@ fn a_project_reopened_in_the_hidden_root_goes_where_it_was() {
     );
 }
 
+/// #145: clicking the Dock icon with no window open brings back a Welcome
+/// window, in the hidden root.
+#[test]
+fn a_dock_click_with_no_window_open_opens_a_welcome_window() {
+    let mut h = Harness::windowed("mw-reopen", &[]);
+    h.run(vec![], true);
+    h.frame(vec![]);
+    assert!(!h.app.root_open);
+    // What the app delegate's reopen method notes, on this thread.
+    crate::menu::REOPENED.set(true);
+    h.frame(vec![]);
+    assert!(
+        h.commands.contains(&ViewportCommand::Visible(true)),
+        "{:?}",
+        h.commands
+    );
+    h.frame(vec![]);
+    assert!(h.app.root_open);
+    assert!(matches!(h.app.win.screen, Screen::Welcome(_)));
+    assert!(!crate::menu::reopened(), "once");
+    h.frame(vec![]);
+    assert!(h.app.others.is_empty(), "no second window");
+}
+
 #[test]
 fn quit_asks_each_window_and_cancel_stops_it() {
     let mut h = Harness::windowed("mw-quit", &[]);

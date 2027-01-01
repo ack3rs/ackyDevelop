@@ -60,6 +60,10 @@ impl AckyDevelop {
                 }
             }
         }
+        // The Dock icon clicked with no window open (#145).
+        if menu::reopened() {
+            self.queue(Cmd::NewWindow);
+        }
         self.route_mcp(&ctx);
         // Picks with no window to go to run here, in the hidden root.
         for cmd in std::mem::take(&mut self.hidden_picks) {
