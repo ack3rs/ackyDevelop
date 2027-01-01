@@ -10,6 +10,7 @@
 //! (Makefile targets, #24, and the builds ⌘B starts).
 
 pub mod input;
+pub mod links;
 pub mod mouse;
 pub mod session;
 mod shell;
@@ -101,6 +102,8 @@ pub struct TerminalPanel {
     pub dlv_path: String,
     /// ⌘F in a terminal (#37): #29's find bar over the scrollback.
     pub find: crate::panels::find_bar::FindBar,
+    /// A link ⌘-clicked in a terminal (#148), for the workspace to open.
+    pub opened: Option<links::Target>,
 }
 
 impl TerminalPanel {
@@ -117,6 +120,7 @@ impl TerminalPanel {
             delve: Vec::new(),
             dlv_path: String::new(),
             find: Default::default(),
+            opened: None,
         }
     }
 
@@ -529,12 +533,16 @@ fn apply(ctx: &egui::Context, bell: BellState, effect: Effect) {
                 crate::notify::post(&title, &body);
             }
         }
+        // A click, not output: `show_body` passes it on.
+        Effect::Open(_) => {}
     }
 }
 
 /// What the tab body asks for.
 pub enum BodyAction {
     Restart(u64),
+    /// A link was ⌘-clicked (#148).
+    Open(links::Target),
 }
 
 /// Draw the active tab's terminal (or its error/exit state).
@@ -570,7 +578,13 @@ pub fn show_body(ui: &mut Ui, tab: &mut Tab, settings: &TermSettings) -> Option<
     }
     let id = widget_id(tab.id);
     let rect = ui.available_rect_before_wrap();
-    for effect in view::show(ui, id, session, &mut tab.view, font_size) {
+    // Paths the shell prints are looked for where it is, then where it started.
+    let folders = [tab.spec.cwd.clone()];
+    for effect in view::show(ui, id, session, &mut tab.view, font_size, &folders) {
+        if let Effect::Open(target) = effect {
+            action = Some(BodyAction::Open(target));
+            continue;
+        }
         let bell = BellState {
             at: &mut tab.bell_at,
             unseen: &mut tab.unseen_bell,

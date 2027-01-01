@@ -1356,3 +1356,26 @@ fn terminals_know_where_delve_is() {
         tab.spec.env
     );
 }
+
+// ---- terminal links (#148) ------------------------------------------------
+
+#[test]
+fn a_terminal_link_opens_its_file_at_the_line_and_column() {
+    use crate::terminal::links::Target;
+    let text: String = (1..=20).map(|i| format!("// line {i}\n")).collect();
+    let mut h = Harness::with_files("term-links", &[("lines.go", &text)]);
+    let path = h.dir.join("lines.go");
+    h.ws().terminal.opened = Some(Target::File {
+        path: path.clone(),
+        line: Some(12),
+        column: Some(4),
+    });
+    h.frame(vec![]);
+    assert_eq!(h.ws().editor.active_path(), Some(path.as_path()));
+    let (tabs, active) = h.ws().editor.session_tabs();
+    assert_eq!((tabs[active].line, tabs[active].column), (11, 3), "0-based");
+
+    h.ws().terminal.opened = Some(Target::Url("https://x.dev".into()));
+    h.frame(vec![]);
+    assert_eq!(h.app.opened_urls, ["https://x.dev"]);
+}

@@ -144,14 +144,16 @@ fn compose(text: &str, at: CellPos, cols: u16, rows: u16) -> Vec<Composed> {
     cells
 }
 
-/// Draw `session` filling the rest of `ui` and handle its input.
-/// Returns clipboard text the program asked to copy, if any.
+/// Draw `session` filling the rest of `ui` and handle its input. Relative
+/// paths in its output are looked for in `folders` after the shell's own
+/// (#148). Returns what the program or a click asked for.
 pub fn show(
     ui: &mut Ui,
     id: Id,
     session: &mut Session,
     view: &mut ViewState,
     font_size: f32,
+    folders: &[std::path::PathBuf],
 ) -> Vec<Effect> {
     let font = FontId::new(font_size, crate::theme::terminal_font().family);
     let (cw, rh) = ui.fonts_mut(|f| (f.glyph_width(&font, 'M'), f.row_height(&font)));
@@ -164,10 +166,34 @@ pub fn show(
 
     let response = ui.interact(rect, id, Sense::click_and_drag());
     ui.allocate_rect(rect, Sense::hover());
-    if response.hovered() {
+    // ⌘ over a link (#148): it's underlined, and a click opens it.
+    let command = ui.input(|i| i.modifiers.command);
+    let link = ui
+        .input(|i| i.pointer.hover_pos())
+        .filter(|p| command && response.hovered() && rect.contains(*p))
+        .and_then(|p| {
+            let col = ((p.x - rect.left()) / cw)
+                .floor()
+                .clamp(0.0, cols as f32 - 1.0) as u16;
+            let row = ((p.y - rect.top()) / rh)
+                .floor()
+                .clamp(0.0, rows as f32 - 1.0) as u16;
+            let mut all: Vec<_> = session.cwd().into_iter().collect();
+            all.extend(folders.iter().cloned());
+            session.link_at(col, row, &all)
+        });
+    if link.is_some() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    } else if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
     }
     let focused = ui.memory(|m| m.has_focus(id));
+    let mut effects = Vec::new();
+    if let Some(link) = &link
+        && response.clicked()
+    {
+        effects.push(Effect::Open(link.target.clone()));
+    }
 
     // ---- mouse -----------------------------------------------------------
     let cell_at = |p: egui::Pos2| -> CellPos {
@@ -188,7 +214,8 @@ pub fn show(
     let px = |p: egui::Pos2| ((p.x - rect.left()) * ppp, (p.y - rect.top()) * ppp);
     // The program gets the mouse when it asked; Shift keeps our selection.
     let shift = ui.input(|i| i.modifiers.shift);
-    let report = session.mouse_tracking() && !shift;
+    // ⌘ keeps clicks for links.
+    let report = session.mouse_tracking() && !shift && !command;
     if report {
         view.selection = None;
         let events = ui.input(|i| i.events.clone());
@@ -273,7 +300,7 @@ pub fn show(
     }
 
     // ---- keyboard ---------------------------------------------------------
-    let mut effects = session.pump();
+    effects.extend(session.pump());
     // Going elsewhere drops anything half composed, as in the editor.
     let frame = ui.ctx().cumulative_frame_nr();
     let last = view.last_frame.replace(frame);
@@ -355,6 +382,13 @@ pub fn show(
     }
 
     let cursor = paint(ui, rect, session, view, &font, cw, rh, focused);
+    if let Some(link) = &link {
+        let y = rect.top() + (link.row as f32 + 1.0) * rh - 1.0;
+        let x = |col: u16| rect.left() + col as f32 * cw;
+        let line = Stroke::new(1.0, theme::c().accent);
+        ui.painter_at(rect)
+            .hline(x(link.cols.start)..=x(link.cols.end), y, line);
+    }
     if focused {
         let at = cursor.unwrap_or_default();
         let cell = |col: u16, row: u16, cells: u16| {
@@ -781,6 +815,10 @@ mod tests {
         ime: Option<egui::output::IMEOutput>,
         /// Text painted in the last frame, with its left edge and top.
         painted: Vec<(String, f32, f32)>,
+        /// Where relative paths are looked for.
+        folders: Vec<std::path::PathBuf>,
+        /// What the frames so far asked for.
+        effects: Vec<Effect>,
     }
 
     impl Harness {
@@ -797,6 +835,8 @@ mod tests {
                 focused: true,
                 ime: None,
                 painted: Vec::new(),
+                folders: Vec::new(),
+                effects: Vec::new(),
             };
             h.until("ready>");
             h
@@ -816,7 +856,9 @@ mod tests {
                 ..Default::default()
             };
             let out = self.ctx.run_ui(input, |ui| {
-                show(ui, id, &mut self.session, &mut self.view, 13.0);
+                let (session, view) = (&mut self.session, &mut self.view);
+                let effects = show(ui, id, session, view, 13.0, &self.folders);
+                self.effects.extend(effects);
             });
             self.ime = out.platform_output.ime;
             self.painted.clear();
@@ -870,6 +912,58 @@ mod tests {
             repeat: false,
             modifiers: Modifiers::NONE,
         }
+    }
+
+    /// #148: ⌘ over `file:line` underlines it; ⌘-click opens it. A plain
+    /// click doesn't.
+    #[test]
+    fn command_click_opens_a_path_the_program_printed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("links_148.go"), "package x\n").unwrap();
+        let mut h = Harness::new();
+        h.folders = vec![dir.path().to_path_buf()];
+        h.frame(vec![]);
+        h.frame(vec![Event::Text("links_148.go:3".into()), key(Key::Enter)]);
+        h.until("links_148.go:3\nlinks_148.go:3");
+        // cat's copy, on a row of its own.
+        let (x, y) = h.at("links_148.go:3").unwrap();
+        let on = pos2(x + 20.0, y + 4.0);
+        let click = |pressed, modifiers| Event::PointerButton {
+            pos: on,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        h.frame(vec![Event::PointerMoved(on)]);
+        h.frame(vec![
+            click(true, Modifiers::NONE),
+            click(false, Modifiers::NONE),
+        ]);
+        assert!(
+            !h.effects.iter().any(|e| matches!(e, Effect::Open(_))),
+            "a plain click"
+        );
+
+        h.frame(vec![
+            Event::ModifiersChanged(Modifiers::COMMAND),
+            Event::PointerMoved(on),
+        ]);
+        h.frame(vec![
+            click(true, Modifiers::COMMAND),
+            click(false, Modifiers::COMMAND),
+        ]);
+        h.frame(vec![]);
+        let opened: Vec<_> = h
+            .effects
+            .iter()
+            .filter(|e| matches!(e, Effect::Open(_)))
+            .collect();
+        let want = Effect::Open(crate::terminal::links::Target::File {
+            path: dir.path().join("links_148.go"),
+            line: Some(3),
+            column: None,
+        });
+        assert_eq!(opened, [&want]);
     }
 
     #[test]

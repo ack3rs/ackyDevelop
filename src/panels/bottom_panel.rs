@@ -26,8 +26,10 @@ pub fn show_floating(
     {
         ui.memory_mut(|m| m.request_focus(tab.widget_id()));
     }
-    if let Some(BodyAction::Restart(id)) = terminal::show_body(ui, tab, &settings.terminal) {
-        term.restart(id, ui.ctx(), &settings.terminal);
+    match terminal::show_body(ui, tab, &settings.terminal) {
+        Some(BodyAction::Restart(id)) => term.restart(id, ui.ctx(), &settings.terminal),
+        Some(BodyAction::Open(target)) => term.opened = Some(target),
+        None => {}
     }
 }
 
@@ -69,7 +71,9 @@ pub fn show(ui: &mut Ui, term: &mut TerminalPanel, settings: &Settings) {
     if new_tab {
         term.new_tab(&ctx, ts);
     }
-    if let Some(BodyAction::Restart(id)) = action {
-        term.restart(id, &ctx, ts);
+    match action {
+        Some(BodyAction::Restart(id)) => term.restart(id, &ctx, ts),
+        Some(BodyAction::Open(target)) => term.opened = Some(target),
+        None => {}
     }
 }
