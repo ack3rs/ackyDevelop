@@ -56,14 +56,16 @@ impl Window {
         // On macOS egui reads the zoom state only when the window opens
         // (emilk/egui#3494), so it can't see the window resized by hand
         // or zoomed with the green button. A zoomed window fills its
-        // screen's usable area: go by that.
+        // screen's usable area, as AppKit's own `isZoomed` decides: go by
+        // that. Where it is counts as well as its size: one that is only
+        // as big as the screen isn't zoomed (#147).
         let maximised = if usable.is_empty() {
             info.maximized == Some(true)
         } else {
-            let near = |a: f32, b: f32| (a - b).abs() <= 2.0;
+            let near = |a: egui::Pos2, b: egui::Pos2| (a - b).length() <= 2.0;
             usable
                 .iter()
-                .any(|s| near(s.width(), outer.width()) && near(s.height(), outer.height()))
+                .any(|s| near(s.min, outer.min) && near(s.max, outer.max))
         };
         let fullscreen = info.fullscreen == Some(true);
         let place = match before {
@@ -81,6 +83,23 @@ impl Window {
             fullscreen,
             ..place
         })
+    }
+
+    /// Where a new window goes beside the one in front (#147): a little down
+    /// and right, at the size that one has when it isn't zoomed or full
+    /// screen (`kept`, what was saved for it). None when that size isn't
+    /// known: the new window gets the default size.
+    pub fn beside(
+        info: &egui::ViewportInfo,
+        kept: Option<Window>,
+        usable: &[egui::Rect],
+    ) -> Option<(egui::Pos2, egui::Vec2)> {
+        let seen = Self::seen(info, kept, usable)?;
+        if (seen.maximised || seen.fullscreen) && kept.is_none() {
+            return None;
+        }
+        let pos = egui::pos2(seen.x, seen.y) + egui::vec2(30.0, 30.0);
+        Some((pos, egui::vec2(seen.width, seen.height)))
     }
 
     /// The window to remember, from what was kept, what was seen last
@@ -267,6 +286,62 @@ mod tests {
                 ..normal
             }
         );
+    }
+
+    #[test]
+    fn a_window_as_big_as_the_screen_somewhere_else_isnt_zoomed() {
+        // #147: a new window opened beside a zoomed one, 30pt down and right.
+        let usable = [screen(0.0, 25.0, 1512.0, 900.0)];
+        let info = egui::ViewportInfo {
+            outer_rect: Some(screen(30.0, 55.0, 1512.0, 900.0)),
+            inner_rect: Some(screen(30.0, 83.0, 1512.0, 872.0)),
+            ..Default::default()
+        };
+        let seen = Window::seen(&info, None, &usable).unwrap();
+        assert!(!seen.maximised, "{seen:?}");
+        // The second screen's usable area, where it is.
+        let two = [usable[0], screen(1512.0, 0.0, 1920.0, 1055.0)];
+        let info = egui::ViewportInfo {
+            outer_rect: Some(screen(1512.0, 0.0, 1920.0, 1055.0)),
+            inner_rect: Some(screen(1512.0, 28.0, 1920.0, 1027.0)),
+            ..Default::default()
+        };
+        assert!(Window::seen(&info, None, &two).unwrap().maximised);
+    }
+
+    #[test]
+    fn a_new_window_beside_takes_the_size_the_front_one_has_unzoomed() {
+        let usable = [screen(0.0, 25.0, 1512.0, 900.0)];
+        let mut info = egui::ViewportInfo {
+            outer_rect: Some(screen(100.0, 80.0, 1000.0, 728.0)),
+            inner_rect: Some(screen(100.0, 108.0, 1000.0, 700.0)),
+            ..Default::default()
+        };
+        let (pos, size) = Window::beside(&info, None, &usable).unwrap();
+        assert_eq!(pos, egui::pos2(130.0, 110.0));
+        assert_eq!(size, egui::vec2(1000.0, 700.0));
+        // Zoomed: the size it goes back to, not the screen's.
+        info.outer_rect = Some(usable[0]);
+        info.inner_rect = Some(screen(0.0, 53.0, 1512.0, 872.0));
+        let kept = Window {
+            maximised: true,
+            ..window(200.0, 150.0)
+        };
+        let (pos, size) = Window::beside(&info, Some(kept), &usable).unwrap();
+        assert_eq!(pos, egui::pos2(230.0, 180.0));
+        assert_eq!(size, egui::vec2(1000.0, 700.0));
+        assert_eq!(Window::beside(&info, None, &usable), None, "no size known");
+        // Full screen, the same.
+        info.fullscreen = Some(true);
+        info.outer_rect = Some(screen(0.0, 0.0, 1512.0, 982.0));
+        info.inner_rect = info.outer_rect;
+        assert_eq!(Window::beside(&info, None, &usable), None);
+        let kept = Window {
+            fullscreen: true,
+            ..window(200.0, 150.0)
+        };
+        let (_, size) = Window::beside(&info, Some(kept), &usable).unwrap();
+        assert_eq!(size, egui::vec2(1000.0, 700.0));
     }
 
     #[test]

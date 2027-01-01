@@ -85,11 +85,14 @@ impl WindowState {
     }
 }
 
+/// A new window's size, with nothing to go by.
+pub const DEFAULT_SIZE: egui::Vec2 = egui::vec2(1280.0, 840.0);
+
 /// Every ackyDevelop window: our own title bar under the traffic lights.
 pub fn builder() -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_title("ackyDevelop")
-        .with_inner_size([1280.0, 840.0])
+        .with_inner_size(DEFAULT_SIZE)
         .with_min_inner_size([720.0, 480.0])
         // macOS: draw our own title bar under the traffic lights.
         .with_fullsize_content_view(true)

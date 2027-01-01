@@ -293,14 +293,14 @@ impl AckyDevelop {
         let id = egui::ViewportId::from_hash_of(("window", self.next_window));
         self.next_window += 1;
         let mut win = WindowState::welcome(id);
-        // A little down and right of this one, the same size.
-        win.place = ctx.input(|i| {
-            let v = i.viewport();
-            Some((
-                v.outer_rect?.min + egui::vec2(30.0, 30.0),
-                v.inner_rect?.size(),
-            ))
-        });
+        // A little down and right of this one, the size it is unzoomed: not
+        // the screen's, or the new one would be saved as zoomed (#147).
+        let kept = match &self.win.screen {
+            Screen::Workspace(ws) => ws.window,
+            Screen::Welcome(_) => None,
+        };
+        let usable = crate::screens::usable();
+        win.place = ctx.input(|i| crate::session::Window::beside(i.viewport(), kept, &usable));
         win.actions.extend(project.map(Action::OpenProject));
         self.opening.push(win);
         ctx.request_repaint();
@@ -345,6 +345,28 @@ impl AckyDevelop {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, title);
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Visible(true));
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
+            // Not still zoomed or full screen as the window it held was
+            // (#147): a new window's size, in the middle of the main
+            // screen. A project with a saved place is put there instead,
+            // by `place_window` when it opens.
+            let root = egui::ViewportId::ROOT;
+            let placed = self
+                .win
+                .project()
+                .is_some_and(|p| crate::session::load(p).window.is_some());
+            if !placed {
+                if ctx.input_for(root, |i| i.viewport().fullscreen == Some(true)) {
+                    ctx.send_viewport_cmd_to(root, ViewportCommand::Fullscreen(false));
+                }
+                ctx.send_viewport_cmd_to(root, ViewportCommand::Maximized(false));
+                let size = super::app_window::DEFAULT_SIZE;
+                ctx.send_viewport_cmd_to(root, ViewportCommand::InnerSize(size));
+                if let Some(main) = crate::screens::list().first() {
+                    let size = size.min(main.size());
+                    let pos = main.center() - size / 2.0;
+                    ctx.send_viewport_cmd_to(root, ViewportCommand::OuterPosition(pos));
+                }
+            }
             // Seen once its first frames are drawn (one to run what it was
             // opened for, one to draw that).
             self.root_reveal = Some(2);
