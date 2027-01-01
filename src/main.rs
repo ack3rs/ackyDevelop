@@ -50,6 +50,7 @@ mod terminal;
 mod theme;
 mod widgets;
 mod window_drag;
+mod window_layers;
 mod yaml_check;
 
 fn main() -> eframe::Result {
