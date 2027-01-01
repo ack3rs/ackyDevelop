@@ -24,6 +24,24 @@ pub enum MenuAction {
     OpenRecent(PathBuf),
 }
 
+/// What a menu item's id asks for: a command, the Dock's Open… (#145), or
+/// a recent project, by its place in `recent`.
+#[cfg(target_os = "macos")]
+fn picked(id: &str, recent: &[PathBuf]) -> Option<MenuAction> {
+    if id == "dock.open" {
+        return Some(MenuAction::Cmd(Cmd::Open));
+    }
+    if let Some(c) = crate::commands::by_id(id) {
+        return Some(MenuAction::Cmd(c.cmd));
+    }
+    let i = id
+        .strip_prefix("file.recent.")
+        .or_else(|| id.strip_prefix("dock.recent."))?
+        .parse::<usize>()
+        .ok()?;
+    recent.get(i).cloned().map(MenuAction::OpenRecent)
+}
+
 /// Ticks shown on View items.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Checks {
@@ -247,7 +265,7 @@ mod mac {
     };
 
     use super::*;
-    use crate::commands::{self, available, get};
+    use crate::commands::{available, get};
 
     enum Item {
         Normal(MenuItem),
@@ -458,6 +476,9 @@ mod mac {
 
             menu.init_for_nsapp();
             let dock = Submenu::new("Dock", true);
+            // Open… first, then the recent projects (#145).
+            let open = MenuItem::with_id("dock.open", "Open…", true, None);
+            let _ = dock.append(&open);
             let dock_recent = Submenu::new("Recent Projects", true);
             let _ = dock.append(&dock_recent);
             install_dock_menu();
@@ -489,17 +510,7 @@ mod mac {
         pub fn poll(&self) -> Vec<MenuAction> {
             let mut out = Vec::new();
             while let Ok(event) = self.events.try_recv() {
-                let id = event.id().0.as_str();
-                if let Some(c) = commands::by_id(id) {
-                    out.push(MenuAction::Cmd(c.cmd));
-                } else if let Some(i) = id
-                    .strip_prefix("file.recent.")
-                    .or_else(|| id.strip_prefix("dock.recent."))
-                    .and_then(|n| n.parse::<usize>().ok())
-                    && let Some(path) = self.recent_paths.get(i)
-                {
-                    out.push(MenuAction::OpenRecent(path.clone()));
-                }
+                out.extend(super::picked(event.id().0.as_str(), &self.recent_paths));
             }
             out
         }
@@ -555,7 +566,8 @@ mod mac {
     }
 
     impl MenuBar {
-        /// Rebuild the Dock menu's Recent Projects; no Dock menu when empty.
+        /// Rebuild the Dock menu's Recent Projects, greyed out when there
+        /// are none. Open… is there either way (#145).
         fn sync_dock(&mut self, recent: &[&Path]) {
             for item in self.dock_items.drain(..) {
                 let _ = self.dock_recent.remove(&item);
@@ -565,13 +577,14 @@ mod mac {
                 let _ = self.dock_recent.append(&item);
                 self.dock_items.push(item);
             }
-            let menu = (!self.dock_items.is_empty()).then(|| {
+            self.dock_recent.set_enabled(!self.dock_items.is_empty());
+            let menu = {
                 use muda::ContextMenu;
                 let ptr = self.dock.ns_menu().cast::<objc2::runtime::AnyObject>();
                 // SAFETY: muda's NSMenu for `dock`, alive while we are.
                 unsafe { objc2::rc::Retained::retain(ptr) }
-            });
-            DOCK.set(menu.flatten());
+            };
+            DOCK.set(menu);
         }
     }
 
@@ -681,6 +694,26 @@ mod tests {
         let many: Vec<PathBuf> = (0..12).map(|i| PathBuf::from(format!("/p/{i}"))).collect();
         let many: Vec<&Path> = many.iter().map(PathBuf::as_path).collect();
         assert_eq!(dock_titles(&many).len(), 10);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn menu_ids_become_picks() {
+        let recent = [PathBuf::from("/a/api"), PathBuf::from("/a/web")];
+        assert_eq!(
+            picked("dock.open", &recent),
+            Some(MenuAction::Cmd(Cmd::Open))
+        );
+        assert_eq!(
+            picked("file.open", &recent),
+            Some(MenuAction::Cmd(Cmd::Open))
+        );
+        let web = Some(MenuAction::OpenRecent(recent[1].clone()));
+        assert_eq!(picked("dock.recent.1", &recent), web);
+        assert_eq!(picked("file.recent.1", &recent), web);
+        assert_eq!(picked("dock.recent.2", &recent), None, "gone");
+        assert_eq!(picked("dock.recent.x", &recent), None);
+        assert_eq!(picked("nonsense", &recent), None);
     }
 
     #[test]
