@@ -39,6 +39,8 @@ pub(super) struct Harness {
     commands: Vec<ViewportCommand>,
     /// Text copied to the clipboard, ever.
     copied: Vec<String>,
+    /// egui says the root window is full screen.
+    fullscreen: bool,
 }
 
 impl Drop for Harness {
@@ -80,6 +82,7 @@ impl Harness {
             nodes: Vec::new(),
             commands: Vec::new(),
             copied: Vec::new(),
+            fullscreen: false,
         };
         let dir = h.dir.clone();
         h.app.reopen(&h.ctx.clone(), dir.clone());
@@ -114,6 +117,7 @@ impl Harness {
         };
         let root = input.viewports.entry(ViewportId::ROOT).or_default();
         root.focused = Some(floating::focused().is_none());
+        root.fullscreen = Some(self.fullscreen);
         if close_requested {
             root.events.push(ViewportEvent::Close);
         }

@@ -870,6 +870,65 @@ fn closing_the_last_window_leaves_the_app_running_with_no_windows() {
     assert!(matches!(h.app.win.screen, Screen::Welcome(_)));
 }
 
+/// #147: the hidden root window is reused for the next window, and it
+/// isn't left zoomed or full screen as the last one was.
+#[test]
+fn the_next_window_in_the_hidden_root_starts_unzoomed_at_the_default_size() {
+    let mut h = Harness::windowed("mw-reset", &[]);
+    h.fullscreen = true;
+    h.run(vec![], true);
+    h.frame(vec![]);
+    assert!(!h.app.root_open);
+    h.menu(Cmd::NewWindow);
+    assert!(h.commands.contains(&ViewportCommand::Visible(true)));
+    for reset in [
+        ViewportCommand::Fullscreen(false),
+        ViewportCommand::Maximized(false),
+        ViewportCommand::InnerSize(crate::app::app_window::DEFAULT_SIZE),
+    ] {
+        assert!(h.commands.contains(&reset), "{reset:?}: {:?}", h.commands);
+    }
+}
+
+/// A project with a saved place goes there instead, full screen if it was.
+#[test]
+fn a_project_reopened_in_the_hidden_root_goes_where_it_was() {
+    let mut h = Harness::windowed("mw-reset-saved", &[]);
+    let dir = h.dir.clone();
+    let window = crate::session::Window {
+        x: 40.0,
+        y: 50.0,
+        width: 900.0,
+        height: 600.0,
+        fullscreen: true,
+        ..Default::default()
+    };
+    h.run(vec![], true);
+    h.frame(vec![]);
+    assert!(!h.app.root_open);
+    let mut saved = crate::session::load(&dir);
+    saved.window = Some(window);
+    crate::session::save(&dir, &saved);
+    let ctx = h.ctx.clone();
+    h.app.handle(&ctx, Action::OpenProject(dir));
+    let mut sent = Vec::new();
+    for _ in 0..3 {
+        h.frame(vec![]);
+        sent.extend(h.commands.clone());
+    }
+    assert!(h.app.root_open);
+    let default = ViewportCommand::InnerSize(crate::app::app_window::DEFAULT_SIZE);
+    assert!(!sent.contains(&default), "{sent:?}");
+    assert!(
+        sent.contains(&ViewportCommand::InnerSize(egui::vec2(900.0, 600.0))),
+        "{sent:?}"
+    );
+    assert!(
+        sent.contains(&ViewportCommand::Fullscreen(true)),
+        "{sent:?}"
+    );
+}
+
 #[test]
 fn quit_asks_each_window_and_cancel_stops_it() {
     let mut h = Harness::windowed("mw-quit", &[]);
