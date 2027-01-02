@@ -218,6 +218,8 @@ impl Action {
 pub struct Outcome {
     pub action: Action,
     pub result: Result<String, String>,
+    /// Git's own words, when the error above was made shorter (#170).
+    pub raw: Option<String>,
 }
 
 #[derive(Default)]
@@ -502,6 +504,63 @@ fn find_top(root: &Path) -> (Option<PathBuf>, Option<String>) {
         Err(e) if root.ancestors().any(|d| d.join(".git").exists()) => (None, Some(with_hint(e))),
         Err(_) => (None, None),
     }
+}
+
+/// Git's message made short (#170): `hint:` lines and boilerplate left
+/// out, and known cases said plainly. The full text stays in the Activity
+/// log.
+pub(crate) fn tidy(err: &str) -> String {
+    let lines = || err.lines().map(str::trim);
+    if err.contains("gpg failed to sign the data") {
+        let why = lines().find_map(|l| {
+            let l = l
+                .strip_prefix("error: gpg failed to sign the data: ")
+                .unwrap_or(l);
+            l.strip_prefix("gpg: ")
+        });
+        return format!(
+            "Git couldn't sign the commit{}. Check user.signingkey, or turn off commit.gpgsign.",
+            why.map(|w| format!(" (gpg: {})", w.split(" [GNUPG:]").next().unwrap_or(w)))
+                .unwrap_or_default()
+        );
+    }
+    if let Some(r) =
+        lines().find_map(|l| l.strip_prefix("Your configuration specifies to merge with the ref '"))
+    {
+        let r = r.split('\'').next().unwrap_or(r);
+        return format!(
+            "{} no longer exists on the remote.",
+            r.strip_prefix("refs/heads/").unwrap_or(r)
+        );
+    }
+    if err.contains("There is no tracking information for the current branch") {
+        return "This branch has no upstream to update from yet: push it first (Sync does both)."
+            .into();
+    }
+    if err.contains("refusing to update checked out branch") {
+        return "The remote is a repository with that branch checked out, so git won't push to it. Push to a bare repository, or to another branch.".into();
+    }
+    if err.contains("untracked working tree files would be overwritten") {
+        let files: Vec<&str> = err
+            .lines()
+            .filter(|l| l.starts_with('\t'))
+            .map(str::trim)
+            .collect();
+        return format!(
+            "Files git isn't tracking are in the way of what came in: {}. Move or delete them, then try again.",
+            files.join(", ")
+        );
+    }
+    const BOILERPLATE: &[&str] = &[
+        "Please make sure you have the correct access rights",
+        "and the repository exists.",
+    ];
+    err.lines()
+        .filter(|l| !l.trim_start().starts_with("hint:") && !BOILERPLATE.contains(&l.trim()))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
 }
 
 /// Git's message, with what to do about it when it's a known breakage.
@@ -1088,6 +1147,7 @@ impl Repo {
                         s.outcome = Some(Outcome {
                             action,
                             result: Err("This folder is no longer a Git repository".into()),
+                            raw: None,
                         });
                     }
                     wake();
@@ -1096,7 +1156,14 @@ impl Repo {
                 let branches = load_branches(&top).unwrap_or_default();
                 let sync = shared.lock().map(|s| s.sync).unwrap_or_default();
                 stopper.store(false, Ordering::Relaxed);
-                let result = run(&top, &action, &branches, sync).map_err(with_hint);
+                let result = run(&top, &action, &branches, sync);
+                // Short and plain for the notice; git's own words kept.
+                let raw = result
+                    .as_ref()
+                    .err()
+                    .filter(|raw| tidy(raw) != raw.trim())
+                    .cloned();
+                let result = result.map_err(|e| with_hint(tidy(&e)));
                 // What follows only reads: Stop doesn't apply to it.
                 stopper.store(false, Ordering::Relaxed);
                 let status = work::status_and_ignored(&top);
@@ -1132,7 +1199,11 @@ impl Repo {
                     s.operation = operation;
                     s.stale = stale;
                     s.stat = stat;
-                    s.outcome = Some(Outcome { action, result });
+                    s.outcome = Some(Outcome {
+                        action,
+                        result,
+                        raw,
+                    });
                     s.finished += 1;
                     s.version += 1;
                 }
@@ -1931,5 +2002,25 @@ pub mod tests {
         assert!(repo.detached(), "still there");
         act(&repo, Action::CheckoutLeaving("main".into())).unwrap();
         assert_eq!(repo.branch().as_deref(), Some("main"));
+    }
+
+    /// #170: git's raw messages made short.
+    #[test]
+    fn git_messages_are_made_short() {
+        let gpg = "error: gpg failed to sign the data:\ngpg: skipped \"Test <t@e>\": No secret key\n[GNUPG:] INV_SGNR 9 Test <t@e>\n[GNUPG:] FAILURE sign 17\ngpg: signing failed: No secret key\nfatal: failed to write commit object";
+        assert_eq!(
+            tidy(gpg),
+            "Git couldn't sign the commit (gpg: skipped \"Test <t@e>\": No secret key). Check user.signingkey, or turn off commit.gpgsign."
+        );
+        let gone = "Your configuration specifies to merge with the ref 'refs/heads/main'\nfrom the remote, but no such ref was fetched.";
+        assert_eq!(tidy(gone), "main no longer exists on the remote.");
+        let missing = "ERROR: Repository not found.\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.";
+        assert_eq!(
+            tidy(missing),
+            "ERROR: Repository not found.\nfatal: Could not read from remote repository."
+        );
+        let in_way = "error: The following untracked working tree files would be overwritten by merge:\n\tnew.txt\n\tother.txt\nPlease move or remove them before you merge.\nAborting";
+        assert!(tidy(in_way).contains("in the way of what came in: new.txt, other.txt"));
+        assert_eq!(tidy("fatal: x\nhint: do y\nhint: or z"), "fatal: x");
     }
 }

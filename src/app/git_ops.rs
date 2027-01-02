@@ -216,6 +216,15 @@ impl Workspace {
                 {
                     self.commit.committed();
                 }
+                // Git's own words, when the message was made shorter.
+                if let Some(raw) = &outcome.raw {
+                    activity::add_with_detail(
+                        Kind::Git,
+                        activity::Tone::Plain,
+                        format!("{title}: git's full output"),
+                        raw.clone(),
+                    );
+                }
                 // Git's own output, without its hint lines.
                 let reason: Vec<&str> = e
                     .lines()

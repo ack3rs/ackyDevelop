@@ -397,6 +397,12 @@ pub fn update(top: &Path, rebase: bool) -> Result<String, String> {
 /// found rewritten and the user chose how to go on (#164).
 pub fn update_anyway(top: &Path, rebase: bool) -> Result<String, String> {
     let before = stash_top(top);
+    let head = |top: &Path| {
+        git(top, &["rev-parse", "-q", "--verify", "HEAD"])
+            .map(text)
+            .ok()
+    };
+    let head_before = head(top);
     let pulled = git(
         top,
         &[
@@ -425,12 +431,32 @@ pub fn update_anyway(top: &Path, rebase: bool) -> Result<String, String> {
                     .unwrap_or_default()
             ))
         }
-        Ok(out) => {
-            let out = text(out);
-            Ok(if out.is_empty() {
-                "Already up to date.".to_owned()
-            } else {
-                out
+        // What happened, in words (#170): git says little, or "Already up
+        // to date" after a rebase that moved my commits.
+        Ok(_) => {
+            let Some(was) = head_before.filter(|h| Some(h) != head(top).as_ref()) else {
+                return Ok("Already up to date.".to_owned());
+            };
+            let count = |range: &str| {
+                git(top, &["rev-list", "--count", range])
+                    .map(text)
+                    .ok()
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .unwrap_or(0)
+            };
+            let up = git(top, &["rev-parse", "--abbrev-ref", "@{upstream}"])
+                .map(text)
+                .unwrap_or_else(|_| "the remote".into());
+            let commits = |n: usize| format!("{n} commit{}", if n == 1 { "" } else { "s" });
+            let theirs = commits(count(&format!("{was}..@{{upstream}}")));
+            let mine = count("@{upstream}..HEAD");
+            Ok(match (mine, rebase) {
+                (0, _) => format!("Brought in {theirs} from {up}."),
+                (n, true) => format!(
+                    "Brought in {theirs} from {up}, and put your {} on top.",
+                    commits(n)
+                ),
+                (_, false) => format!("Brought in {theirs} from {up}, merged with yours."),
             })
         }
     }
@@ -1241,5 +1267,28 @@ mod tests {
         assert!(!branches.contains("feature"), "not pushed back: {branches}");
         // Update says the same.
         assert!(update(&top, false).unwrap_err().contains(GONE));
+    }
+
+    /// #170 (g03): what an update did, in words.
+    #[test]
+    fn an_update_says_what_it_brought_in() {
+        for rebase in [false, true] {
+            let (_d, top, _r, clone, _o) = with_remote("acky-said-");
+            assert_eq!(update(&top, rebase).unwrap(), "Already up to date.");
+            fs::write(clone.join("theirs.txt"), "t\n").unwrap();
+            git_isolated(&clone, &["add", "."]);
+            git_isolated(&clone, &["commit", "-qm", "theirs"]);
+            git_isolated(&clone, &["push", "-q"]);
+            fs::write(top.join("mine.txt"), "m\n").unwrap();
+            git_isolated(&top, &["add", "."]);
+            git_isolated(&top, &["commit", "-qm", "mine"]);
+            let said = update(&top, rebase).unwrap();
+            let expected = if rebase {
+                "Brought in 1 commit from origin/main, and put your 1 commit on top."
+            } else {
+                "Brought in 1 commit from origin/main, merged with yours."
+            };
+            assert_eq!(said, expected);
+        }
     }
 }
