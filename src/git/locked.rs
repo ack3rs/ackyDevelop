@@ -28,6 +28,19 @@ const ALWAYS: &[(&str, &str)] = &[
     ("status.submoduleSummary", "false"),
 ];
 
+/// Also set for git's own calls that only look (#102): programs git runs
+/// only for network or signing work, which those calls don't do,
+/// switched off in case one ever does. Not for gh: `gh pr checkout` is
+/// asked for and fetches, and an empty `core.sshCommand` stops ssh
+/// altogether. Empty also clears credential.helper's list.
+const NO_NETWORK: &[(&str, &str)] = &[
+    ("core.sshCommand", ""),
+    ("core.gitProxy", ""),
+    ("credential.helper", ""),
+    ("core.askPass", ""),
+    ("gpg.program", ""),
+];
+
 /// Whether `args` (as given to git, after `-C dir`) only look: status,
 /// diff, log and the like, which ackyDevelop runs by itself.
 pub fn only_looks(args: &[&str]) -> bool {
@@ -50,7 +63,12 @@ pub fn only_looks(args: &[&str]) -> bool {
         ) => true,
         Some("reflog") => matches!(next, None | Some("show")),
         Some("stash") => matches!(next, Some("list" | "show")),
-        Some("remote") => matches!(next, None | Some("get-url" | "show")),
+        Some("remote") => match next {
+            None | Some("get-url") => true,
+            // Without -n, show asks the remote (#102).
+            Some("show") => words.any(|w| w == "-n"),
+            _ => false,
+        },
         Some("worktree") => next == Some("list"),
         _ => false,
     }
@@ -58,9 +76,16 @@ pub fn only_looks(args: &[&str]) -> bool {
 
 /// Run `cmd` (git, or a program such as gh that runs git) in `dir` with
 /// every program the repository names switched off. Set through git's
-/// environment, so git that `cmd` runs in turn gets it too.
-pub fn lock_down(cmd: &mut Command, dir: &Path) {
+/// environment, so git that `cmd` runs in turn gets it too. With
+/// `only_looks`, [`NO_NETWORK`] as well.
+pub fn lock_down(cmd: &mut Command, dir: &Path, only_looks: bool) {
     let pairs = overrides(dir);
+    let network = if only_looks { NO_NETWORK } else { &[] };
+    let pairs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .chain(network.iter().copied())
+        .collect();
     cmd.env("GIT_CONFIG_COUNT", pairs.len().to_string());
     for (i, (key, value)) in pairs.iter().enumerate() {
         cmd.env(format!("GIT_CONFIG_KEY_{i}"), key)
@@ -175,6 +200,7 @@ mod tests {
             &["stash", "list"],
             &["reflog", "show", "-n", "3"],
             &["remote", "-v"],
+            &["remote", "show", "-n", "origin"],
             &["cat-file", "blob", "HEAD:a"],
         ] {
             assert!(only_looks(args), "{args:?}");
@@ -186,6 +212,8 @@ mod tests {
             &["pull", "--ff-only"],
             &["-c", "log", "commit"],
             &["remote", "add", "o", "u"],
+            // Without -n it contacts the remote, through core.sshCommand.
+            &["remote", "show", "origin"],
             &["checkout", "--", "a"],
         ] {
             assert!(!only_looks(args), "{args:?}");
@@ -275,6 +303,41 @@ mod tests {
         // The Welcome screen's figures, for a project only listed.
         assert!(crate::project_stats::git_stats(&top).is_some());
         assert_eq!(ran(&marks), Vec::<String>::new());
+        let _ = fs::remove_dir_all(top.parent().unwrap());
+    }
+
+    /// Network and signing programs a repository names are switched off
+    /// too (#102): a call that only looks never reaches them today, but
+    /// one that did would run nothing the repository chose.
+    #[test]
+    fn network_and_signing_programs_are_switched_off() {
+        let (top, _marks) = booby_trapped("network");
+        let keys = [
+            "core.sshCommand",
+            "core.gitProxy",
+            "credential.helper",
+            "core.askPass",
+            "gpg.program",
+        ];
+        for key in keys {
+            git_isolated(&top, &["config", key, "touch /tmp/acky-should-not-run"]);
+        }
+        let last = |only_looks: bool, key: &str| {
+            let mut cmd = super::super::command(&top);
+            lock_down(&mut cmd, &top, only_looks);
+            let out = cmd.args(["config", "--get-all", key]).output().unwrap();
+            let values = String::from_utf8_lossy(&out.stdout).into_owned();
+            values.lines().last().map(str::to_owned)
+        };
+        for key in keys {
+            assert_eq!(last(true, key).as_deref(), Some(""), "{key}");
+            // gh's checkout fetches, with whatever ssh you use.
+            assert_eq!(
+                last(false, key).as_deref(),
+                Some("touch /tmp/acky-should-not-run"),
+                "{key}"
+            );
+        }
         let _ = fs::remove_dir_all(top.parent().unwrap());
     }
 

@@ -73,7 +73,8 @@ pub fn gh(dir: &Path, args: &[&str], timeout: Duration) -> Result<Vec<u8>, Strin
 fn run(dir: &Path, args: &[&str], timeout: Duration) -> Option<(bool, Vec<u8>, Vec<u8>)> {
     let mut gh = Command::new(gh_binary()?);
     // gh runs git in the repository: nothing the repository names (#38).
-    crate::git::locked::lock_down(&mut gh, dir);
+    // Network programs stay yours: `gh pr checkout` fetches (#102).
+    crate::git::locked::lock_down(&mut gh, dir, false);
     let mut child = gh
         .args(args)
         .current_dir(dir)

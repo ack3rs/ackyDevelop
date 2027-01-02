@@ -386,7 +386,7 @@ fn git_env(
         }
     }
     if locked::only_looks(args) {
-        locked::lock_down(&mut cmd, dir);
+        locked::lock_down(&mut cmd, dir, true);
     }
     cmd.envs(env.iter().copied());
     cmd.args(args).args(path);
