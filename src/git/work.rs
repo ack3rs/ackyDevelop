@@ -1476,7 +1476,10 @@ mod tests {
         let err = sync(&top, "feature", false).unwrap_err();
         assert!(err.contains(&format!("{MERGED_INTO}main.")), "{err}");
         let done = delete_merged(&top, "feature", "main", false).unwrap();
-        assert_eq!(done, "Deleted feature, which was merged into main. Now on main.");
+        assert_eq!(
+            done,
+            "Deleted feature, which was merged into main. Now on main."
+        );
         assert_eq!(show(&top, &["branch", "--show-current"]).trim(), "main");
         assert!(top.join("f.txt").exists(), "main was brought up to date");
         assert!(!show(&top, &["branch"]).contains("feature"));

@@ -2503,7 +2503,9 @@ fn sync_offers_to_delete_a_merged_branch_deleted_on_the_remote() {
     g(&clone, &["merge", "-q", "--no-edit", "origin/feature"]);
     g(&clone, &["push", "-q", "origin", "main", ":feature"]);
     h.ws().last_disk_check = f64::NEG_INFINITY;
-    h.until("on feature", |h| h.ws().git.branch().as_deref() == Some("feature"));
+    h.until("on feature", |h| {
+        h.ws().git.branch().as_deref() == Some("feature")
+    });
     h.ws().git.load_status();
     h.until("the changes", |h| h.ws().git.changes().is_some());
     h.menu(Cmd::Sync);
