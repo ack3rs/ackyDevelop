@@ -160,13 +160,19 @@ pub enum Action {
 impl Action {
     /// What's happening, for the status bar.
     pub fn label(&self) -> String {
+        let short = |r: &str| {
+            r.strip_prefix("refs/remotes/")
+                .or_else(|| r.strip_prefix("refs/heads/"))
+                .unwrap_or(r)
+                .to_owned()
+        };
         match self {
-            Action::Checkout(b) => format!("Checking out {b}"),
+            Action::Checkout(b) => format!("Checking out {}", short(b)),
             Action::NewBranch { name, .. } => format!("Creating {name}"),
             Action::Rename { to, .. } => format!("Renaming to {to}"),
             Action::Delete { name, .. } => format!("Deleting {name}"),
-            Action::Merge(b) => format!("Merging {b}"),
-            Action::RebaseOnto(b) => format!("Rebasing onto {b}"),
+            Action::Merge(b) => format!("Merging {}", short(b)),
+            Action::RebaseOnto(b) => format!("Rebasing onto {}", short(b)),
             Action::CheckoutAndRebase(b) => format!("Rebasing {b}"),
             Action::Fetch => "Fetching".to_owned(),
             Action::Pull(b) => format!("Updating {b}"),
@@ -443,6 +449,30 @@ fn text(bytes: Vec<u8>) -> String {
     String::from_utf8_lossy(&bytes).trim_end().to_owned()
 }
 
+/// The local branch for remote branch `remote` (`origin/feat/x`,
+/// `my/fork/feat/x`): the name after its remote, the longest remote name
+/// that fits, since remote names can hold a `/` too (#168).
+fn local_name(top: &Path, remote: &str) -> String {
+    let remotes = git(top, &["remote"]).map(text).unwrap_or_default();
+    remotes
+        .lines()
+        .filter_map(|r| remote.strip_prefix(r)?.strip_prefix('/'))
+        .min_by_key(|rest| rest.len())
+        .or_else(|| remote.split_once('/').map(|(_, n)| n))
+        .unwrap_or(remote)
+        .to_owned()
+}
+
+/// Whether `name` can be a branch's name, in words if not (#168).
+fn valid_branch_name(top: &Path, name: &str) -> Result<(), String> {
+    if name.starts_with('-') || git(top, &["check-ref-format", "--branch", name]).is_err() {
+        return Err(format!(
+            "'{name}' isn't a valid branch name: no spaces, no leading '-', and none of ~ ^ : ? * [ \\ or '..'."
+        ));
+    }
+    Ok(())
+}
+
 /// The top folder of the repository containing `root`, if any, and why
 /// git can't read it when there's a `.git` it can't use (#161): a corrupt
 /// HEAD or config, or a `.git` file pointing at a folder that's gone.
@@ -526,7 +556,9 @@ fn read_base(top: &Path, rel: &str) -> Base {
 
 /// Every branch, local then remote, sorted by name.
 fn load_branches(top: &Path) -> Result<Vec<Branch>, String> {
-    let format = "%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)";
+    // The full upstream, shortened below: `upstream:short` says
+    // `remotes/origin/main` when a local branch is called `origin/main` too.
+    let format = "%(refname)%00%(HEAD)%00%(upstream)%00%(upstream:track,nobracket)";
     let out = git(
         top,
         &[
@@ -542,7 +574,12 @@ fn load_branches(top: &Path) -> Result<Vec<Branch>, String> {
             let mut f = line.split('\0');
             let refname = f.next()?;
             let head = f.next()? == "*";
-            let upstream = f.next().filter(|u| !u.is_empty()).map(str::to_owned);
+            let upstream = f.next().filter(|u| !u.is_empty()).map(|u| {
+                u.strip_prefix("refs/remotes/")
+                    .or_else(|| u.strip_prefix("refs/heads/"))
+                    .unwrap_or(u)
+                    .to_owned()
+            });
             let track = f.next().unwrap_or_default();
             let (name, remote) = if let Some(n) = refname.strip_prefix("refs/heads/") {
                 (n.to_owned(), false)
@@ -644,23 +681,37 @@ fn run(
         }
     };
     match action {
+        // What's typed never reaches git as an option (#168): names and
+        // revisions come after `--end-of-options`, and new names are checked.
         Action::Checkout(target) => {
-            // A remote branch with no local one: make a tracking branch.
-            let remote = branches.iter().find(|b| b.remote && &b.name == target);
-            match remote {
-                Some(r) => {
-                    let local = r.name.split_once('/').map_or(r.name.as_str(), |(_, n)| n);
-                    if branches.iter().any(|b| !b.remote && b.name == local) {
-                        git(top, &["switch", local]).map(ok)
-                    } else {
-                        git(top, &["switch", "--track", target]).map(ok)
-                    }
+            let local = |name: &str| branches.iter().any(|b| !b.remote && b.name == name);
+            // The popup names a remote branch in full, as a local branch
+            // can be called `origin/main` too; a typed one by its short name.
+            let remote = target.strip_prefix("refs/remotes/").or_else(|| {
+                (!local(target) && branches.iter().any(|b| b.remote && &b.name == target))
+                    .then_some(target.as_str())
+            });
+            if let Some(remote) = remote {
+                // A remote branch: its local one, made to track it if new.
+                let name = local_name(top, remote);
+                if local(&name) {
+                    git(top, &["switch", "--end-of-options", &name]).map(ok)
+                } else {
+                    let full = format!("refs/remotes/{remote}");
+                    git(
+                        top,
+                        &["switch", "-c", &name, "--track", "--end-of-options", &full],
+                    )
+                    .map(ok)
                 }
-                None if branches.iter().any(|b| !b.remote && &b.name == target) => {
-                    git(top, &["switch", target]).map(ok)
-                }
+            } else if let Some(name) = target
+                .strip_prefix("refs/heads/")
+                .or(local(target).then_some(target.as_str()))
+            {
+                git(top, &["switch", "--end-of-options", name]).map(ok)
+            } else {
                 // A tag or revision: detached.
-                None => git(top, &["switch", "--detach", target]).map(ok),
+                git(top, &["switch", "--detach", "--end-of-options", target]).map(ok)
             }
         }
         Action::NewBranch {
@@ -668,22 +719,33 @@ fn run(
             from,
             checkout,
         } => {
+            valid_branch_name(top, name)?;
             let start = from.as_deref().unwrap_or("HEAD");
             if *checkout {
-                git(top, &["switch", "-c", name, start]).map(ok)
+                git(top, &["switch", "-c", name, "--end-of-options", start]).map(ok)
             } else {
-                git(top, &["branch", name, start]).map(ok)
+                git(top, &["branch", "--end-of-options", name, start]).map(ok)
             }
         }
-        Action::Rename { from, to } => git(top, &["branch", "-m", from, to]).map(ok),
-        Action::Delete { name, force } => {
-            git(top, &["branch", if *force { "-D" } else { "-d" }, name]).map(ok)
+        Action::Rename { from, to } => {
+            valid_branch_name(top, to)?;
+            git(top, &["branch", "-m", "--end-of-options", from, to]).map(ok)
         }
-        Action::Merge(b) => git(top, &["merge", "--no-edit", b]).map(ok),
-        Action::RebaseOnto(b) => git(top, &["rebase", b]).map(ok),
+        Action::Delete { name, force } => git(
+            top,
+            &[
+                "branch",
+                if *force { "-D" } else { "-d" },
+                "--end-of-options",
+                name,
+            ],
+        )
+        .map(ok),
+        Action::Merge(b) => git(top, &["merge", "--no-edit", "--end-of-options", b]).map(ok),
+        Action::RebaseOnto(b) => git(top, &["rebase", "--end-of-options", b]).map(ok),
         Action::CheckoutAndRebase(b) => {
             let onto = current.ok_or("No current branch to rebase onto")?;
-            git(top, &["rebase", &onto, b]).map(ok)
+            git(top, &["rebase", "--end-of-options", &onto, b]).map(ok)
         }
         Action::Fetch => git(top, &["fetch", "--all", "--prune"]).map(ok),
         Action::Pull(b) => {
@@ -692,13 +754,18 @@ fn run(
             } else {
                 // Fast-forward another branch from its upstream without
                 // checking it out.
-                let up = branches
-                    .iter()
-                    .find(|x| !x.remote && &x.name == b)
-                    .and_then(|x| x.upstream.clone())
+                // The upstream's remote and branch as git has them, not
+                // split at the first `/` (#168): a remote can be `my/fork`,
+                // and the upstream can be a local branch (remote `.`).
+                let format = "--format=%(upstream:remotename)%00%(upstream:remoteref)";
+                let up = git(top, &["for-each-ref", format, &format!("refs/heads/{b}")])
+                    .map(text)
+                    .unwrap_or_default();
+                let (remote, branch) = up
+                    .split_once('\0')
+                    .filter(|(r, b)| !r.is_empty() && !b.is_empty())
                     .ok_or_else(|| format!("{b} has no upstream to update from"))?;
-                let (remote, branch) = up.split_once('/').ok_or("Odd upstream name")?;
-                git(top, &["fetch", remote, &format!("{branch}:{b}")]).map(ok)
+                git(top, &["fetch", remote, &format!("{branch}:refs/heads/{b}")]).map(ok)
             }
         }
         Action::Commit {
@@ -1689,5 +1756,68 @@ pub mod tests {
         );
         act(&repo, sync(vec![])).unwrap();
         assert!(work::has_upstream(&root, "main"));
+    }
+
+    /// #168: typed names never reach git as options; names with `/` in
+    /// them (a local `origin/main`, a remote called `my/fork`) go where
+    /// they should.
+    #[test]
+    fn names_are_never_options_and_slashes_are_not_split() {
+        let dir = repo("acky-names-");
+        let root = dir.path().canonicalize().unwrap();
+        let remote = tempfile::tempdir().unwrap();
+        git_isolated(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
+        let url = remote.path().to_str().unwrap();
+        git_isolated(&root, &["remote", "add", "origin", url]);
+        git_isolated(&root, &["remote", "add", "my/fork", url]);
+        git_isolated(&root, &["push", "-q", "-u", "origin", "main"]);
+        git_isolated(&root, &["push", "-q", "origin", "main:feat/x"]);
+        git_isolated(&root, &["fetch", "-q", "my/fork"]);
+        let repo = Repo::open(&root, || {});
+        until(|| repo.branch());
+        let head = || repo.branch().unwrap();
+        for typed in ["--discard-changes", "-f", "--orphan"] {
+            assert!(
+                act(&repo, Action::Checkout(typed.into())).is_err(),
+                "{typed}"
+            );
+            assert_eq!(head(), "main", "{typed}");
+        }
+        for name in ["-D", "--all", "a b", "x..y"] {
+            let new = Action::NewBranch {
+                name: name.into(),
+                from: None,
+                checkout: true,
+            };
+            let why = act(&repo, new).unwrap_err();
+            assert!(why.contains("isn't a valid branch name"), "{why}");
+        }
+        // A local branch called origin/main, beside the remote's.
+        git_isolated(&root, &["branch", "origin/main"]);
+        let up = || {
+            names(&repo);
+            repo.branches()
+                .unwrap()
+                .into_iter()
+                .find(|b| b.name == "main" && !b.remote)
+                .unwrap()
+                .upstream
+        };
+        assert_eq!(up().as_deref(), Some("origin/main"));
+        act(&repo, Action::Checkout("origin/main".into())).unwrap();
+        assert_eq!(head(), "origin/main", "the local one");
+        act(&repo, Action::Checkout("refs/remotes/origin/main".into())).unwrap();
+        assert_eq!(head(), "main", "the remote one's local branch");
+        // A remote whose name has a slash.
+        act(
+            &repo,
+            Action::Checkout("refs/remotes/my/fork/feat/x".into()),
+        )
+        .unwrap();
+        assert_eq!(head(), "feat/x");
+        // Updating a branch whose upstream is another local branch.
+        act(&repo, Action::Checkout("main".into())).unwrap();
+        git_isolated(&root, &["branch", "--track", "local-up", "main"]);
+        act(&repo, Action::Pull("local-up".into())).unwrap();
     }
 }

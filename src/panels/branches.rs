@@ -359,7 +359,12 @@ fn submenu(b: &Branch, current: Option<&str>) -> Vec<(String, Result<SubPick, &'
         if is_current {
             Err("Already checked out")
         } else {
-            Ok(SubPick::Run(Action::Checkout(b.name.clone())))
+            // A remote one in full: a local branch can share its name.
+            Ok(SubPick::Run(Action::Checkout(if b.remote {
+                reference.clone()
+            } else {
+                b.name.clone()
+            })))
         },
     ));
     out.push((
@@ -381,11 +386,11 @@ fn submenu(b: &Branch, current: Option<&str>) -> Vec<(String, Result<SubPick, &'
         ));
         out.push((
             format!("Rebase '{cur}' onto '{}'", b.name),
-            Ok(SubPick::Run(Action::RebaseOnto(b.name.clone()))),
+            Ok(SubPick::Run(Action::RebaseOnto(reference.clone()))),
         ));
         out.push((
             format!("Merge '{}' into '{cur}'", b.name),
-            Ok(SubPick::Run(Action::Merge(b.name.clone()))),
+            Ok(SubPick::Run(Action::Merge(reference.clone()))),
         ));
         out.push((
             format!("Compare with '{cur}'"),
