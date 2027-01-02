@@ -120,6 +120,13 @@ pub enum Action {
         paths: Vec<PathBuf>,
         rebase: bool,
     },
+    /// Go on with an Update (or, with `push`, a Sync) that stopped because
+    /// the upstream was rewritten (#164): `rebase` puts my commits onto
+    /// theirs (git's fork-point drops what they took out), else merge.
+    Resume {
+        rebase: bool,
+        push: bool,
+    },
     /// Save a conflicted file's resolution and mark it resolved (#17).
     Resolve {
         path: PathBuf,
@@ -186,7 +193,8 @@ impl Action {
             Action::Commit { push: true, .. } => "Committing and pushing".to_owned(),
             Action::PushWith { branch, .. } => format!("Pushing {branch}"),
             Action::Update { .. } => "Updating the project".to_owned(),
-            Action::Sync { .. } => "Syncing".to_owned(),
+            Action::Sync { .. } | Action::Resume { push: true, .. } => "Syncing".to_owned(),
+            Action::Resume { push: false, .. } => "Updating the project".to_owned(),
             Action::Resolve { path, .. } => format!(
                 "Resolving {}",
                 path.file_name()
@@ -836,6 +844,16 @@ fn run(
             sync_here(branch),
         ),
         Action::Update { rebase } => work::update(top, *rebase),
+        Action::Resume { rebase, push } => {
+            let branch = current
+                .clone()
+                .ok_or("There's no branch to update (detached HEAD)")?;
+            if *push {
+                work::sync_anyway(top, &branch, *rebase)
+            } else {
+                work::update_anyway(top, *rebase)
+            }
+        }
         Action::Sync {
             message,
             paths,
@@ -871,6 +889,18 @@ fn run(
             worktree::remove(top, wt, *force)
         }
         Action::Push(b) => {
+            // Its upstream was deleted on the remote: pushing would bring
+            // it back, so that's asked about (#164).
+            if let Some(gone) = branches
+                .iter()
+                .find(|x| !x.remote && &x.name == b && x.gone)
+            {
+                return Err(format!(
+                    "{} {}: it was deleted there (a merged pull request?). Nothing was pushed.",
+                    gone.upstream.as_deref().unwrap_or(b),
+                    work::GONE
+                ));
+            }
             let has_upstream = branches
                 .iter()
                 .any(|x| !x.remote && &x.name == b && x.upstream.is_some());

@@ -167,6 +167,35 @@ impl Workspace {
                     self.branch_popup.prompt = Some(Prompt::ForceDelete(name.clone()));
                     return None;
                 }
+                // The upstream was rewritten or deleted on the remote
+                // (#164): ask how to go on, rather than undo their change.
+                let push = matches!(
+                    &outcome.action,
+                    Git::Sync { .. } | Git::Resume { push: true, .. }
+                );
+                let asks =
+                    e.contains(crate::git::work::REWRITTEN) || e.contains(crate::git::work::GONE);
+                if asks && e.starts_with("Committed, but") {
+                    self.commit.committed();
+                }
+                if e.contains(crate::git::work::REWRITTEN) {
+                    let why = e.trim_start_matches("Committed, but the sync stopped:\n");
+                    self.branch_popup.prompt = Some(Prompt::Rewritten {
+                        why: why.to_owned(),
+                        push,
+                    });
+                    return None;
+                }
+                if e.contains(crate::git::work::GONE)
+                    && let Some(branch) = self.git.branch()
+                {
+                    let why = e.trim_start_matches("Committed, but the sync stopped:\n");
+                    self.branch_popup.prompt = Some(Prompt::Gone {
+                        branch,
+                        why: why.to_owned(),
+                    });
+                    return None;
+                }
                 // Checking out would leave a detached HEAD's commits on no
                 // branch (#167): ask.
                 if let Git::Checkout(target) = &outcome.action

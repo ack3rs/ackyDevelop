@@ -42,6 +42,17 @@ pub enum Prompt {
         target: String,
         why: String,
     },
+    /// The upstream was force-pushed to drop commits we have (#164): how
+    /// to go on with the Update, or Sync when `push`.
+    Rewritten {
+        why: String,
+        push: bool,
+    },
+    /// `branch`'s upstream was deleted on the remote (#164).
+    Gone {
+        branch: String,
+        why: String,
+    },
 }
 
 /// What the popup asks the app to do.
@@ -1316,6 +1327,67 @@ fn prompt(ctx: &egui::Context, p: &mut BranchPopup) -> Option<Pick> {
                             name: String::new(),
                             checkout: true,
                         });
+                        done = true;
+                    }
+                    if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
+                        done = true;
+                    }
+                });
+            }
+            Prompt::Rewritten { why, push } => {
+                dialog::header(
+                    ui,
+                    dialog::icon::BRANCH,
+                    Tone::Danger,
+                    "Someone rewrote the remote branch",
+                );
+                dialog::text(
+                    ui,
+                    format!(
+                        "{why}\n\nRebase puts your own commits on top of theirs and leaves those out. Merge keeps them{}.",
+                        if *push { ", and pushes them back" } else { "" }
+                    ),
+                );
+                dialog::footer(ui, |ui| {
+                    if dialog::button(ui, "Rebase Mine onto Theirs", Button::Main, true).clicked() {
+                        pick = Some(Pick::Run(Action::Resume {
+                            rebase: true,
+                            push: *push,
+                        }));
+                        done = true;
+                    }
+                    if dialog::button(ui, "Merge Anyway", Button::Danger, true).clicked() {
+                        pick = Some(Pick::Run(Action::Resume {
+                            rebase: false,
+                            push: *push,
+                        }));
+                        done = true;
+                    }
+                    if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
+                        done = true;
+                    }
+                });
+            }
+            Prompt::Gone { branch, why } => {
+                dialog::header(
+                    ui,
+                    dialog::icon::BRANCH,
+                    Tone::Ask,
+                    format!("{branch} was deleted on the remote"),
+                );
+                dialog::text(
+                    ui,
+                    format!(
+                        "{why}\n\nIf it was merged, check out another branch and delete this one. Or push it again, as a new branch there."
+                    ),
+                );
+                dialog::footer(ui, |ui| {
+                    if dialog::button(ui, "Push as a New Branch", Button::Main, true).clicked() {
+                        pick = Some(Pick::Run(Action::PushWith {
+                            branch: branch.clone(),
+                            force_with_lease: false,
+                            set_upstream: true,
+                        }));
                         done = true;
                     }
                     if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {

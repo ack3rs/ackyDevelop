@@ -2448,3 +2448,41 @@ fn an_update_clash_offers_to_drop_the_saved_copy() {
         h.ws().git.busy().is_none() && h.git_out(&["stash", "list"]).is_empty()
     });
 }
+
+/// #164: Sync after someone force-pushed a commit out asks, and Rebase
+/// Mine onto Theirs pushes without bringing it back.
+#[test]
+fn sync_asks_when_the_remote_was_rewritten() {
+    let (mut h, remote, clone, _other) = commit_project("rewritten");
+    let g = |dir: &std::path::Path, args: &[&str]| crate::git::tests::git_isolated(dir, args);
+    let dir = h.dir.clone();
+    fs::write(clone.join("secret.txt"), "x\n").unwrap();
+    g(&clone, &["add", "."]);
+    g(&clone, &["commit", "-qm", "oops"]);
+    g(&clone, &["push", "-q"]);
+    g(&dir, &["pull", "-q", "--no-rebase"]);
+    g(&clone, &["reset", "-q", "--hard", "HEAD~1"]);
+    g(&clone, &["commit", "-q", "--allow-empty", "-m", "fixed"]);
+    g(&clone, &["push", "-q", "--force"]);
+    g(&dir, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+    h.ws().git.load_status();
+    h.until("the changes", |h| h.ws().git.changes().is_some());
+    h.menu(Cmd::Sync);
+    h.until("the question", |h| h.has_button("Rebase Mine onto Theirs"));
+    h.click("Rebase Mine onto Theirs");
+    h.until("synced", |h| {
+        h.ws().git.busy().is_none() && h.ws().branch_popup.prompt.is_none()
+    });
+    h.settle();
+    let log = |h: &mut Harness| {
+        h.git_out(&[
+            "--git-dir",
+            remote.path().to_str().unwrap(),
+            "log",
+            "--format=%s",
+            "main",
+        ])
+    };
+    h.until("pushed", |h| log(h).contains("mine"));
+    assert!(!log(&mut h).contains("oops"));
+}

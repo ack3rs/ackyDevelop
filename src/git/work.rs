@@ -387,6 +387,15 @@ pub(super) fn conflicts(top: &Path) -> Vec<String> {
 /// and also after Abort or Continue if it stops on conflicts. Untracked
 /// files are left where they are.
 pub fn update(top: &Path, rebase: bool) -> Result<String, String> {
+    if let Ok(branch) = git(top, &["symbolic-ref", "--short", "-q", "HEAD"]).map(text) {
+        check_upstream(top, &branch)?;
+    }
+    update_anyway(top, rebase)
+}
+
+/// Update Project without looking at the upstream first: after it was
+/// found rewritten and the user chose how to go on (#164).
+pub fn update_anyway(top: &Path, rebase: bool) -> Result<String, String> {
     let before = stash_top(top);
     let pulled = git(
         top,
@@ -427,6 +436,68 @@ pub fn update(top: &Path, rebase: bool) -> Result<String, String> {
     }
 }
 
+/// What a Sync or update stopped for says: the upstream was rewritten
+/// (force-pushed) or deleted on the remote (#164).
+pub const REWRITTEN: &str = "was rewritten on the remote (force-pushed)";
+pub const GONE: &str = "no longer exists on the remote";
+
+/// Fetch `branch`'s upstream and stop before anything is merged or pushed
+/// if, since we last fetched, it was deleted on the remote (a merged pull
+/// request), or force-pushed to drop commits we still have (#164): a
+/// plain pull would merge them back and the push would undo their fix.
+fn check_upstream(top: &Path, branch: &str) -> Result<(), String> {
+    let merge = git(top, &["config", &format!("branch.{branch}.merge")]).map(text);
+    let Some(merge) = merge.ok().filter(|m| !m.is_empty()) else {
+        return Ok(()); // never pushed: nothing to compare with
+    };
+    let remote = remote_of(top, branch);
+    if remote == "." {
+        return Ok(()); // a local branch upstream
+    }
+    let upstream = format!("{branch}@{{upstream}}");
+    let tip = |top: &Path| {
+        git(
+            top,
+            &[
+                "rev-parse",
+                "-q",
+                "--verify",
+                &format!("{upstream}^{{commit}}"),
+            ],
+        )
+        .map(text)
+        .ok()
+    };
+    let old = tip(top);
+    git(top, &["fetch", "--prune", "--end-of-options", &remote])?;
+    let shown = format!(
+        "{remote}/{}",
+        merge.strip_prefix("refs/heads/").unwrap_or(&merge)
+    );
+    let Some(new) = tip(top) else {
+        return Err(format!(
+            "{shown} {GONE}: it was deleted there (a merged pull request?). Nothing was pulled or pushed."
+        ));
+    };
+    let Some(old) = old.filter(|o| *o != new) else {
+        return Ok(());
+    };
+    let is_ancestor = |a: &str, b: &str| git(top, &["merge-base", "--is-ancestor", a, b]).is_ok();
+    if is_ancestor(&old, &new) || !is_ancestor(&old, "HEAD") {
+        return Ok(());
+    }
+    let dropped = git(top, &["log", "--format=%h %s", &format!("{new}..{old}")])
+        .map(text)
+        .unwrap_or_default();
+    if dropped.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{shown} {REWRITTEN}. These commits were taken out there, and merging would bring them back:\n{}",
+        dropped.lines().take(8).collect::<Vec<_>>().join("\n")
+    ))
+}
+
 /// What an update says when it kept a copy of the uncommitted changes in
 /// the stash, before the copy's hash in brackets (#163).
 pub const AUTOSTASH_KEPT: &str = "A copy of them is kept in the stash";
@@ -436,9 +507,18 @@ pub const AUTOSTASH_KEPT: &str = "A copy of them is kept in the stash";
 /// bring in: it's pushed and its upstream set. Commits made before this
 /// are safe whatever happens; a stop says what's left to do.
 pub fn sync(top: &Path, branch: &str, rebase: bool) -> Result<String, String> {
+    // Before anything: a deleted or rewritten upstream stops it (#164),
+    // rather than being pushed back.
+    check_upstream(top, branch)?;
+    sync_anyway(top, branch, rebase)
+}
+
+/// Sync without looking at the upstream first (#164): the user chose to
+/// rebase onto or merge a rewritten one.
+pub fn sync_anyway(top: &Path, branch: &str, rebase: bool) -> Result<String, String> {
     let upstream = has_upstream(top, branch);
     let updated = if upstream {
-        update(top, rebase).map_err(|e| {
+        update_anyway(top, rebase).map_err(|e| {
             if conflicts(top).is_empty() {
                 format!("Couldn't update from the remote, so nothing was pushed.\n{e}")
             } else {
@@ -1097,5 +1177,69 @@ mod tests {
             "{err}"
         );
         assert!(!err.contains("stash@{"), "{err}");
+    }
+
+    /// #164 (g06): someone force-pushed to take a commit out. Sync stops
+    /// and names it, instead of merging it back and pushing it; rebasing
+    /// leaves it out.
+    #[test]
+    fn sync_stops_when_the_upstream_was_rewritten() {
+        let (_d, top, remote, clone, _o) = with_remote("acky-rewritten-");
+        fs::write(clone.join("secret.txt"), "hunter2\n").unwrap();
+        git_isolated(&clone, &["add", "."]);
+        git_isolated(&clone, &["commit", "-qm", "oops: committed a secret"]);
+        git_isolated(&clone, &["push", "-q"]);
+        git_isolated(&top, &["pull", "-q", "--no-rebase"]);
+        // They take it out and force-push; I commit on top of the old.
+        git_isolated(&clone, &["reset", "-q", "--hard", "HEAD~1"]);
+        fs::write(clone.join("fixed.txt"), "fixed\n").unwrap();
+        git_isolated(&clone, &["add", "."]);
+        git_isolated(&clone, &["commit", "-qm", "the fix"]);
+        git_isolated(&clone, &["push", "-q", "--force"]);
+        fs::write(top.join("mine.txt"), "mine\n").unwrap();
+        git_isolated(&top, &["add", "."]);
+        git_isolated(&top, &["commit", "-qm", "mine"]);
+        let err = sync(&top, "main", false).unwrap_err();
+        assert!(err.contains(REWRITTEN), "{err}");
+        assert!(err.contains("oops: committed a secret"), "{err}");
+        let on_remote = |top: &Path| {
+            show(
+                top,
+                &[
+                    "--git-dir",
+                    remote.path().to_str().unwrap(),
+                    "log",
+                    "--format=%s",
+                    "main",
+                ],
+            )
+        };
+        assert!(!on_remote(&top).contains("mine"), "nothing pushed");
+        sync_anyway(&top, "main", true).unwrap();
+        let log = on_remote(&top);
+        assert!(log.contains("mine") && log.contains("the fix"), "{log}");
+        assert!(!log.contains("oops"), "left out: {log}");
+    }
+
+    /// #164 (g07): the branch was deleted on the remote (a merged pull
+    /// request). Sync says so instead of pushing it back.
+    #[test]
+    fn sync_stops_when_the_upstream_was_deleted() {
+        let (_d, top, remote, clone, _o) = with_remote("acky-gone-");
+        git_isolated(&top, &["switch", "-q", "-c", "feature"]);
+        fs::write(top.join("f.txt"), "f\n").unwrap();
+        git_isolated(&top, &["add", "."]);
+        git_isolated(&top, &["commit", "-qm", "feature"]);
+        git_isolated(&top, &["push", "-q", "-u", "origin", "feature"]);
+        git_isolated(&clone, &["push", "-q", "origin", "--delete", "feature"]);
+        let err = sync(&top, "feature", false).unwrap_err();
+        assert!(err.contains(GONE), "{err}");
+        let branches = show(
+            &top,
+            &["--git-dir", remote.path().to_str().unwrap(), "branch"],
+        );
+        assert!(!branches.contains("feature"), "not pushed back: {branches}");
+        // Update says the same.
+        assert!(update(&top, false).unwrap_err().contains(GONE));
     }
 }
