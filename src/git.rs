@@ -241,8 +241,9 @@ struct State {
     bases: HashMap<PathBuf, Base>,
     /// Bumped when HEAD or any base changes.
     version: u64,
-    /// Branches, once listed (after the first `load_branches`).
-    branches: Option<Vec<Branch>>,
+    /// Branches, once listed (after the first `load_branches`). Shared,
+    /// not copied, with the popup every frame (#171).
+    branches: Option<Arc<Vec<Branch>>>,
     /// Local branches checked out recently, newest first (from the reflog).
     recent: Vec<String>,
     /// The action running now, and since when.
@@ -1062,7 +1063,7 @@ impl Repo {
                                 {
                                     s.branches_error =
                                         branches.as_ref().err().cloned().map(with_hint);
-                                    s.branches = Some(branches.unwrap_or_default());
+                                    s.branches = Some(Arc::new(branches.unwrap_or_default()));
                                     s.recent = recent;
                                 }
                             }
@@ -1076,7 +1077,7 @@ impl Repo {
                             && s.finished == began
                         {
                             s.branches_error = branches.as_ref().err().cloned().map(with_hint);
-                            s.branches = Some(branches.unwrap_or_default());
+                            s.branches = Some(Arc::new(branches.unwrap_or_default()));
                             s.recent = recent;
                             s.version += 1;
                         }
@@ -1190,7 +1191,7 @@ impl Repo {
                     s.branch = branch;
                     s.detached = detached;
                     s.branches_error = branches.as_ref().err().cloned().map(with_hint);
-                    s.branches = Some(branches.unwrap_or_default());
+                    s.branches = Some(Arc::new(branches.unwrap_or_default()));
                     s.status_error = status_error;
                     s.recent = recent;
                     s.busy = None;
@@ -1275,7 +1276,7 @@ impl Repo {
     }
 
     /// The branches, once listed.
-    pub fn branches(&self) -> Option<Vec<Branch>> {
+    pub fn branches(&self) -> Option<Arc<Vec<Branch>>> {
         self.state.lock().ok().and_then(|s| s.branches.clone())
     }
 
@@ -1519,8 +1520,8 @@ pub mod tests {
         repo.load_branches();
         until(|| (repo.version() != before).then_some(()));
         until(|| repo.branches())
-            .into_iter()
-            .map(|b| (b.name, b.current, b.ahead, b.behind))
+            .iter()
+            .map(|b| (b.name.clone(), b.current, b.ahead, b.behind))
             .collect()
     }
 
@@ -1958,10 +1959,11 @@ pub mod tests {
             names(&repo);
             repo.branches()
                 .unwrap()
-                .into_iter()
+                .iter()
                 .find(|b| b.name == "main" && !b.remote)
                 .unwrap()
                 .upstream
+                .clone()
         };
         assert_eq!(up().as_deref(), Some("origin/main"));
         act(&repo, Action::Checkout("origin/main".into())).unwrap();

@@ -17,7 +17,8 @@ impl Workspace {
         match branches::show(
             ctx,
             &mut self.branch_popup,
-            list.as_deref(),
+            list.as_ref().map(|l| l.as_slice()),
+            self.git.version(),
             &recent,
             busy.as_ref(),
         ) {

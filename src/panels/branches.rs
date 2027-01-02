@@ -90,6 +90,19 @@ pub struct BranchPopup {
     root: Option<PathBuf>,
     /// Why git couldn't list the branches, if it couldn't (#161).
     pub error: Option<String>,
+    /// The rows as last built, and what they were built from (#171):
+    /// thousands of branches aren't sorted into folders every frame.
+    rows_cache: Option<(RowsKey, std::sync::Arc<Vec<Row>>)>,
+}
+
+/// What the rows depend on.
+#[derive(PartialEq)]
+struct RowsKey {
+    version: u64,
+    query: String,
+    collapsed: BTreeSet<String>,
+    favourites: BTreeSet<String>,
+    recent: Vec<String>,
 }
 
 /// One row of the list.
@@ -506,10 +519,12 @@ fn row_height(row: &Row) -> f32 {
 }
 
 /// Draw the popup and any prompt. Returns what to do.
+/// `version` changes whenever the branch list does.
 pub fn show(
     ctx: &egui::Context,
     p: &mut BranchPopup,
     branches: Option<&[Branch]>,
+    version: u64,
     recent: &[String],
     busy: Option<&Action>,
 ) -> Option<Pick> {
@@ -521,7 +536,28 @@ pub fn show(
     let empty = Vec::new();
     let list = branches.unwrap_or(&empty);
     let current = list.iter().find(|b| b.current).map(|b| b.name.clone());
-    let rows = p.rows(list, recent);
+    let fresh = p.rows_cache.as_ref().is_some_and(|(k, _)| {
+        k.version == version
+            && k.query == p.query
+            && k.collapsed == p.collapsed
+            && k.favourites == p.favourites
+            && k.recent == recent
+    });
+    if !fresh {
+        let key = RowsKey {
+            version,
+            query: p.query.clone(),
+            collapsed: p.collapsed.clone(),
+            favourites: p.favourites.clone(),
+            recent: recent.to_vec(),
+        };
+        p.rows_cache = Some((key, std::sync::Arc::new(p.rows(list, recent))));
+    }
+    let rows = p
+        .rows_cache
+        .as_ref()
+        .map(|(_, r)| r.clone())
+        .unwrap_or_default();
     let selectable: Vec<usize> = rows
         .iter()
         .enumerate()
@@ -728,7 +764,27 @@ pub fn show(
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         let mut index = 0;
-                        for row in &rows {
+                        // Rows out of sight are only space (#171): with
+                        // thousands of branches, drawing them all took 11 ms
+                        // a frame. Heights are exact, so the scrollbar is too.
+                        let clip = ui.clip_rect().expand(ROW_HEIGHT * 4.0);
+                        let gap = ui.spacing().item_spacing.y;
+                        let mut skipped = 0.0;
+                        for row in rows.iter() {
+                            if let Row::Action { .. } | Row::Branch { .. } = row {
+                                let top = ui.cursor().top() + skipped;
+                                let h = row_height(row);
+                                let keep = index == p.selected && (up || down);
+                                if !keep && (top > clip.bottom() || top + h < clip.top()) {
+                                    skipped += h + gap;
+                                    index += 1;
+                                    continue;
+                                }
+                            }
+                            if skipped > 0.0 {
+                                ui.add_space(skipped);
+                                skipped = 0.0;
+                            }
                             if let Row::Header(text) = row {
                                 let colour = match *text {
                                     "Local" => c.green,
@@ -791,6 +847,9 @@ pub fn show(
                             {
                                 submenu_row = Some(r.response.rect);
                             }
+                        }
+                        if skipped > 0.0 {
+                            ui.add_space(skipped);
                         }
                         if index == 0 && branches.is_some() {
                             ui.label(widgets::dim("Nothing matches"));

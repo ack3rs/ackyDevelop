@@ -194,3 +194,47 @@ fn popup_frame_time_with_thousands_of_branches() {
         "frame with 6000 branches: idle {idle:?}, typing in the search {typing:?}, popup closed {closed:?}"
     );
 }
+
+/// #171: rows out of sight aren't drawn, but the arrows still reach
+/// them: ↑ from the top wraps to the last branch, which scrolls into view.
+#[test]
+fn long_lists_draw_what_is_in_view_and_the_arrows_reach_the_rest() {
+    let mut h = branch_project("br-171");
+    let dir = h.dir.clone();
+    let head = String::from_utf8(
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let refs: String = (0..400)
+        .map(|i| format!("{} refs/remotes/origin/many-{i:03}\n", head.trim()))
+        .collect();
+    fs::write(dir.join(".git/packed-refs"), refs).unwrap();
+    h.app.handle(&h.ctx.clone(), Action::Branches(None));
+    h.until("the list", |h| {
+        h.ws().git.branches().is_some_and(|b| b.len() > 400)
+    });
+    h.settle();
+    let drawn = |h: &Harness, name: &str| {
+        h.nodes.iter().any(|(_, n)| {
+            n.role() == accesskit::Role::Button && n.label().is_some_and(|l| l.ends_with(name))
+        })
+    };
+    assert!(!drawn(&h, "many-399"), "not drawn while out of sight");
+    // ↑ past the first row wraps to the last, far out of sight.
+    let mut reached = false;
+    for _ in 0..30 {
+        h.key_with(Key::ArrowUp, Modifiers::NONE);
+        h.settle();
+        if drawn(&h, "many-399") {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "scrolled to and drawn");
+}
