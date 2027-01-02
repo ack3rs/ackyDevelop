@@ -266,7 +266,7 @@ impl Workspace {
             .find_plugin(settings, id)
             .ok_or("That plugin no longer exists")?;
         self.availability(&plugin, id.project, settings)?;
-        self.start(ctx, settings, &plugin, doc)
+        self.start(ctx, settings, &plugin, id.project, doc)
     }
 
     fn start(
@@ -274,12 +274,30 @@ impl Workspace {
         ctx: &egui::Context,
         settings: &Settings,
         plugin: &Plugin,
+        project: bool,
         doc_id: u64,
     ) -> Result<(), String> {
         if self.plugins.run.is_some() {
             return Err("Another plugin is running".into());
         }
         let root = self.project.path.clone();
+        // The file and its scripts are looked at every 2 s: a pull in
+        // between could change a script since. Read them once more (#102).
+        if project {
+            let (list, text, error) = plugins::load_project(&root);
+            let scripts = plugins::script_hashes(&root, &list);
+            if text != self.plugins.text || scripts != self.plugins.scripts {
+                self.plugins.project = list.clone();
+                self.plugins.saved = list;
+                self.plugins.text = text;
+                self.plugins.error = error;
+                self.plugins.scripts = scripts;
+                self.plugins.notified = false;
+            }
+            if !self.plugins_approved(settings) {
+                return Err("Not approved yet: review it in the Plugin Editor".into());
+            }
+        }
         let doc = self.editor.doc_mut(doc_id).ok_or("That file isn't open")?;
         let line = doc.cursor.0;
         let (apply, env, stdin) = match plugin.mode {
@@ -370,7 +388,7 @@ impl Workspace {
         if self.plugins.run.is_none()
             && let Some((id, doc)) = self.plugins.queue.pop_front()
             && let Some(plugin) = self.find_plugin(settings, &id)
-            && let Err(e) = self.start(ctx, settings, &plugin, doc)
+            && let Err(e) = self.start(ctx, settings, &plugin, id.project, doc)
         {
             self.notices
                 .error_as(Kind::Plugin, format!("{} didn't run", id.name), e);
