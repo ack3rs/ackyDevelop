@@ -435,8 +435,13 @@ status, diff, log, blame, cat-file…) are locked down (#38): `lock_down` sets,
 through `GIT_CONFIG_COUNT`, `core.fsmonitor=false`, `core.hooksPath=/dev/null`,
 no external diff or signature checks, and makes every filter and diff driver the
 repository's own config defines do nothing (found with `git config --show-scope`;
-yours, such as git-lfs, are left). gh, which runs git, gets the same. Actions you
-ask for are not locked down. A new automatic git call must be one `only_looks`
+yours, such as git-lfs, are left). Git's own look-only calls also empty the
+network and signing programs (`core.sshCommand`, `core.gitProxy`,
+`credential.helper`, `core.askPass`, `gpg.program`, #102), and `remote show`
+counts as looking only with `-n`. gh, which runs git, gets the rest but keeps
+your network programs, since `gh pr checkout` fetches. gh runs in its own
+process group: a timeout stops everything it started, and output past 8 MiB
+stops it as a failure. Actions you ask for are not locked down. A new automatic git call must be one `only_looks`
 knows. It finds the top folder (`rev-parse --show-toplevel`; when that
 fails but a `.git` exists up the tree, the repository is `damaged`, with
 git's message, #161), and on `refresh` (the 2-second disk check and window
@@ -1333,8 +1338,10 @@ files with a script extension, and the file a runner reads: Makefile,
 justfile, package.json, Taskfile), and `settings.approved_plugin_scripts`
 keeps a SHA-256 of each. They're hashed again on the 2-second check of the
 plugin file; any difference unapproves, and the notice and banner say
-which file changed. An approval from before #49 recorded none, so plugins
-that run a project script ask once more.
+which file changed. A project plugin reads the file and its scripts once
+more as it starts (#102), so one changed between two checks (a pull just
+before Run) doesn't run unapproved. An approval from before #49 recorded none,
+so plugins that run a project script ask once more.
 `panels/plugin_settings.rs` draws Settings › Plugins (cards, a shortcut
 recorder, shortcut-clash warnings, the approval banner); the ⋮ menu is in
 `title_bar.rs`; palette rows are `Item::Plugin`.

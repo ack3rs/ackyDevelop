@@ -23,6 +23,10 @@ These are defence-in-depth fixes from the 2026-12-29 code review. None of them c
 1. **Per-issue fixes in place (picked):** each fix goes where the issue points, reusing the process-group pattern in `src/git.rs` and `src/gomod/check.rs`.
 2. **One shared "run a child with limits" helper:** this would bring gh, plugins and git onto one runner. It means more churn and a larger review, for callers that differ in how they read and time out. Not needed for this issue.
 
+## Builder's call, made while building
+
+An empty `core.sshCommand` makes git run `''` and fail: it doesn't fall back to ssh. gh shares `lock_down`, and `gh pr checkout` and `gh pr merge --delete-branch` fetch. So the five keys go in a separate `NO_NETWORK` list, set only for git's own calls that only look. gh keeps your network programs.
+
 ## Left to the builder
 
 - The wording of the gh over-limit error.
