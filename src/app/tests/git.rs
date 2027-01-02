@@ -2419,3 +2419,32 @@ fn a_detached_heads_commits_are_not_left_silently() {
         Some(crate::panels::branches::Prompt::NewBranch { .. })
     ));
 }
+
+/// #163: when an update can't put the uncommitted changes back cleanly,
+/// the Commit tool shows the conflict, and once it's resolved offers to
+/// drop the copy left in the stash.
+#[test]
+fn an_update_clash_offers_to_drop_the_saved_copy() {
+    let (mut h, _remote, clone, _other) = commit_project("clash");
+    let g = |dir: &std::path::Path, args: &[&str]| crate::git::tests::git_isolated(dir, args);
+    fs::write(clone.join("a.txt"), "theirs\n").unwrap();
+    g(&clone, &["commit", "-qam", "Theirs"]);
+    g(&clone, &["push", "-q"]);
+    let dir = h.dir.clone();
+    fs::write(dir.join("a.txt"), "mine\n").unwrap();
+    h.menu(Cmd::UpdateProject);
+    let said = h.wait_notice();
+    assert!(said.body.contains("clashed"), "{said:?}");
+    h.settle();
+    assert_eq!(h.ws().layout.side, Some(SideTool::Commit));
+    assert!(h.ws().commit.saved_copy.is_some());
+    // Resolved as the resolver does: written and added.
+    fs::write(dir.join("a.txt"), "both\n").unwrap();
+    g(&dir, &["add", "a.txt"]);
+    h.ws().git.load_status();
+    h.until("the offer", |h| h.has_button("Drop the Copy"));
+    h.click("Drop the Copy");
+    h.until("dropped", |h| {
+        h.ws().git.busy().is_none() && h.git_out(&["stash", "list"]).is_empty()
+    });
+}

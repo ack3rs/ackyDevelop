@@ -79,6 +79,9 @@ pub struct CommitPanel {
     last_message: Option<Load<String>>,
     /// The Push dialog, when open.
     pub push: Option<PushDialog>,
+    /// A stash holding a copy of uncommitted changes an update couldn't
+    /// put back cleanly (#163): offered for dropping once resolved.
+    pub saved_copy: Option<String>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -264,6 +267,30 @@ pub fn show(
                     }
                     if ui.add_enabled(!busy, egui::Button::new("Abort")).clicked() {
                         action = Some(CommitAction::Abort);
+                    }
+                });
+            });
+    }
+
+    // An update's copy of the uncommitted changes, once they're resolved.
+    if let Some(hash) = p.saved_copy.clone()
+        && !changes.iter().any(|c| c.status == Status::Conflicted)
+    {
+        egui::Frame::new()
+            .fill(c.accent.gamma_multiply(0.12))
+            .corner_radius(4)
+            .inner_margin(6)
+            .show(ui, |ui| {
+                ui.label(widgets::dim(
+                    "Resolved. The copy of your changes saved before the update is still in the stash.",
+                ));
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!busy, egui::Button::new("Drop the Copy")).clicked() {
+                        action = Some(CommitAction::Stash(Action::StashDrop { hash }));
+                        p.saved_copy = None;
+                    }
+                    if ui.button("Keep It").clicked() {
+                        p.saved_copy = None;
                     }
                 });
             });

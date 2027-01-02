@@ -56,12 +56,16 @@ impl Workspace {
             self.git_tool.refresh_worktrees();
             self.git.load_branches();
         }
-        // Stopped with conflicts (a merge, rebase or update): show them.
-        let stash_conflicts = matches!(outcome.action, Git::StashApply { .. })
-            && self.git.changes().is_some_and(|changes| {
-                let mut changes = changes.iter();
-                changes.any(|c| c.status == crate::git::work::Status::Conflicted)
-            });
+        // Stopped with conflicts (a merge, rebase or update): show them,
+        // also when only putting the uncommitted changes back clashed
+        // after an update (#163), which isn't a merge.
+        let stash_conflicts = matches!(
+            outcome.action,
+            Git::StashApply { .. } | Git::Update { .. } | Git::Sync { .. } | Git::Pull(_)
+        ) && self.git.changes().is_some_and(|changes| {
+            let mut changes = changes.iter();
+            changes.any(|c| c.status == crate::git::work::Status::Conflicted)
+        });
         if self.git.operation().is_some() || stash_conflicts {
             self.layout.side = Some(SideTool::Commit);
             self.commit.tab = crate::panels::commit::Tab::Commit;
@@ -145,6 +149,14 @@ impl Workspace {
                 self.notices.log_only(Kind::Git, done, body);
             }
             Err(e) => {
+                // A copy of the uncommitted changes stayed in the stash:
+                // offer to drop it once they're resolved (#163).
+                if let Some(rest) = e.split(crate::git::work::AUTOSTASH_KEPT).nth(1)
+                    && let Some(hash) = rest.trim_start().strip_prefix('(')
+                    && let Some((hash, _)) = hash.split_once(')')
+                {
+                    self.commit.saved_copy = Some(hash.to_owned());
+                }
                 if let Git::Delete { name, force: false } = &outcome.action
                     && e.contains("not fully merged")
                 {

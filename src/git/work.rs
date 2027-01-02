@@ -382,65 +382,41 @@ pub(super) fn conflicts(top: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Update Project: stash, pull (rebase or merge), restore.
+/// Update Project: pull (rebase or merge) with git's own autostash (#163):
+/// uncommitted changes are put aside and come back when the pull ends,
+/// and also after Abort or Continue if it stops on conflicts. Untracked
+/// files are left where they are.
 pub fn update(top: &Path, rebase: bool) -> Result<String, String> {
-    let dirty = !git(top, &["status", "--porcelain"]).map(text)?.is_empty();
     let before = stash_top(top);
-    if dirty {
-        git(
-            top,
-            &[
-                "stash",
-                "push",
-                "--include-untracked",
-                "-m",
-                "ackyDevelop: Update Project",
-            ],
-        )?;
-    }
-    let stashed = dirty && stash_top(top) != before;
     let pulled = git(
         top,
         &[
             "pull",
             if rebase { "--rebase" } else { "--no-rebase" },
+            "--autostash",
             "--no-edit",
         ],
     );
-    let saved = if stashed {
-        " Your local changes are saved in the stash (stash@{0}); restore them from Stash in the Commit tool once this is sorted out."
-    } else {
-        ""
-    };
+    let files = conflicts(top);
     match pulled {
-        Err(e) => {
-            let files = conflicts(top);
-            if files.is_empty() {
-                // Nothing changed (no upstream, offline…): put the changes back.
-                if stashed {
-                    let _ = git(top, &["stash", "pop", "--index"]);
-                }
-                Err(e)
-            } else {
-                Err(format!(
-                    "The update stopped with conflicts in {}. In the Commit tool, choose Resolve… for each file under Merge Conflicts, then Continue {}, or Abort to go back.{saved}\n{e}",
-                    files.join(", "),
-                    if rebase { "rebase" } else { "merge" }
-                ))
-            }
+        Err(e) if files.is_empty() => Err(e),
+        Err(e) => Err(format!(
+            "The update stopped with conflicts in {}. In the Commit tool, choose Resolve… for each file under Merge Conflicts, then Continue {op}, or Abort to go back. Either way your uncommitted changes come back afterwards.\n{e}",
+            files.join(", "),
+            op = if rebase { "rebase" } else { "merge" }
+        )),
+        // It pulled, but putting the changes back clashed with what came
+        // in: git leaves conflict markers, and a copy in the stash.
+        Ok(_) if !files.is_empty() => {
+            let kept = stash_top(top).filter(|s| Some(s) != before.as_ref());
+            Err(format!(
+                "Updated, but your uncommitted changes clashed with what came in, in {}. Resolve them under Merge Conflicts in the Commit tool.{}",
+                files.join(", "),
+                kept.map(|h| format!(" {AUTOSTASH_KEPT} ({h}): drop it once they're resolved."))
+                    .unwrap_or_default()
+            ))
         }
         Ok(out) => {
-            if stashed && let Err(e) = git(top, &["stash", "pop", "--index"]) {
-                let files = conflicts(top);
-                return Err(format!(
-                    "Updated, but your local changes conflicted when restored{}. They're still in the stash (stash@{{0}}).\n{e}",
-                    if files.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" in {}", files.join(", "))
-                    }
-                ));
-            }
             let out = text(out);
             Ok(if out.is_empty() {
                 "Already up to date.".to_owned()
@@ -450,6 +426,10 @@ pub fn update(top: &Path, rebase: bool) -> Result<String, String> {
         }
     }
 }
+
+/// What an update says when it kept a copy of the uncommitted changes in
+/// the stash, before the copy's hash in brackets (#163).
+pub const AUTOSTASH_KEPT: &str = "A copy of them is kept in the stash";
 
 /// Sync (#144): bring in the remote's commits with Update Project (stash,
 /// pull, restore), then push. A branch with no upstream has nothing to
@@ -884,8 +864,10 @@ mod tests {
         for words in ["Merge Conflicts", "Resolve…", "Continue merge", "Abort"] {
             assert!(err.contains(words), "{words}: {err}");
         }
-        assert!(err.contains("stash@{0}"), "{err}");
-        assert_eq!(show(&top, &["stash", "list"]).lines().count(), 1);
+        assert!(err.contains("your uncommitted changes come back"), "{err}");
+        // Git keeps them (MERGE_AUTOSTASH), not the stash list.
+        assert_eq!(show(&top, &["stash", "list"]), "");
+        assert!(top.join("notes.txt").exists(), "untracked files stay");
     }
 
     /// The clone pushes a commit (touching `file`), then `top` commits its
@@ -1052,5 +1034,68 @@ mod tests {
         assert!(!rejected_as_behind(
             "!\trefs/heads/main:refs/heads/main\t[rejected] (stale info)"
         ));
+    }
+
+    /// #163 (g04): an update stopped on conflicts gives the uncommitted
+    /// changes back after Abort, and after Continue, for merge and rebase.
+    #[test]
+    fn uncommitted_changes_come_back_after_abort_or_continue() {
+        for (rebase, finish) in [
+            (false, "abort"),
+            (true, "abort"),
+            (false, "continue"),
+            (true, "continue"),
+        ] {
+            let (_d, top, _r, clone, _o) = with_remote("acky-autostash-");
+            fs::write(top.join("wip.txt"), "tracked\n").unwrap();
+            git_isolated(&top, &["add", "wip.txt"]);
+            git_isolated(&top, &["commit", "-qm", "wip file"]);
+            git_isolated(&top, &["push", "-q"]);
+            git_isolated(&clone, &["pull", "-q"]);
+            fs::write(clone.join("main.go"), "package main // theirs\n").unwrap();
+            git_isolated(&clone, &["commit", "-qam", "Theirs"]);
+            git_isolated(&clone, &["push", "-q"]);
+            fs::write(top.join("main.go"), "package main // mine\n").unwrap();
+            git_isolated(&top, &["commit", "-qam", "Mine"]);
+            fs::write(top.join("wip.txt"), "uncommitted work\n").unwrap();
+            let err = update(&top, rebase).unwrap_err();
+            assert!(err.contains("conflicts in main.go"), "{err}");
+            let what = format!("rebase {rebase}, {finish}");
+            if finish == "abort" {
+                crate::git::conflict::abort(&top).unwrap();
+            } else {
+                crate::git::conflict::resolve(&top, &top.join("main.go"), "package main\n")
+                    .unwrap();
+                crate::git::conflict::continue_op(&top).unwrap();
+            }
+            assert_eq!(
+                fs::read_to_string(top.join("wip.txt")).unwrap(),
+                "uncommitted work\n",
+                "{what}"
+            );
+            assert_eq!(show(&top, &["stash", "list"]), "", "{what}");
+        }
+    }
+
+    /// #163 (g05): the pull works but putting the changes back clashes:
+    /// the files are named and the copy's hash given, for dropping later.
+    #[test]
+    fn a_clash_putting_changes_back_names_the_copy() {
+        let (_d, top, _r, clone, _o) = with_remote("acky-clash-");
+        fs::write(clone.join("main.go"), "package main // theirs\n").unwrap();
+        git_isolated(&clone, &["commit", "-qam", "Theirs"]);
+        git_isolated(&clone, &["push", "-q"]);
+        fs::write(top.join("main.go"), "package main // my edit\n").unwrap();
+        let err = update(&top, false).unwrap_err();
+        assert!(
+            err.contains("clashed with what came in, in main.go"),
+            "{err}"
+        );
+        let hash = show(&top, &["rev-parse", "refs/stash"]);
+        assert!(
+            err.contains(&format!("{AUTOSTASH_KEPT} ({})", hash.trim())),
+            "{err}"
+        );
+        assert!(!err.contains("stash@{"), "{err}");
     }
 }
