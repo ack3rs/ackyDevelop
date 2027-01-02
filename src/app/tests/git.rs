@@ -2384,3 +2384,38 @@ fn a_second_action_says_git_is_busy() {
     h.settle();
     assert_eq!(h.last_notice().unwrap().body, "Stopped");
 }
+
+/// #167: on a detached HEAD the Commit tool says commits aren't kept, and
+/// checking out asks before leaving them behind, offering a branch.
+#[test]
+fn a_detached_heads_commits_are_not_left_silently() {
+    let mut h = branch_project("detached");
+    let dir = h.dir.clone();
+    let g = |args: &[&str]| crate::git::tests::git_isolated(&dir, args);
+    g(&["switch", "-q", "--detach"]);
+    fs::write(dir.join("a.go"), "package a // detached\n").unwrap();
+    g(&["commit", "-qam", "lost?"]);
+    h.ws().last_disk_check = f64::NEG_INFINITY;
+    h.until("detached", |h| h.ws().git.detached());
+    h.menu(Cmd::ToggleCommit);
+    h.until("the warning", |h| {
+        h.has_text("Not on a branch: commits here aren't kept by any branch.")
+    });
+    h.ws()
+        .git
+        .run(crate::git::Action::Checkout("main".into()))
+        .unwrap();
+    h.until("the question", |h| h.has_button("Leave Them"));
+    assert!(
+        h.nodes
+            .iter()
+            .any(|(_, n)| n.label().or(n.value()).is_some_and(|l| l.contains("lost?"))),
+        "names the commit"
+    );
+    h.click("Create Branch…");
+    h.settle();
+    assert!(matches!(
+        h.ws().branch_popup.prompt,
+        Some(crate::panels::branches::Prompt::NewBranch { .. })
+    ));
+}

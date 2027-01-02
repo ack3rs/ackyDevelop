@@ -36,6 +36,12 @@ pub enum Prompt {
     Revision(String),
     /// Delete a branch git says isn't merged.
     ForceDelete(String),
+    /// Check out `target`, leaving a detached HEAD's commits (listed in
+    /// `why`) on no branch (#167).
+    LeaveCommits {
+        target: String,
+        why: String,
+    },
 }
 
 /// What the popup asks the app to do.
@@ -1197,6 +1203,8 @@ fn prompt(ctx: &egui::Context, p: &mut BranchPopup) -> Option<Pick> {
     let prompt = p.prompt.as_mut()?;
     let mut pick = None;
     let mut done = false;
+    // The prompt that follows this one, if any.
+    let mut next = None;
     let modal = dialog::show(ctx, "branch_prompt", 420.0, |ui| {
         let enter = ui.input(|i| i.key_pressed(Key::Enter));
         match prompt {
@@ -1284,6 +1292,37 @@ fn prompt(ctx: &egui::Context, p: &mut BranchPopup) -> Option<Pick> {
                     }
                 });
             }
+            Prompt::LeaveCommits { target, why } => {
+                dialog::header(
+                    ui,
+                    dialog::icon::DELETE,
+                    Tone::Danger,
+                    "Leave these commits behind?",
+                );
+                dialog::text(
+                    ui,
+                    format!(
+                        "{why}\n\nThey'd only be reachable from the reflog. A branch keeps them."
+                    ),
+                );
+                dialog::footer(ui, |ui| {
+                    if dialog::button(ui, "Leave Them", Button::Danger, true).clicked() {
+                        pick = Some(Pick::Run(Action::CheckoutLeaving(target.clone())));
+                        done = true;
+                    }
+                    if dialog::button(ui, "Create Branch…", Button::Main, true).clicked() {
+                        next = Some(Prompt::NewBranch {
+                            from: None,
+                            name: String::new(),
+                            checkout: true,
+                        });
+                        done = true;
+                    }
+                    if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
+                        done = true;
+                    }
+                });
+            }
             Prompt::ForceDelete(name) => {
                 dialog::header(
                     ui,
@@ -1314,7 +1353,7 @@ fn prompt(ctx: &egui::Context, p: &mut BranchPopup) -> Option<Pick> {
         done = true;
     }
     if done {
-        p.prompt = None;
+        p.prompt = next;
     }
     pick
 }

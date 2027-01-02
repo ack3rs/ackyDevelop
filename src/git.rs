@@ -64,8 +64,11 @@ pub struct Branch {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Check out a local branch, a remote one (as a new tracking branch),
-    /// or any revision (detached).
+    /// or any revision (detached). Refused when it would leave commits on
+    /// no branch behind (#167).
     Checkout(String),
+    /// Check out, leaving a detached HEAD's commits behind (#167).
+    CheckoutLeaving(String),
     /// Create `name` from `from` (or HEAD), checking it out if asked.
     NewBranch {
         name: String,
@@ -167,7 +170,9 @@ impl Action {
                 .to_owned()
         };
         match self {
-            Action::Checkout(b) => format!("Checking out {}", short(b)),
+            Action::Checkout(b) | Action::CheckoutLeaving(b) => {
+                format!("Checking out {}", short(b))
+            }
             Action::NewBranch { name, .. } => format!("Creating {name}"),
             Action::Rename { to, .. } => format!("Renaming to {to}"),
             Action::Delete { name, .. } => format!("Deleting {name}"),
@@ -221,6 +226,8 @@ struct State {
     branches_error: Option<String>,
     head: Option<String>,
     branch: Option<String>,
+    /// HEAD is a commit, not a branch (#167).
+    detached: bool,
     bases: HashMap<PathBuf, Base>,
     /// Bumped when HEAD or any base changes.
     version: u64,
@@ -450,6 +457,9 @@ fn command(dir: &Path) -> Command {
 fn text(bytes: Vec<u8>) -> String {
     String::from_utf8_lossy(&bytes).trim_end().to_owned()
 }
+
+/// What a checkout refused for leaving commits behind says (#167).
+pub const LEAVES_COMMITS: &str = "on no branch, and checking out would leave them behind";
 
 /// The local branch for remote branch `remote` (`origin/feat/x`,
 /// `my/fork/feat/x`): the name after its remote, the longest remote name
@@ -685,7 +695,33 @@ fn run(
     match action {
         // What's typed never reaches git as an option (#168): names and
         // revisions come after `--end-of-options`, and new names are checked.
-        Action::Checkout(target) => {
+        Action::Checkout(target) | Action::CheckoutLeaving(target) => {
+            // Commits made on a detached HEAD belong to no branch: leaving
+            // them is asked about first (#167).
+            if matches!(action, Action::Checkout(_)) && current.is_none() {
+                let orphans = git(
+                    top,
+                    &[
+                        "log",
+                        "--format=%h %s",
+                        "HEAD",
+                        "--not",
+                        "--branches",
+                        "--remotes",
+                        "--tags",
+                    ],
+                )
+                .map(text)
+                .unwrap_or_default();
+                if !orphans.is_empty() {
+                    let n = orphans.lines().count();
+                    return Err(format!(
+                        "{n} commit{} {LEAVES_COMMITS}:\n{}",
+                        if n == 1 { " is" } else { "s are" },
+                        orphans.lines().take(5).collect::<Vec<_>>().join("\n")
+                    ));
+                }
+            }
             let local = |name: &str| branches.iter().any(|b| !b.remote && b.name == name);
             // The popup names a remote branch in full, as a local branch
             // can be called `origin/main` too; a typed one by its short name.
@@ -905,11 +941,13 @@ impl Repo {
                     }
                     Job::Refresh => {
                         let head = git(&top, &["rev-parse", "HEAD"]).ok().map(text);
-                        let branch = git(&top, &["symbolic-ref", "--short", "-q", "HEAD"])
+                        let named = git(&top, &["symbolic-ref", "--short", "-q", "HEAD"])
                             .ok()
                             .map(text)
-                            .filter(|b| !b.is_empty())
-                            .or_else(|| head.as_ref().map(|h| h.chars().take(7).collect()));
+                            .filter(|b| !b.is_empty());
+                        let detached = named.is_none() && head.is_some();
+                        let branch =
+                            named.or_else(|| head.as_ref().map(|h| h.chars().take(7).collect()));
                         let Ok(mut s) = shared.lock() else { return };
                         if s.finished != began {
                             continue;
@@ -921,6 +959,7 @@ impl Repo {
                             }
                             s.head = head;
                             s.branch = branch;
+                            s.detached = detached;
                             s.version += 1;
                             let listed = s.branches.is_some();
                             drop(s);
@@ -1038,11 +1077,12 @@ impl Repo {
                 let stat = changes.as_deref().map(|c| work::diff_stat(&top, c));
                 // Afterwards: fresh HEAD, branch, list and bases.
                 let head = git(&top, &["rev-parse", "HEAD"]).ok().map(text);
-                let branch = git(&top, &["symbolic-ref", "--short", "-q", "HEAD"])
+                let named = git(&top, &["symbolic-ref", "--short", "-q", "HEAD"])
                     .ok()
                     .map(text)
-                    .filter(|b| !b.is_empty())
-                    .or_else(|| head.as_ref().map(|h| h.chars().take(7).collect()));
+                    .filter(|b| !b.is_empty());
+                let detached = named.is_none() && head.is_some();
+                let branch = named.or_else(|| head.as_ref().map(|h| h.chars().take(7).collect()));
                 let branches = load_branches(&top);
                 let recent = load_recent(&top, branches.as_deref().unwrap_or_default());
                 if let Ok(mut s) = shared.lock() {
@@ -1051,6 +1091,7 @@ impl Repo {
                     }
                     s.head = head;
                     s.branch = branch;
+                    s.detached = detached;
                     s.branches_error = branches.as_ref().err().cloned().map(with_hint);
                     s.branches = Some(branches.unwrap_or_default());
                     s.status_error = status_error;
@@ -1211,6 +1252,12 @@ impl Repo {
     /// A merge, rebase, cherry-pick or revert in progress.
     pub fn operation(&self) -> Option<conflict::Operation> {
         self.state.lock().ok().and_then(|s| s.operation)
+    }
+
+    /// HEAD is on a commit, not a branch: new commits belong to no
+    /// branch (#167).
+    pub fn detached(&self) -> bool {
+        self.state.lock().is_ok_and(|s| s.detached)
     }
 
     /// The operation in progress was left half-recorded (#166).
@@ -1831,5 +1878,28 @@ pub mod tests {
         act(&repo, Action::Checkout("main".into())).unwrap();
         git_isolated(&root, &["branch", "--track", "local-up", "main"]);
         act(&repo, Action::Pull("local-up".into())).unwrap();
+    }
+
+    /// #167: commits on a detached HEAD aren't left behind without asking.
+    #[test]
+    fn leaving_a_detached_heads_commits_is_asked_about() {
+        let dir = repo("acky-detached-");
+        let root = dir.path().canonicalize().unwrap();
+        let repo = Repo::open(&root, || {});
+        until(|| repo.branch());
+        act(&repo, Action::Checkout("HEAD".into())).unwrap();
+        until(|| repo.detached().then_some(()));
+        // Nothing of its own yet: leaving is fine.
+        act(&repo, Action::Checkout("main".into())).unwrap();
+        assert!(!repo.detached());
+        act(&repo, Action::Checkout("HEAD".into())).unwrap();
+        fs::write(root.join("main.go"), "package main\n").unwrap();
+        git_isolated(&root, &["commit", "-qam", "on no branch"]);
+        let why = act(&repo, Action::Checkout("main".into())).unwrap_err();
+        assert!(why.contains(LEAVES_COMMITS), "{why}");
+        assert!(why.contains("on no branch"), "the commit is named: {why}");
+        assert!(repo.detached(), "still there");
+        act(&repo, Action::CheckoutLeaving("main".into())).unwrap();
+        assert_eq!(repo.branch().as_deref(), Some("main"));
     }
 }

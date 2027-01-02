@@ -437,6 +437,14 @@ pub(super) fn show_workspace(
                             ));
                         }
                         Some(CommitAction::Resolve(path)) => ws.open_merge(&path),
+                        Some(CommitAction::NewBranch) => {
+                            ws.branch_popup.prompt =
+                                Some(crate::panels::branches::Prompt::NewBranch {
+                                    from: None,
+                                    name: String::new(),
+                                    checkout: true,
+                                });
+                        }
                         Some(CommitAction::Continue) => {
                             if let Err(why) = ws.git.run(crate::git::Action::Continue) {
                                 ws.notices.error("Git is busy", why);

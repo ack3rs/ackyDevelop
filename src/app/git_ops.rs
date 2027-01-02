@@ -155,6 +155,17 @@ impl Workspace {
                     self.branch_popup.prompt = Some(Prompt::ForceDelete(name.clone()));
                     return None;
                 }
+                // Checking out would leave a detached HEAD's commits on no
+                // branch (#167): ask.
+                if let Git::Checkout(target) = &outcome.action
+                    && e.contains(crate::git::LEAVES_COMMITS)
+                {
+                    self.branch_popup.prompt = Some(Prompt::LeaveCommits {
+                        target: target.clone(),
+                        why: e.clone(),
+                    });
+                    return None;
+                }
                 // A commit that pushed (or synced) but failed to push
                 // still committed.
                 if matches!(

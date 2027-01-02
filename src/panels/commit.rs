@@ -43,6 +43,8 @@ pub enum CommitAction {
     Abort,
     /// Make, apply or drop a stash (#65).
     Stash(Action),
+    /// Make a branch at HEAD (on a detached HEAD, #167).
+    NewBranch,
     /// Show a file (relative to the repository) in two commits.
     Compare {
         left: String,
@@ -446,6 +448,18 @@ pub fn show(
             });
         });
     });
+    // On a detached HEAD, commits belong to no branch (#167).
+    if repo.detached() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("Not on a branch: commits here aren't kept by any branch.")
+                    .color(theme::c().orange),
+            );
+            if ui.small_button("Create Branch…").clicked() {
+                action = Some(CommitAction::NewBranch);
+            }
+        });
+    }
     let field = ui.add(
         TextEdit::multiline(&mut p.message)
             .id_salt("commit_message")
