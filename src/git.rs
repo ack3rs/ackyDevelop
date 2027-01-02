@@ -18,6 +18,8 @@ pub mod locked;
 pub mod review;
 pub mod rollback;
 pub mod stash;
+#[cfg(test)]
+mod torture;
 pub mod work;
 pub mod worktree;
 use std::collections::HashMap;

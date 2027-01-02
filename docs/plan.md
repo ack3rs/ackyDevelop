@@ -216,6 +216,26 @@ Made on 2026-12-14 unless dated otherwise, and recorded on each issue.
 | [#7 Releases](https://github.com/ack3rs/ackyDevelop/issues/2) | `make release` bumps, tags and pushes; the Release workflow checks, signs and notarises the Mac app (Apple silicon only), publishes the release and updates the Homebrew Cask. See the [guide](README.md#releasing-a-version-2). | Unsigned releases for now; set `APPLE_SIGNING` once Apple's agreements are done. Later: Linux packages and the Formula (ready in `scripts/homebrew.sh`). Full licence texts for every crate (see [third-party licences](third-party-licences.md#everything-else)). |
 | [#19 Public launch](https://github.com/ack3rs/ackyDevelop/issues/3) | The [release document](release.md) is drafted. The root README, screenshots, GPLv3 licence, contribution and security guides and issue templates are in place. | Complete the release and privacy reviews before launch, then confirm the date and visibility change. |
 
+## Git hardening (#158, 2027-01-02)
+
+Filed after re-testing the Git menu and syncing against corrupted repositories and a real GitHub remote. The method and results are in [#158's comment](https://github.com/ack3rs/ackyDevelop/issues/158#issuecomment-8294982794). Rerun with `cargo test git::torture -- --ignored --nocapture --test-threads=1` (`src/git/torture.rs`) and `cargo test git_menu -- --ignored` (`src/app/tests/git_menu.rs`).
+
+| Issue | Deliverable | Size | Complexity |
+|---|---|---|---|
+| [#159](https://github.com/ack3rs/ackyDevelop/issues/159) | A branch's options open beside the popup, on top, in every corner | S | Low |
+| [#160](https://github.com/ack3rs/ackyDevelop/issues/160) | Separate read and action workers; network timeouts; Stop for a running action | L | High |
+| [#163](https://github.com/ack3rs/ackyDevelop/issues/163) | Sync and Update never hide work in a stash (autostash; restore on Abort/Continue) | M | Medium |
+| [#164](https://github.com/ack3rs/ackyDevelop/issues/164) | Sync stops on a force-pushed or deleted upstream and asks | M | Medium |
+| [#161](https://github.com/ack3rs/ackyDevelop/issues/161) | Damaged repositories say what's wrong instead of "Not a Git repository" or a spinner | M | Medium |
+| [#165](https://github.com/ack3rs/ackyDevelop/issues/165) | New repositories (no commits) and missing remotes handled | S | Low |
+| [#169](https://github.com/ack3rs/ackyDevelop/issues/169) | A refused action says Git is busy | S | Low |
+| [#166](https://github.com/ack3rs/ackyDevelop/issues/166) | Quit a stale rebase or merge; Commit Merge during a merge | S | Low |
+| [#162](https://github.com/ack3rs/ackyDevelop/issues/162) | Notice `git init` or a removed `.git` while open | S | Low |
+| [#168](https://github.com/ack3rs/ackyDevelop/issues/168) | `--end-of-options`; full refnames instead of splitting at `/` | S | Medium |
+| [#167](https://github.com/ack3rs/ackyDevelop/issues/167) | Warn about commits on a detached HEAD | S | Low |
+| [#171](https://github.com/ack3rs/ackyDevelop/issues/171) | Cache and virtualise the branch popup's rows | S | Medium |
+| [#170](https://github.com/ack3rs/ackyDevelop/issues/170) | Short, accurate messages from git's output | S | Low |
+
 ## #25 Settings › Appearance redesign
 
 Implemented on 2026-12-19. The theme card has a palette preview, rename and file warning states; grouped swatches have hex editing and per-colour defaults. Reset offers Undo, and Fonts and Spacing have live samples. Settings search and the command palette use the same row definitions.
