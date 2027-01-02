@@ -437,6 +437,15 @@ fn text(bytes: Vec<u8>) -> String {
     String::from_utf8_lossy(&bytes).trim_end().to_owned()
 }
 
+/// The top folder of the repository containing `root`, if any.
+fn find_top(root: &Path) -> Option<PathBuf> {
+    git(root, &["rev-parse", "--show-toplevel"])
+        .ok()
+        .map(text)
+        .map(PathBuf::from)
+        .and_then(|p| p.canonicalize().ok())
+}
+
 /// The file's base: its text at HEAD, New, or Untracked.
 fn read_base(top: &Path, rel: &str) -> Base {
     match git(top, &["cat-file", "blob", &format!("HEAD:{rel}")]) {
@@ -706,21 +715,42 @@ impl Repo {
         let read_wake = wake.clone();
         std::thread::spawn(move || {
             let wake = read_wake;
-            let top = git(&root, &["rev-parse", "--show-toplevel"])
-                .ok()
-                .map(text)
-                .map(PathBuf::from)
-                .and_then(|p| p.canonicalize().ok());
+            let top = find_top(&root);
             if let Ok(mut s) = shared.lock() {
                 s.top.clone_from(&top);
                 s.checked = true;
             }
             let _ = found.send(());
             wake();
-            let Some(top) = top else {
-                return; // not a repository: nothing else to do
-            };
+            let mut top = top;
             while let Ok(job) = rx.recv() {
+                // Refresh (on focus and every two seconds) looks again when
+                // there's no repository or its `.git` has gone (#162):
+                // `git init` after opening, or `rm -rf .git`.
+                if matches!(job, Job::Refresh)
+                    && top.as_ref().is_none_or(|t| !t.join(".git").exists())
+                {
+                    let now = find_top(&root);
+                    if now != top {
+                        top.clone_from(&now);
+                        if let Ok(mut s) = shared.lock() {
+                            let (sync, finished) = (s.sync, s.finished);
+                            *s = State {
+                                top: now,
+                                checked: true,
+                                sync,
+                                finished,
+                                busy: s.busy.take(),
+                                version: s.version + 1,
+                                ..State::default()
+                            };
+                        }
+                        wake();
+                    }
+                }
+                let Some(top) = top.clone() else {
+                    continue; // not a repository (yet)
+                };
                 let began = shared.lock().map_or(0, |s| s.finished);
                 match job {
                     Job::Read(read) => {
@@ -827,7 +857,15 @@ impl Repo {
             }
             while let Ok(action) = action_rx.recv() {
                 let Some(top) = shared.lock().ok().and_then(|s| s.top.clone()) else {
-                    return;
+                    if let Ok(mut s) = shared.lock() {
+                        s.busy = None;
+                        s.outcome = Some(Outcome {
+                            action,
+                            result: Err("This folder is no longer a Git repository".into()),
+                        });
+                    }
+                    wake();
+                    continue;
                 };
                 let branches = load_branches(&top);
                 let sync = shared.lock().map(|s| s.sync).unwrap_or_default();

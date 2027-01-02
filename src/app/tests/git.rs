@@ -2297,3 +2297,26 @@ fn pull_requests_panel_says_when_not_on_github() {
     }
     assert!(h.has_text("Pull Requests"));
 }
+
+/// #162: `git init` in a folder already open is noticed, and so is `.git`
+/// going away.
+#[test]
+fn a_repository_made_or_removed_after_opening_is_noticed() {
+    let mut h = Harness::with_files("init-later", &[("a.go", "package a\n")]);
+    h.until("looked", |h| h.ws().git.is_repo() == Some(false));
+    let dir = h.dir.clone();
+    let g = |args: &[&str]| crate::git::tests::git_isolated(&dir, args);
+    g(&["init", "-q", "-b", "main"]);
+    g(&["add", "."]);
+    g(&["commit", "-q", "-m", "first"]);
+    // The next disk check (on focus, or two seconds on).
+    h.ws().last_disk_check = f64::NEG_INFINITY;
+    let in_bar = format!("{} main", egui_phosphor::regular::GIT_BRANCH);
+    h.until("the branch in the status bar", |h| h.has_button(&in_bar));
+    h.until("the changes", |h| h.ws().git.changes().is_some());
+    fs::remove_dir_all(dir.join(".git")).unwrap();
+    h.ws().last_disk_check = f64::NEG_INFINITY;
+    h.until("no repository", |h| {
+        h.ws().git.is_repo() == Some(false) && !h.has_button(&in_bar)
+    });
+}
