@@ -238,6 +238,8 @@ struct State {
     ignored: Option<Vec<PathBuf>>,
     /// A merge, rebase… in progress (#17), as of the last status.
     operation: Option<conflict::Operation>,
+    /// That operation was left half-recorded (#166).
+    stale: bool,
     /// Files and lines changed since HEAD (#136), as of the last status.
     stat: Option<work::DiffStat>,
     /// What a rejected push does (from the settings).
@@ -957,6 +959,7 @@ impl Repo {
                         let status_error = status.as_ref().err().cloned().map(with_hint);
                         let (changes, ignored) = status.ok().unzip();
                         let operation = conflict::operation(&top);
+                        let stale = operation.is_some() && conflict::stale(&top);
                         let stat = changes.as_deref().map(|c| work::diff_stat(&top, c));
                         if let Ok(mut s) = shared.lock()
                             && s.finished == began
@@ -964,12 +967,14 @@ impl Repo {
                                 || s.status_error != status_error
                                 || s.ignored != ignored
                                 || s.operation != operation
+                                || s.stale != stale
                                 || s.stat != stat)
                         {
                             s.changes = changes;
                             s.status_error = status_error;
                             s.ignored = ignored;
                             s.operation = operation;
+                            s.stale = stale;
                             s.stat = stat;
                             s.version += 1;
                             drop(s);
@@ -1029,6 +1034,7 @@ impl Repo {
                 let status_error = status.as_ref().err().cloned().map(with_hint);
                 let (changes, ignored) = status.ok().unzip();
                 let operation = conflict::operation(&top);
+                let stale = operation.is_some() && conflict::stale(&top);
                 let stat = changes.as_deref().map(|c| work::diff_stat(&top, c));
                 // Afterwards: fresh HEAD, branch, list and bases.
                 let head = git(&top, &["rev-parse", "HEAD"]).ok().map(text);
@@ -1053,6 +1059,7 @@ impl Repo {
                     s.changes = changes;
                     s.ignored = ignored;
                     s.operation = operation;
+                    s.stale = stale;
                     s.stat = stat;
                     s.outcome = Some(Outcome { action, result });
                     s.finished += 1;
@@ -1204,6 +1211,11 @@ impl Repo {
     /// A merge, rebase, cherry-pick or revert in progress.
     pub fn operation(&self) -> Option<conflict::Operation> {
         self.state.lock().ok().and_then(|s| s.operation)
+    }
+
+    /// The operation in progress was left half-recorded (#166).
+    pub fn stale_operation(&self) -> bool {
+        self.state.lock().is_ok_and(|s| s.stale)
     }
 
     /// The changed files, once listed.

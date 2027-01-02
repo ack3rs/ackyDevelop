@@ -194,6 +194,20 @@ pub fn commit(top: &Path, message: &str, paths: &[PathBuf], amend: bool) -> Resu
     if message.trim().is_empty() {
         return Err("Write a commit message".to_owned());
     }
+    // A merge is committed whole, with what's ticked added (#166): git
+    // refuses `--only` ("cannot do a partial commit during a merge").
+    if super::conflict::operation(top) == Some(super::conflict::Operation::Merge) {
+        if amend {
+            return Err("Finish the merge before amending".to_owned());
+        }
+        if !conflicts(top).is_empty() {
+            return Err("Resolve every conflict before committing the merge".to_owned());
+        }
+        let mut args = vec!["--literal-pathspecs", "add", "--"];
+        args.extend(rel.iter().map(String::as_str));
+        git(top, &args)?;
+        return git(top, &["commit", "-m", message]).map(text);
+    }
     // Untracked files have to be known to git before `--only` can take
     // them; remember which, to undo on failure.
     let tracked = |p: &str| {

@@ -231,11 +231,17 @@ pub fn show(
             .corner_radius(4)
             .inner_margin(6)
             .show(ui, |ui| {
-                ui.label(crate::theme::title(format!(
-                    "A {} is in progress",
-                    op.name()
-                )));
-                if remaining > 0 {
+                let stale = repo.stale_operation();
+                ui.label(crate::theme::title(if stale {
+                    format!("An unfinished {} was left behind", op.name())
+                } else {
+                    format!("A {} is in progress", op.name())
+                }));
+                if stale {
+                    ui.label(widgets::dim(
+                        "Git's record of it is incomplete (after a crash?). Abort clears it without touching your files.",
+                    ));
+                } else if remaining > 0 {
                     ui.label(widgets::dim(format!(
                         "{remaining} file{} still in conflict",
                         if remaining == 1 { "" } else { "s" }
@@ -246,7 +252,7 @@ pub fn show(
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(
-                            remaining == 0 && !busy,
+                            remaining == 0 && !busy && !stale,
                             egui::Button::new(format!("Continue {}", op.name())),
                         )
                         .on_disabled_hover_text("Resolve every conflict first")
@@ -458,7 +464,14 @@ pub fn show(
         if ui
             .add_enabled(
                 can,
-                egui::Button::new(if p.amend { "Amend Commit" } else { "Commit" }),
+                egui::Button::new(if p.amend {
+                    "Amend Commit"
+                } else if repo.operation() == Some(crate::git::conflict::Operation::Merge) {
+                    // The merge, whole, with the message (#166).
+                    "Commit Merge"
+                } else {
+                    "Commit"
+                }),
             )
             .on_hover_text("⌘Enter")
             .clicked()
