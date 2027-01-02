@@ -21,6 +21,8 @@ tracks cleanup of Git notifications, branch controls and the project tree.
 
 ## Done
 
+- #158 Git hardening, #159–#171 (2027-01-02): status, branches and the gutter no longer wait behind a running action, which can be stopped from the status bar. Remotes that stop answering time out. Update and Sync use git's autostash, so Abort and Continue give uncommitted work back, and they stop to ask about a force-pushed or deleted upstream instead of undoing it. A damaged repository says what's wrong rather than "Not a Git repository" or an endless spinner, and the repository is looked for again when `.git` comes or goes. Also fixed: new repositories before their first commit; a missing remote; stale rebases; Commit during a merge; commits on a detached HEAD; typed names taken as options; names with `/`; busy clicks that did nothing; raw git messages; and the branch popup with thousands of branches (11.7 ms a frame, now 0.7 ms). The popup's options open beside it in every corner. Not done: a broken submodule still shows as clean (t30).
+
 - #44 Activity per project, #95 module update follow-ups (2026-12-30): each Activity line records the window's project and, once lines come from more than one, shows it dimmed. The window copies only the rows on screen, not the whole log every frame. Check for Newer Module Versions clears failed updates; the outdated check uses `-mod=readonly`, so `vendor/` no longer stops it; a second update asked for while one runs is said in Activity; a timeout stops `go` and everything it started (a process group); and a failed `go get` never puts go.mod back over a save made while it ran.
 
 - #136 Git info, #135 Close all, #45 Open files follow-ups (2026-12-30): the status bar counts files and lines changed since HEAD, leaving out binary files (git status now runs every 2 s whatever the side panel shows). The Open Files header has a × that closes every file, asking about unsaved ones in turn. Rows and tabs have Close, Close Others, Close All, Close Saved and Reveal in Project. The list takes ↑/↓, Enter, Delete and ⌘W, reorders by dragging (kept in the session), and says "unsaved" to screen readers. With the list out of sight the status bar counts unsaved files. See the [guide](README.md#status-bar).
@@ -215,6 +217,28 @@ Made on 2026-12-14 unless dated otherwise, and recorded on each issue.
 | [#38 Own shell integration](https://github.com/ack3rs/ackyDevelop/issues/4) | Our own zsh, bash and fish scripts are in and loaded (2026-12-15). zsh and bash are tested. | Run the fish script in a real fish (3 and 4): `cargo test shell` tests it when `fish` is on the PATH. |
 | [#7 Releases](https://github.com/ack3rs/ackyDevelop/issues/2) | `make release` bumps, tags and pushes; the Release workflow checks, signs and notarises the Mac app (Apple silicon only), publishes the release and updates the Homebrew Cask. See the [guide](README.md#releasing-a-version-2). | Unsigned releases for now; set `APPLE_SIGNING` once Apple's agreements are done. Later: Linux packages and the Formula (ready in `scripts/homebrew.sh`). Full licence texts for every crate (see [third-party licences](third-party-licences.md#everything-else)). |
 | [#19 Public launch](https://github.com/ack3rs/ackyDevelop/issues/3) | The [release document](release.md) is drafted. The root README, screenshots, GPLv3 licence, contribution and security guides and issue templates are in place. | Complete the release and privacy reviews before launch, then confirm the date and visibility change. |
+
+## Git hardening (#158, 2027-01-02)
+
+Filed after re-testing the Git menu and syncing against corrupted repositories and a real GitHub remote. The method and results are in [#158's comment](https://github.com/ack3rs/ackyDevelop/issues/158#issuecomment-8294982794). Rerun with `cargo test git::torture -- --ignored --nocapture --test-threads=1` (`src/git/torture.rs`) and `cargo test git_menu -- --ignored` (`src/app/tests/git_menu.rs`).
+
+All built (see Done). The table stays as the record of what each ticket was.
+
+| Issue | Deliverable | Size | Complexity |
+|---|---|---|---|
+| [#159](https://github.com/ack3rs/ackyDevelop/issues/159) | A branch's options open beside the popup, on top, in every corner | S | Low |
+| [#160](https://github.com/ack3rs/ackyDevelop/issues/160) | Separate read and action workers; network timeouts; Stop for a running action | L | High |
+| [#163](https://github.com/ack3rs/ackyDevelop/issues/163) | Sync and Update never hide work in a stash (autostash; restore on Abort/Continue) | M | Medium |
+| [#164](https://github.com/ack3rs/ackyDevelop/issues/164) | Sync stops on a force-pushed or deleted upstream and asks | M | Medium |
+| [#161](https://github.com/ack3rs/ackyDevelop/issues/161) | Damaged repositories say what's wrong instead of "Not a Git repository" or a spinner | M | Medium |
+| [#165](https://github.com/ack3rs/ackyDevelop/issues/165) | New repositories (no commits) and missing remotes handled | S | Low |
+| [#169](https://github.com/ack3rs/ackyDevelop/issues/169) | A refused action says Git is busy | S | Low |
+| [#166](https://github.com/ack3rs/ackyDevelop/issues/166) | Quit a stale rebase or merge; Commit Merge during a merge | S | Low |
+| [#162](https://github.com/ack3rs/ackyDevelop/issues/162) | Notice `git init` or a removed `.git` while open | S | Low |
+| [#168](https://github.com/ack3rs/ackyDevelop/issues/168) | `--end-of-options`; full refnames instead of splitting at `/` | S | Medium |
+| [#167](https://github.com/ack3rs/ackyDevelop/issues/167) | Warn about commits on a detached HEAD | S | Low |
+| [#171](https://github.com/ack3rs/ackyDevelop/issues/171) | Cache and virtualise the branch popup's rows | S | Medium |
+| [#170](https://github.com/ack3rs/ackyDevelop/issues/170) | Short, accurate messages from git's output | S | Low |
 
 ## #25 Settings › Appearance redesign
 

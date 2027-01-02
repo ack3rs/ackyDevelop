@@ -58,6 +58,20 @@ pub fn operation(top: &Path) -> Option<Operation> {
     }
 }
 
+/// An operation git left half-recorded (#166), by a crash or a killed
+/// git: a rebase folder without its `head-name`, or a `MERGE_HEAD` that
+/// names nothing. `--abort` can't undo these; `--quit` clears them.
+pub fn stale(top: &Path) -> bool {
+    let rebase = ["rebase-merge", "rebase-apply"]
+        .iter()
+        .find_map(|d| git_file(top, d));
+    if let Some(dir) = rebase {
+        return !dir.join("head-name").exists();
+    }
+    git_file(top, "MERGE_HEAD").is_some()
+        && git(top, &["rev-parse", "-q", "--verify", "MERGE_HEAD^{commit}"]).is_err()
+}
+
 /// `abc1234 subject` for a revision.
 fn describe(top: &Path, rev: &str) -> Option<String> {
     git(top, &["log", "-1", "--format=%h %s", rev, "--"])
@@ -236,16 +250,24 @@ pub fn continue_op(top: &Path) -> Result<String, String> {
     git_env(top, args, None, &editor).map(text)
 }
 
-/// Give up on the operation and go back to before it.
+/// Give up on the operation and go back to before it. One git left
+/// half-recorded has nothing to go back to: it's cleared with `--quit`,
+/// which leaves the files alone (#166).
 pub fn abort(top: &Path) -> Result<String, String> {
-    let args: &[&str] = match operation(top) {
-        Some(Operation::Merge) => &["merge", "--abort"],
-        Some(Operation::Rebase) => &["rebase", "--abort"],
-        Some(Operation::CherryPick) => &["cherry-pick", "--abort"],
-        Some(Operation::Revert) => &["revert", "--abort"],
-        None => return Err("Nothing to abort".to_owned()),
+    let Some(op) = operation(top) else {
+        return Err("Nothing to abort".to_owned());
     };
-    git(top, args).map(text)
+    let name = op.name();
+    if stale(top) {
+        return git(top, &[name, "--quit"]).map(|_| {
+            format!("Cleared the unfinished {name} git left behind. Your files weren't touched.")
+        });
+    }
+    git(top, &[name, "--abort"]).map(text).map_err(|e| {
+        format!(
+            "{e}\n\nIf it can't be undone, git {name} --quit forgets the {name} and leaves your files as they are."
+        )
+    })
 }
 
 #[cfg(test)]
@@ -353,5 +375,44 @@ mod tests {
 
     fn git_isolated_ok(dir: &Path, args: &[&str]) -> Result<(), String> {
         git(dir, args).map(|_| ())
+    }
+
+    /// #166: what a crash leaves behind is cleared by Abort, files alone.
+    #[test]
+    fn abort_clears_a_stale_rebase_or_merge() {
+        let dir = repo("acky-stale-rebase-");
+        let top = dir.path().canonicalize().unwrap();
+        fs::create_dir(top.join(".git/rebase-merge")).unwrap();
+        fs::write(top.join("main.go"), "edited\n").unwrap();
+        assert_eq!(operation(&top), Some(Operation::Rebase));
+        assert!(stale(&top));
+        let done = abort(&top).unwrap();
+        assert!(done.contains("weren't touched"), "{done}");
+        assert_eq!(operation(&top), None);
+        assert_eq!(fs::read_to_string(top.join("main.go")).unwrap(), "edited\n");
+
+        let dir = repo("acky-stale-merge-");
+        let top = dir.path().canonicalize().unwrap();
+        fs::write(top.join(".git/MERGE_HEAD"), "garbage\n").unwrap();
+        assert!(stale(&top));
+        abort(&top).unwrap();
+        assert_eq!(operation(&top), None);
+    }
+
+    /// #166: during a merge, Commit commits the merge whole (git refuses a
+    /// partial commit), once nothing is in conflict.
+    #[test]
+    fn commit_during_a_merge_commits_the_merge() {
+        let (_dir, top) = diverged("acky-merge-commit-");
+        assert!(git(&top, &["merge", "--no-edit", "feat"]).is_err());
+        let file = top.join("main.go");
+        let why = crate::git::work::commit(&top, "merged", std::slice::from_ref(&file), false)
+            .unwrap_err();
+        assert!(why.contains("Resolve every conflict"), "{why}");
+        resolve(&top, &file, "package main\n").unwrap();
+        crate::git::work::commit(&top, "merged", &[file], false).unwrap();
+        assert_eq!(operation(&top), None);
+        let parents = text(git(&top, &["log", "-1", "--format=%P"]).unwrap());
+        assert_eq!(parents.split_whitespace().count(), 2, "a merge commit");
     }
 }

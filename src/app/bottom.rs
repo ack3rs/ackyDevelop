@@ -384,7 +384,9 @@ impl Workspace {
                         outcome = Some(Outcome::Editor);
                     }
                     Some(GitToolAction::Run(action)) => {
-                        self.git.run(action);
+                        if let Err(why) = self.git.run(action) {
+                            self.notices.error("Git is busy", why);
+                        }
                     }
                     Some(GitToolAction::OpenWindow(path)) => self.open_elsewhere = Some(path),
                     None => {}

@@ -13,10 +13,12 @@ impl Workspace {
         let list = self.git.branches();
         let recent = self.git.recent();
         let busy = self.git.busy();
+        self.branch_popup.error = self.git.branches_error();
         match branches::show(
             ctx,
             &mut self.branch_popup,
-            list.as_deref(),
+            list.as_ref().map(|l| l.as_slice()),
+            self.git.version(),
             &recent,
             busy.as_ref(),
         ) {
@@ -25,7 +27,9 @@ impl Workspace {
             ),
             Some(Pick::Command(cmd)) => return Some(cmd),
             Some(Pick::Run(action)) => {
-                self.git.run(action);
+                if let Err(why) = self.git.run(action) {
+                    self.notices.error("Git is busy", why);
+                }
             }
             None => {}
         }
@@ -53,12 +57,16 @@ impl Workspace {
             self.git_tool.refresh_worktrees();
             self.git.load_branches();
         }
-        // Stopped with conflicts (a merge, rebase or update): show them.
-        let stash_conflicts = matches!(outcome.action, Git::StashApply { .. })
-            && self.git.changes().is_some_and(|changes| {
-                let mut changes = changes.iter();
-                changes.any(|c| c.status == crate::git::work::Status::Conflicted)
-            });
+        // Stopped with conflicts (a merge, rebase or update): show them,
+        // also when only putting the uncommitted changes back clashed
+        // after an update (#163), which isn't a merge.
+        let stash_conflicts = matches!(
+            outcome.action,
+            Git::StashApply { .. } | Git::Update { .. } | Git::Sync { .. } | Git::Pull(_)
+        ) && self.git.changes().is_some_and(|changes| {
+            let mut changes = changes.iter();
+            changes.any(|c| c.status == crate::git::work::Status::Conflicted)
+        });
         if self.git.operation().is_some() || stash_conflicts {
             self.layout.side = Some(SideTool::Commit);
             self.commit.tab = crate::panels::commit::Tab::Commit;
@@ -142,6 +150,14 @@ impl Workspace {
                 self.notices.log_only(Kind::Git, done, body);
             }
             Err(e) => {
+                // A copy of the uncommitted changes stayed in the stash:
+                // offer to drop it once they're resolved (#163).
+                if let Some(rest) = e.split(crate::git::work::AUTOSTASH_KEPT).nth(1)
+                    && let Some(hash) = rest.trim_start().strip_prefix('(')
+                    && let Some((hash, _)) = hash.split_once(')')
+                {
+                    self.commit.saved_copy = Some(hash.to_owned());
+                }
                 if let Git::Delete { name, force: false } = &outcome.action
                     && e.contains("not fully merged")
                 {
@@ -152,6 +168,46 @@ impl Workspace {
                     self.branch_popup.prompt = Some(Prompt::ForceDelete(name.clone()));
                     return None;
                 }
+                // The upstream was rewritten or deleted on the remote
+                // (#164): ask how to go on, rather than undo their change.
+                let push = matches!(
+                    &outcome.action,
+                    Git::Sync { .. } | Git::Resume { push: true, .. }
+                );
+                let asks =
+                    e.contains(crate::git::work::REWRITTEN) || e.contains(crate::git::work::GONE);
+                if asks && e.starts_with("Committed, but") {
+                    self.commit.committed();
+                }
+                if e.contains(crate::git::work::REWRITTEN) {
+                    let why = e.trim_start_matches("Committed, but the sync stopped:\n");
+                    self.branch_popup.prompt = Some(Prompt::Rewritten {
+                        why: why.to_owned(),
+                        push,
+                    });
+                    return None;
+                }
+                if e.contains(crate::git::work::GONE)
+                    && let Some(branch) = self.git.branch()
+                {
+                    let why = e.trim_start_matches("Committed, but the sync stopped:\n");
+                    self.branch_popup.prompt = Some(Prompt::Gone {
+                        branch,
+                        why: why.to_owned(),
+                    });
+                    return None;
+                }
+                // Checking out would leave a detached HEAD's commits on no
+                // branch (#167): ask.
+                if let Git::Checkout(target) = &outcome.action
+                    && e.contains(crate::git::LEAVES_COMMITS)
+                {
+                    self.branch_popup.prompt = Some(Prompt::LeaveCommits {
+                        target: target.clone(),
+                        why: e.clone(),
+                    });
+                    return None;
+                }
                 // A commit that pushed (or synced) but failed to push
                 // still committed.
                 if matches!(
@@ -160,6 +216,15 @@ impl Workspace {
                 ) && e.starts_with("Committed, but")
                 {
                     self.commit.committed();
+                }
+                // Git's own words, when the message was made shorter.
+                if let Some(raw) = &outcome.raw {
+                    activity::add_with_detail(
+                        Kind::Git,
+                        activity::Tone::Plain,
+                        format!("{title}: git's full output"),
+                        raw.clone(),
+                    );
                 }
                 // Git's own output, without its hint lines.
                 let reason: Vec<&str> = e
@@ -185,12 +250,15 @@ impl Workspace {
                 .error("Couldn't save files before committing", e);
             return;
         }
-        self.git.run(crate::git::Action::Commit {
+        let commit = crate::git::Action::Commit {
             message: self.commit.message.trim().to_owned(),
             paths,
             amend: self.commit.amend,
             push,
-        });
+        };
+        if let Err(why) = self.git.run(commit) {
+            self.notices.error("Git is busy", why);
+        }
     }
 
     /// Sync (#144): commit what's ticked in the Commit tool (if anything),
@@ -200,10 +268,11 @@ impl Workspace {
         let Some(changes) = self.changes() else {
             self.layout.side = Some(SideTool::Commit);
             self.git.load_status();
-            self.notices.error(
-                "Can't sync yet",
-                "Still reading the changes: Sync again in a moment.",
-            );
+            // Git can't list them (#161): say why, not "in a moment".
+            let why = self.git.status_error().or(self.git.damaged());
+            let why =
+                why.unwrap_or_else(|| "Still reading the changes: Sync again in a moment.".into());
+            self.notices.error("Can't sync", why);
             return;
         };
         // Ticks as the Commit tool would show them, if it hasn't yet.
@@ -230,11 +299,14 @@ impl Workspace {
             self.notices.error("Couldn't save files before syncing", e);
             return;
         }
-        self.git.run(crate::git::Action::Sync {
+        let sync = crate::git::Action::Sync {
             message,
             paths,
             rebase,
-        });
+        };
+        if let Err(why) = self.git.run(sync) {
+            self.notices.error("Git is busy", why);
+        }
     }
 
     /// Make, apply or drop a stash (#65). Open files are saved first, so
@@ -245,7 +317,9 @@ impl Workspace {
             self.notices.error("Couldn't save files first", e);
             return;
         }
-        self.git.run(action);
+        if let Err(why) = self.git.run(action) {
+            self.notices.error("Git is busy", why);
+        }
     }
 
     /// Update Project (#15): save, then stash, pull and restore.
@@ -254,7 +328,9 @@ impl Workspace {
             self.notices.error("Couldn't save files before updating", e);
             return;
         }
-        self.git.run(crate::git::Action::Update { rebase });
+        if let Err(why) = self.git.run(crate::git::Action::Update { rebase }) {
+            self.notices.error("Git is busy", why);
+        }
     }
 
     /// Open the Push dialog for the current branch (#15).
@@ -373,12 +449,13 @@ impl Workspace {
         let busy = self.git.busy().is_some();
         let open = |path: &Path| self.editor.doc_at(path).is_some();
         match rollback::show(ctx, ask, busy, open) {
-            Some(Answer::Run(action)) => {
-                if self.git.run(action) {
+            Some(Answer::Run(action)) => match self.git.run(action) {
+                Ok(()) => {
                     self.rolling_back = true;
                     self.rollback = None;
                 }
-            }
+                Err(why) => self.notices.error("Git is busy", why),
+            },
             Some(Answer::Cancel) => self.rollback = None,
             Some(Answer::Nothing(why)) => {
                 self.notices.error("Nothing was rolled back", why);
@@ -396,8 +473,11 @@ impl Workspace {
             match merge::show(ctx, m) {
                 Some(MergePick::Apply(content)) => {
                     let path = m.path.clone();
-                    self.git.run(crate::git::Action::Resolve { path, content });
-                    self.merge = None;
+                    // Refused, the merge stays open: the resolution isn't lost.
+                    match self.git.run(crate::git::Action::Resolve { path, content }) {
+                        Ok(()) => self.merge = None,
+                        Err(why) => self.notices.error("Git is busy", why),
+                    }
                 }
                 Some(MergePick::Cancel) => self.merge = None,
                 None => {}
@@ -405,8 +485,10 @@ impl Workspace {
         }
         if let Some(dialog) = &mut self.commit.push {
             let (action, open) = crate::panels::commit::push_dialog(ctx, dialog);
-            if let Some(action) = action {
-                self.git.run(action);
+            if let Some(action) = action
+                && let Err(why) = self.git.run(action)
+            {
+                self.notices.error("Git is busy", why);
             }
             if !open {
                 self.commit.push = None;

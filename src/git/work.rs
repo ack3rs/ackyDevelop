@@ -194,6 +194,20 @@ pub fn commit(top: &Path, message: &str, paths: &[PathBuf], amend: bool) -> Resu
     if message.trim().is_empty() {
         return Err("Write a commit message".to_owned());
     }
+    // A merge is committed whole, with what's ticked added (#166): git
+    // refuses `--only` ("cannot do a partial commit during a merge").
+    if super::conflict::operation(top) == Some(super::conflict::Operation::Merge) {
+        if amend {
+            return Err("Finish the merge before amending".to_owned());
+        }
+        if !conflicts(top).is_empty() {
+            return Err("Resolve every conflict before committing the merge".to_owned());
+        }
+        let mut args = vec!["--literal-pathspecs", "add", "--"];
+        args.extend(rel.iter().map(String::as_str));
+        git(top, &args)?;
+        return git(top, &["commit", "-m", message]).map(text);
+    }
     // Untracked files have to be known to git before `--only` can take
     // them; remember which, to undo on failure.
     let tracked = |p: &str| {
@@ -264,6 +278,7 @@ pub fn push(
     set_upstream: bool,
 ) -> Result<String, String> {
     let remote = remote_of(top, branch);
+    ready_to_push(top, branch, &remote)?;
     let mut args = vec!["push", "--porcelain"];
     if force_with_lease {
         args.push("--force-with-lease");
@@ -274,6 +289,38 @@ pub fn push(
     args.push(&remote);
     args.push(branch);
     git(top, &args).map(text)
+}
+
+/// Why `branch` can't be pushed to `remote` yet, in words (#165), rather
+/// than git's "src refspec main does not match any" or "'origin' does not
+/// appear to be a git repository".
+fn ready_to_push(top: &Path, branch: &str, remote: &str) -> Result<(), String> {
+    if git(
+        top,
+        &[
+            "rev-parse",
+            "-q",
+            "--verify",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .is_err()
+    {
+        return Err(format!(
+            "{branch} has no commits yet: make the first commit, then push."
+        ));
+    }
+    let remotes = git(top, &["remote"]).map(text).unwrap_or_default();
+    if remotes.is_empty() {
+        return Err("This repository has no remote to push to. Add one (git remote add origin <address>) or publish it on GitHub, then push again.".into());
+    }
+    if !remotes.lines().any(|r| r == remote) {
+        return Err(format!(
+            "There's no remote called {remote} (this repository has {}).",
+            remotes.lines().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    Ok(())
 }
 
 /// What to do when a push is rejected because the remote is ahead:
@@ -335,83 +382,169 @@ pub(super) fn conflicts(top: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Update Project: stash, pull (rebase or merge), restore.
+/// Update Project: pull (rebase or merge) with git's own autostash (#163):
+/// uncommitted changes are put aside and come back when the pull ends,
+/// and also after Abort or Continue if it stops on conflicts. Untracked
+/// files are left where they are.
 pub fn update(top: &Path, rebase: bool) -> Result<String, String> {
-    let dirty = !git(top, &["status", "--porcelain"]).map(text)?.is_empty();
-    let before = stash_top(top);
-    if dirty {
-        git(
-            top,
-            &[
-                "stash",
-                "push",
-                "--include-untracked",
-                "-m",
-                "ackyDevelop: Update Project",
-            ],
-        )?;
+    if let Ok(branch) = git(top, &["symbolic-ref", "--short", "-q", "HEAD"]).map(text) {
+        check_upstream(top, &branch)?;
     }
-    let stashed = dirty && stash_top(top) != before;
+    update_anyway(top, rebase)
+}
+
+/// Update Project without looking at the upstream first: after it was
+/// found rewritten and the user chose how to go on (#164).
+pub fn update_anyway(top: &Path, rebase: bool) -> Result<String, String> {
+    let before = stash_top(top);
+    let head = |top: &Path| {
+        git(top, &["rev-parse", "-q", "--verify", "HEAD"])
+            .map(text)
+            .ok()
+    };
+    let head_before = head(top);
     let pulled = git(
         top,
         &[
             "pull",
             if rebase { "--rebase" } else { "--no-rebase" },
+            "--autostash",
             "--no-edit",
         ],
     );
-    let saved = if stashed {
-        " Your local changes are saved in the stash (stash@{0}); restore them from Stash in the Commit tool once this is sorted out."
-    } else {
-        ""
-    };
+    let files = conflicts(top);
     match pulled {
-        Err(e) => {
-            let files = conflicts(top);
-            if files.is_empty() {
-                // Nothing changed (no upstream, offline…): put the changes back.
-                if stashed {
-                    let _ = git(top, &["stash", "pop", "--index"]);
-                }
-                Err(e)
-            } else {
-                Err(format!(
-                    "The update stopped with conflicts in {}. In the Commit tool, choose Resolve… for each file under Merge Conflicts, then Continue {}, or Abort to go back.{saved}\n{e}",
-                    files.join(", "),
-                    if rebase { "rebase" } else { "merge" }
-                ))
-            }
+        Err(e) if files.is_empty() => Err(e),
+        Err(e) => Err(format!(
+            "The update stopped with conflicts in {}. In the Commit tool, choose Resolve… for each file under Merge Conflicts, then Continue {op}, or Abort to go back. Either way your uncommitted changes come back afterwards.\n{e}",
+            files.join(", "),
+            op = if rebase { "rebase" } else { "merge" }
+        )),
+        // It pulled, but putting the changes back clashed with what came
+        // in: git leaves conflict markers, and a copy in the stash.
+        Ok(_) if !files.is_empty() => {
+            let kept = stash_top(top).filter(|s| Some(s) != before.as_ref());
+            Err(format!(
+                "Updated, but your uncommitted changes clashed with what came in, in {}. Resolve them under Merge Conflicts in the Commit tool.{}",
+                files.join(", "),
+                kept.map(|h| format!(" {AUTOSTASH_KEPT} ({h}): drop it once they're resolved."))
+                    .unwrap_or_default()
+            ))
         }
-        Ok(out) => {
-            if stashed && let Err(e) = git(top, &["stash", "pop", "--index"]) {
-                let files = conflicts(top);
-                return Err(format!(
-                    "Updated, but your local changes conflicted when restored{}. They're still in the stash (stash@{{0}}).\n{e}",
-                    if files.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" in {}", files.join(", "))
-                    }
-                ));
-            }
-            let out = text(out);
-            Ok(if out.is_empty() {
-                "Already up to date.".to_owned()
-            } else {
-                out
+        // What happened, in words (#170): git says little, or "Already up
+        // to date" after a rebase that moved my commits.
+        Ok(_) => {
+            let Some(was) = head_before.filter(|h| Some(h) != head(top).as_ref()) else {
+                return Ok("Already up to date.".to_owned());
+            };
+            let count = |range: &str| {
+                git(top, &["rev-list", "--count", range])
+                    .map(text)
+                    .ok()
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .unwrap_or(0)
+            };
+            let up = git(top, &["rev-parse", "--abbrev-ref", "@{upstream}"])
+                .map(text)
+                .unwrap_or_else(|_| "the remote".into());
+            let commits = |n: usize| format!("{n} commit{}", if n == 1 { "" } else { "s" });
+            let theirs = commits(count(&format!("{was}..@{{upstream}}")));
+            let mine = count("@{upstream}..HEAD");
+            Ok(match (mine, rebase) {
+                (0, _) => format!("Brought in {theirs} from {up}."),
+                (n, true) => format!(
+                    "Brought in {theirs} from {up}, and put your {} on top.",
+                    commits(n)
+                ),
+                (_, false) => format!("Brought in {theirs} from {up}, merged with yours."),
             })
         }
     }
 }
+
+/// What a Sync or update stopped for says: the upstream was rewritten
+/// (force-pushed) or deleted on the remote (#164).
+pub const REWRITTEN: &str = "was rewritten on the remote (force-pushed)";
+pub const GONE: &str = "no longer exists on the remote";
+
+/// Fetch `branch`'s upstream and stop before anything is merged or pushed
+/// if, since we last fetched, it was deleted on the remote (a merged pull
+/// request), or force-pushed to drop commits we still have (#164): a
+/// plain pull would merge them back and the push would undo their fix.
+fn check_upstream(top: &Path, branch: &str) -> Result<(), String> {
+    let merge = git(top, &["config", &format!("branch.{branch}.merge")]).map(text);
+    let Some(merge) = merge.ok().filter(|m| !m.is_empty()) else {
+        return Ok(()); // never pushed: nothing to compare with
+    };
+    let remote = remote_of(top, branch);
+    if remote == "." {
+        return Ok(()); // a local branch upstream
+    }
+    let upstream = format!("{branch}@{{upstream}}");
+    let tip = |top: &Path| {
+        git(
+            top,
+            &[
+                "rev-parse",
+                "-q",
+                "--verify",
+                &format!("{upstream}^{{commit}}"),
+            ],
+        )
+        .map(text)
+        .ok()
+    };
+    let old = tip(top);
+    git(top, &["fetch", "--prune", "--end-of-options", &remote])?;
+    let shown = format!(
+        "{remote}/{}",
+        merge.strip_prefix("refs/heads/").unwrap_or(&merge)
+    );
+    let Some(new) = tip(top) else {
+        return Err(format!(
+            "{shown} {GONE}: it was deleted there (a merged pull request?). Nothing was pulled or pushed."
+        ));
+    };
+    let Some(old) = old.filter(|o| *o != new) else {
+        return Ok(());
+    };
+    let is_ancestor = |a: &str, b: &str| git(top, &["merge-base", "--is-ancestor", a, b]).is_ok();
+    if is_ancestor(&old, &new) || !is_ancestor(&old, "HEAD") {
+        return Ok(());
+    }
+    let dropped = git(top, &["log", "--format=%h %s", &format!("{new}..{old}")])
+        .map(text)
+        .unwrap_or_default();
+    if dropped.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{shown} {REWRITTEN}. These commits were taken out there, and merging would bring them back:\n{}",
+        dropped.lines().take(8).collect::<Vec<_>>().join("\n")
+    ))
+}
+
+/// What an update says when it kept a copy of the uncommitted changes in
+/// the stash, before the copy's hash in brackets (#163).
+pub const AUTOSTASH_KEPT: &str = "A copy of them is kept in the stash";
 
 /// Sync (#144): bring in the remote's commits with Update Project (stash,
 /// pull, restore), then push. A branch with no upstream has nothing to
 /// bring in: it's pushed and its upstream set. Commits made before this
 /// are safe whatever happens; a stop says what's left to do.
 pub fn sync(top: &Path, branch: &str, rebase: bool) -> Result<String, String> {
+    // Before anything: a deleted or rewritten upstream stops it (#164),
+    // rather than being pushed back.
+    check_upstream(top, branch)?;
+    sync_anyway(top, branch, rebase)
+}
+
+/// Sync without looking at the upstream first (#164): the user chose to
+/// rebase onto or merge a rewritten one.
+pub fn sync_anyway(top: &Path, branch: &str, rebase: bool) -> Result<String, String> {
     let upstream = has_upstream(top, branch);
     let updated = if upstream {
-        update(top, rebase).map_err(|e| {
+        update_anyway(top, rebase).map_err(|e| {
             if conflicts(top).is_empty() {
                 format!("Couldn't update from the remote, so nothing was pushed.\n{e}")
             } else {
@@ -422,7 +555,18 @@ pub fn sync(top: &Path, branch: &str, rebase: bool) -> Result<String, String> {
         format!("{branch} is new on the remote.")
     };
     // The push's porcelain lines are noise once it worked.
-    push(top, branch, false, !upstream)?;
+    push(top, branch, false, !upstream).map_err(|e| {
+        // A first push to a branch the remote already has, with history
+        // of its own: a repository started separately (#165).
+        if !upstream && rejected_as_behind(&e) {
+            let remote = remote_of(top, branch);
+            format!(
+                "{remote} already has a {branch} with commits yours doesn't, so it wasn't replaced. If your repository was started separately, bring theirs in first (git pull --allow-unrelated-histories {remote} {branch}), or push yours to a new branch."
+            )
+        } else {
+            e
+        }
+    })?;
     Ok(updated)
 }
 
@@ -450,6 +594,21 @@ pub struct Outgoing {
 /// The commits `branch` would push: those not on its upstream, or not on
 /// any remote for a new branch.
 pub fn outgoing(top: &Path, branch: &str) -> Result<Outgoing, String> {
+    if git(
+        top,
+        &[
+            "rev-parse",
+            "-q",
+            "--verify",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .is_err()
+    {
+        return Err(format!(
+            "{branch} has no commits yet: make the first commit, then push."
+        ));
+    }
     let upstream = git(
         top,
         &[
@@ -822,8 +981,10 @@ mod tests {
         for words in ["Merge Conflicts", "Resolve…", "Continue merge", "Abort"] {
             assert!(err.contains(words), "{words}: {err}");
         }
-        assert!(err.contains("stash@{0}"), "{err}");
-        assert_eq!(show(&top, &["stash", "list"]).lines().count(), 1);
+        assert!(err.contains("your uncommitted changes come back"), "{err}");
+        // Git keeps them (MERGE_AUTOSTASH), not the stash list.
+        assert_eq!(show(&top, &["stash", "list"]), "");
+        assert!(top.join("notes.txt").exists(), "untracked files stay");
     }
 
     /// The clone pushes a commit (touching `file`), then `top` commits its
@@ -990,5 +1151,177 @@ mod tests {
         assert!(!rejected_as_behind(
             "!\trefs/heads/main:refs/heads/main\t[rejected] (stale info)"
         ));
+    }
+
+    /// #163 (g04): an update stopped on conflicts gives the uncommitted
+    /// changes back after Abort, and after Continue, for merge and rebase.
+    #[test]
+    fn uncommitted_changes_come_back_after_abort_or_continue() {
+        for (rebase, finish) in [
+            (false, "abort"),
+            (true, "abort"),
+            (false, "continue"),
+            (true, "continue"),
+        ] {
+            let (_d, top, _r, clone, _o) = with_remote("acky-autostash-");
+            fs::write(top.join("wip.txt"), "tracked\n").unwrap();
+            git_isolated(&top, &["add", "wip.txt"]);
+            git_isolated(&top, &["commit", "-qm", "wip file"]);
+            git_isolated(&top, &["push", "-q"]);
+            git_isolated(&clone, &["pull", "-q"]);
+            fs::write(clone.join("main.go"), "package main // theirs\n").unwrap();
+            git_isolated(&clone, &["commit", "-qam", "Theirs"]);
+            git_isolated(&clone, &["push", "-q"]);
+            fs::write(top.join("main.go"), "package main // mine\n").unwrap();
+            git_isolated(&top, &["commit", "-qam", "Mine"]);
+            fs::write(top.join("wip.txt"), "uncommitted work\n").unwrap();
+            let err = update(&top, rebase).unwrap_err();
+            assert!(err.contains("conflicts in main.go"), "{err}");
+            let what = format!("rebase {rebase}, {finish}");
+            if finish == "abort" {
+                crate::git::conflict::abort(&top).unwrap();
+            } else {
+                crate::git::conflict::resolve(&top, &top.join("main.go"), "package main\n")
+                    .unwrap();
+                crate::git::conflict::continue_op(&top).unwrap();
+            }
+            assert_eq!(
+                fs::read_to_string(top.join("wip.txt")).unwrap(),
+                "uncommitted work\n",
+                "{what}"
+            );
+            assert_eq!(show(&top, &["stash", "list"]), "", "{what}");
+        }
+    }
+
+    /// #163 (g05): the pull works but putting the changes back clashes:
+    /// the files are named and the copy's hash given, for dropping later.
+    #[test]
+    fn a_clash_putting_changes_back_names_the_copy() {
+        let (_d, top, _r, clone, _o) = with_remote("acky-clash-");
+        fs::write(clone.join("main.go"), "package main // theirs\n").unwrap();
+        git_isolated(&clone, &["commit", "-qam", "Theirs"]);
+        git_isolated(&clone, &["push", "-q"]);
+        fs::write(top.join("main.go"), "package main // my edit\n").unwrap();
+        let err = update(&top, false).unwrap_err();
+        assert!(
+            err.contains("clashed with what came in, in main.go"),
+            "{err}"
+        );
+        let hash = show(&top, &["rev-parse", "refs/stash"]);
+        assert!(
+            err.contains(&format!("{AUTOSTASH_KEPT} ({})", hash.trim())),
+            "{err}"
+        );
+        assert!(!err.contains("stash@{"), "{err}");
+    }
+
+    /// #164 (g06): someone force-pushed to take a commit out. Sync stops
+    /// and names it, instead of merging it back and pushing it; rebasing
+    /// leaves it out.
+    #[test]
+    fn sync_stops_when_the_upstream_was_rewritten() {
+        let (_d, top, remote, clone, _o) = with_remote("acky-rewritten-");
+        fs::write(clone.join("secret.txt"), "hunter2\n").unwrap();
+        git_isolated(&clone, &["add", "."]);
+        git_isolated(&clone, &["commit", "-qm", "oops: committed a secret"]);
+        git_isolated(&clone, &["push", "-q"]);
+        git_isolated(&top, &["pull", "-q", "--no-rebase"]);
+        // They take it out and force-push; I commit on top of the old.
+        git_isolated(&clone, &["reset", "-q", "--hard", "HEAD~1"]);
+        fs::write(clone.join("fixed.txt"), "fixed\n").unwrap();
+        git_isolated(&clone, &["add", "."]);
+        git_isolated(&clone, &["commit", "-qm", "the fix"]);
+        git_isolated(&clone, &["push", "-q", "--force"]);
+        fs::write(top.join("mine.txt"), "mine\n").unwrap();
+        git_isolated(&top, &["add", "."]);
+        git_isolated(&top, &["commit", "-qm", "mine"]);
+        let err = sync(&top, "main", false).unwrap_err();
+        assert!(err.contains(REWRITTEN), "{err}");
+        assert!(err.contains("oops: committed a secret"), "{err}");
+        let on_remote = |top: &Path| {
+            show(
+                top,
+                &[
+                    "--git-dir",
+                    remote.path().to_str().unwrap(),
+                    "log",
+                    "--format=%s",
+                    "main",
+                ],
+            )
+        };
+        assert!(!on_remote(&top).contains("mine"), "nothing pushed");
+        sync_anyway(&top, "main", true).unwrap();
+        let log = on_remote(&top);
+        assert!(log.contains("mine") && log.contains("the fix"), "{log}");
+        assert!(!log.contains("oops"), "left out: {log}");
+    }
+
+    /// #164 (g07): the branch was deleted on the remote (a merged pull
+    /// request). Sync says so instead of pushing it back.
+    #[test]
+    fn sync_stops_when_the_upstream_was_deleted() {
+        let (_d, top, remote, clone, _o) = with_remote("acky-gone-");
+        git_isolated(&top, &["switch", "-q", "-c", "feature"]);
+        fs::write(top.join("f.txt"), "f\n").unwrap();
+        git_isolated(&top, &["add", "."]);
+        git_isolated(&top, &["commit", "-qm", "feature"]);
+        git_isolated(&top, &["push", "-q", "-u", "origin", "feature"]);
+        git_isolated(&clone, &["push", "-q", "origin", "--delete", "feature"]);
+        let err = sync(&top, "feature", false).unwrap_err();
+        assert!(err.contains(GONE), "{err}");
+        let branches = show(
+            &top,
+            &["--git-dir", remote.path().to_str().unwrap(), "branch"],
+        );
+        assert!(!branches.contains("feature"), "not pushed back: {branches}");
+        // Update says the same.
+        assert!(update(&top, false).unwrap_err().contains(GONE));
+    }
+
+    /// #170 (g03): what an update did, in words.
+    #[test]
+    fn an_update_says_what_it_brought_in() {
+        for rebase in [false, true] {
+            let (_d, top, _r, clone, _o) = with_remote("acky-said-");
+            assert_eq!(update(&top, rebase).unwrap(), "Already up to date.");
+            fs::write(clone.join("theirs.txt"), "t\n").unwrap();
+            git_isolated(&clone, &["add", "."]);
+            git_isolated(&clone, &["commit", "-qm", "theirs"]);
+            git_isolated(&clone, &["push", "-q"]);
+            fs::write(top.join("mine.txt"), "m\n").unwrap();
+            git_isolated(&top, &["add", "."]);
+            git_isolated(&top, &["commit", "-qm", "mine"]);
+            let said = update(&top, rebase).unwrap();
+            let expected = if rebase {
+                "Brought in 1 commit from origin/main, and put your 1 commit on top."
+            } else {
+                "Brought in 1 commit from origin/main, merged with yours."
+            };
+            assert_eq!(said, expected);
+        }
+    }
+
+    /// #165 (g01): a new repository synced to a remote that already has a
+    /// main of its own says so, instead of git's "failed to push some refs".
+    #[test]
+    fn a_first_sync_to_a_remote_with_its_own_history_says_so() {
+        let (_d, _top, remote, _clone, _o) = with_remote("acky-unrelated-");
+        let fresh = tempfile::tempdir().unwrap();
+        let top = fresh.path().canonicalize().unwrap();
+        git_isolated(&top, &["init", "-q", "-b", "main"]);
+        git_isolated(
+            &top,
+            &["remote", "add", "origin", remote.path().to_str().unwrap()],
+        );
+        fs::write(top.join("other.txt"), "x\n").unwrap();
+        git_isolated(&top, &["add", "."]);
+        git_isolated(&top, &["commit", "-qm", "separate"]);
+        let err = sync(&top, "main", false).unwrap_err();
+        assert!(
+            err.starts_with("origin already has a main with commits yours doesn't"),
+            "{err}"
+        );
     }
 }

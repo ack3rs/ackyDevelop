@@ -5,9 +5,10 @@
 //! rename, delete, merge, rebase, fetch, pull, push) run here too and
 //! report git's own message when it refuses.
 //!
-//! It runs the `git` command (as the plan proposes), on one worker thread,
-//! so SSH, credential helpers, hooks and worktrees behave as in the
-//! terminal and the UI never waits. `GIT_OPTIONAL_LOCKS=0` keeps these
+//! It runs the `git` command (as the plan proposes), reads on one thread
+//! and actions on another (#160), so SSH, credential helpers, hooks and
+//! worktrees behave as in the terminal, the UI never waits, and a slow
+//! action never holds up the status bar. Actions can be stopped. `GIT_OPTIONAL_LOCKS=0` keeps these
 //! read-only calls from taking the index lock a running `git` might need.
 //! The handle is cheap to clone.
 
@@ -18,11 +19,14 @@ pub mod locked;
 pub mod review;
 pub mod rollback;
 pub mod stash;
+#[cfg(test)]
+mod torture;
 pub mod work;
 pub mod worktree;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -60,8 +64,11 @@ pub struct Branch {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Check out a local branch, a remote one (as a new tracking branch),
-    /// or any revision (detached).
+    /// or any revision (detached). Refused when it would leave commits on
+    /// no branch behind (#167).
     Checkout(String),
+    /// Check out, leaving a detached HEAD's commits behind (#167).
+    CheckoutLeaving(String),
     /// Create `name` from `from` (or HEAD), checking it out if asked.
     NewBranch {
         name: String,
@@ -113,6 +120,13 @@ pub enum Action {
         paths: Vec<PathBuf>,
         rebase: bool,
     },
+    /// Go on with an Update (or, with `push`, a Sync) that stopped because
+    /// the upstream was rewritten (#164): `rebase` puts my commits onto
+    /// theirs (git's fork-point drops what they took out), else merge.
+    Resume {
+        rebase: bool,
+        push: bool,
+    },
     /// Save a conflicted file's resolution and mark it resolved (#17).
     Resolve {
         path: PathBuf,
@@ -156,13 +170,21 @@ pub enum Action {
 impl Action {
     /// What's happening, for the status bar.
     pub fn label(&self) -> String {
+        let short = |r: &str| {
+            r.strip_prefix("refs/remotes/")
+                .or_else(|| r.strip_prefix("refs/heads/"))
+                .unwrap_or(r)
+                .to_owned()
+        };
         match self {
-            Action::Checkout(b) => format!("Checking out {b}"),
+            Action::Checkout(b) | Action::CheckoutLeaving(b) => {
+                format!("Checking out {}", short(b))
+            }
             Action::NewBranch { name, .. } => format!("Creating {name}"),
             Action::Rename { to, .. } => format!("Renaming to {to}"),
             Action::Delete { name, .. } => format!("Deleting {name}"),
-            Action::Merge(b) => format!("Merging {b}"),
-            Action::RebaseOnto(b) => format!("Rebasing onto {b}"),
+            Action::Merge(b) => format!("Merging {}", short(b)),
+            Action::RebaseOnto(b) => format!("Rebasing onto {}", short(b)),
             Action::CheckoutAndRebase(b) => format!("Rebasing {b}"),
             Action::Fetch => "Fetching".to_owned(),
             Action::Pull(b) => format!("Updating {b}"),
@@ -171,7 +193,8 @@ impl Action {
             Action::Commit { push: true, .. } => "Committing and pushing".to_owned(),
             Action::PushWith { branch, .. } => format!("Pushing {branch}"),
             Action::Update { .. } => "Updating the project".to_owned(),
-            Action::Sync { .. } => "Syncing".to_owned(),
+            Action::Sync { .. } | Action::Resume { push: true, .. } => "Syncing".to_owned(),
+            Action::Resume { push: false, .. } => "Updating the project".to_owned(),
             Action::Resolve { path, .. } => format!(
                 "Resolving {}",
                 path.file_name()
@@ -195,6 +218,8 @@ impl Action {
 pub struct Outcome {
     pub action: Action,
     pub result: Result<String, String>,
+    /// Git's own words, when the error above was made shorter (#170).
+    pub raw: Option<String>,
 }
 
 #[derive(Default)]
@@ -203,17 +228,26 @@ struct State {
     top: Option<PathBuf>,
     /// Looked for the repository (whether found or not).
     checked: bool,
+    /// There's a `.git` but git can't read it (#161): why, with a hint.
+    damaged: Option<String>,
+    /// Why the last status failed, if it did (#161).
+    status_error: Option<String>,
+    /// Why listing the branches failed, if it did.
+    branches_error: Option<String>,
     head: Option<String>,
     branch: Option<String>,
+    /// HEAD is a commit, not a branch (#167).
+    detached: bool,
     bases: HashMap<PathBuf, Base>,
     /// Bumped when HEAD or any base changes.
     version: u64,
-    /// Branches, once listed (after the first `load_branches`).
-    branches: Option<Vec<Branch>>,
+    /// Branches, once listed (after the first `load_branches`). Shared,
+    /// not copied, with the popup every frame (#171).
+    branches: Option<Arc<Vec<Branch>>>,
     /// Local branches checked out recently, newest first (from the reflog).
     recent: Vec<String>,
-    /// The action running now.
-    busy: Option<Action>,
+    /// The action running now, and since when.
+    busy: Option<(Action, std::time::Instant)>,
     /// The last action's outcome, until taken.
     outcome: Option<Outcome>,
     /// Changed files (#15), once listed.
@@ -222,10 +256,15 @@ struct State {
     ignored: Option<Vec<PathBuf>>,
     /// A merge, rebase… in progress (#17), as of the last status.
     operation: Option<conflict::Operation>,
+    /// That operation was left half-recorded (#166).
+    stale: bool,
     /// Files and lines changed since HEAD (#136), as of the last status.
     stat: Option<work::DiffStat>,
     /// What a rejected push does (from the settings).
     sync: work::Sync,
+    /// Actions finished. A read that began before one finished is older
+    /// than what the action wrote, and is dropped.
+    finished: u64,
 }
 
 type ReadJob = Box<dyn FnOnce(&Path) + Send>;
@@ -235,13 +274,18 @@ enum Job {
     Base(PathBuf),
     Branches,
     Status,
-    Run(Action),
 }
 
+/// Reads (status, branches, bases, logs) run on one thread and actions on
+/// another (#160), so a slow hook or a remote that doesn't answer holds up
+/// only the action, never the status bar, gutter or Commit tool.
 #[derive(Clone)]
 pub struct Repo {
     state: Arc<Mutex<State>>,
     jobs: Sender<Job>,
+    actions: Sender<Action>,
+    /// Set to stop the running action.
+    stop: Arc<AtomicBool>,
 }
 
 /// The git executable: PATH first, then where macOS and Homebrew put it
@@ -284,12 +328,44 @@ fn git_env(
     env: &[(&str, &str)],
 ) -> Result<Vec<u8>, String> {
     let mut cmd = command(dir);
+    let remote = talks_to_remote(args);
+    if remote {
+        // A remote that stops answering fails instead of hanging (#160):
+        // HTTPS gives up below 1 KB/s for 30 s, SSH after 15 s to connect
+        // or a minute of silence, unless the user set their own ssh.
+        cmd.args([
+            "-c",
+            "http.lowSpeedLimit=1000",
+            "-c",
+            "http.lowSpeedTime=30",
+        ]);
+        // ssh asks for a passphrase or a new host key on a terminal the
+        // app may have been started from; this makes it fail instead.
+        cmd.env("SSH_ASKPASS_REQUIRE", "force");
+        let own_ssh = std::env::var_os("GIT_SSH_COMMAND").is_some()
+            || std::env::var_os("GIT_SSH").is_some()
+            || command(dir)
+                .args(["config", "--get", "core.sshCommand"])
+                .output()
+                .is_ok_and(|o| !o.stdout.trim_ascii().is_empty());
+        if !own_ssh {
+            cmd.env(
+                "GIT_SSH_COMMAND",
+                "ssh -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4",
+            );
+        }
+    }
     if locked::only_looks(args) {
         locked::lock_down(&mut cmd, dir);
     }
     cmd.envs(env.iter().copied());
     cmd.args(args).args(path);
-    let out = cmd.output().map_err(|e| e.to_string())?;
+    let stop = STOP.with(|s| s.borrow().clone());
+    let out = match stop {
+        // On the action thread: Stop works, and a remote has a deadline.
+        Some(stop) => wait_or_stop(cmd, &stop, remote.then_some(REMOTE_DEADLINE))?,
+        None => cmd.output().map_err(|e| e.to_string())?,
+    };
     if out.status.success() {
         Ok(out.stdout)
     } else {
@@ -298,6 +374,77 @@ fn git_env(
         let std = String::from_utf8_lossy(&out.stdout);
         Err(format!("{}\n{}", err.trim(), std.trim()).trim().to_owned())
     }
+}
+
+/// How long one fetch, pull or push may take in all.
+const REMOTE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(600);
+
+thread_local! {
+    /// Set on the action thread: git it runs stops when this is set.
+    static STOP: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether git `args` reach a remote (and so can wait on the network).
+fn talks_to_remote(args: &[&str]) -> bool {
+    let mut words = args.iter().copied();
+    while let Some(word) = words.next() {
+        if word == "-c" {
+            words.next();
+        } else if !word.starts_with('-') {
+            return matches!(word, "fetch" | "pull" | "push" | "ls-remote");
+        }
+    }
+    false
+}
+
+/// Run `cmd` in its own process group (hooks, ssh and credential helpers
+/// with it) until it ends, `stop` is set or `deadline` passes.
+fn wait_or_stop(
+    mut cmd: Command,
+    stop: &AtomicBool,
+    deadline: Option<std::time::Duration>,
+) -> Result<std::process::Output, String> {
+    use std::time::{Duration, Instant};
+    cmd.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let child = cmd.spawn().map_err(|e| e.to_string())?;
+    let pid = child.id();
+    let (done, finished) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(child.wait_with_output());
+    });
+    let start = Instant::now();
+    let why = loop {
+        match finished.recv_timeout(Duration::from_millis(25)) {
+            Ok(out) => return out.map_err(|e| e.to_string()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err("git vanished".into()),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if stop.load(Ordering::Relaxed) {
+            break "Stopped".to_owned();
+        }
+        if let Some(d) = deadline
+            && start.elapsed() > d
+        {
+            break format!(
+                "Gave up after {} minutes: the remote is still not done",
+                d.as_secs() / 60
+            );
+        }
+    };
+    // TERM first, so git removes its lock files; KILL if it lingers.
+    #[cfg(unix)]
+    if let Some(group) = rustix::process::Pid::from_raw(pid as i32) {
+        use rustix::process::{Signal, kill_process_group};
+        let _ = kill_process_group(group, Signal::TERM);
+        if finished.recv_timeout(Duration::from_secs(2)).is_err() {
+            let _ = kill_process_group(group, Signal::KILL);
+            let _ = finished.recv_timeout(Duration::from_secs(2));
+        }
+    }
+    Err(why)
 }
 
 /// Git, ready to run in `dir` without asking anything in a terminal.
@@ -320,6 +467,147 @@ fn command(dir: &Path) -> Command {
 
 fn text(bytes: Vec<u8>) -> String {
     String::from_utf8_lossy(&bytes).trim_end().to_owned()
+}
+
+/// What a checkout refused for leaving commits behind says (#167).
+pub const LEAVES_COMMITS: &str = "on no branch, and checking out would leave them behind";
+
+/// The local branch for remote branch `remote` (`origin/feat/x`,
+/// `my/fork/feat/x`): the name after its remote, the longest remote name
+/// that fits, since remote names can hold a `/` too (#168).
+fn local_name(top: &Path, remote: &str) -> String {
+    let remotes = git(top, &["remote"]).map(text).unwrap_or_default();
+    remotes
+        .lines()
+        .filter_map(|r| remote.strip_prefix(r)?.strip_prefix('/'))
+        .min_by_key(|rest| rest.len())
+        .or_else(|| remote.split_once('/').map(|(_, n)| n))
+        .unwrap_or(remote)
+        .to_owned()
+}
+
+/// Whether `name` can be a branch's name, in words if not (#168).
+fn valid_branch_name(top: &Path, name: &str) -> Result<(), String> {
+    if name.starts_with('-') || git(top, &["check-ref-format", "--branch", name]).is_err() {
+        return Err(format!(
+            "'{name}' isn't a valid branch name: no spaces, no leading '-', and none of ~ ^ : ? * [ \\ or '..'."
+        ));
+    }
+    Ok(())
+}
+
+/// The top folder of the repository containing `root`, if any, and why
+/// git can't read it when there's a `.git` it can't use (#161): a corrupt
+/// HEAD or config, or a `.git` file pointing at a folder that's gone.
+fn find_top(root: &Path) -> (Option<PathBuf>, Option<String>) {
+    match git(root, &["rev-parse", "--show-toplevel"]) {
+        Ok(out) => (PathBuf::from(text(out)).canonicalize().ok(), None),
+        Err(e) if root.ancestors().any(|d| d.join(".git").exists()) => (None, Some(with_hint(e))),
+        Err(_) => (None, None),
+    }
+}
+
+/// Git's message made short (#170): `hint:` lines and boilerplate left
+/// out, and known cases said plainly. The full text stays in the Activity
+/// log.
+pub(crate) fn tidy(err: &str) -> String {
+    let lines = || err.lines().map(str::trim);
+    if err.contains("gpg failed to sign the data") {
+        let why = lines().find_map(|l| {
+            let l = l
+                .strip_prefix("error: gpg failed to sign the data: ")
+                .unwrap_or(l);
+            l.strip_prefix("gpg: ")
+        });
+        return format!(
+            "Git couldn't sign the commit{}. Check user.signingkey, or turn off commit.gpgsign.",
+            why.map(|w| format!(" (gpg: {})", w.split(" [GNUPG:]").next().unwrap_or(w)))
+                .unwrap_or_default()
+        );
+    }
+    if let Some(r) =
+        lines().find_map(|l| l.strip_prefix("Your configuration specifies to merge with the ref '"))
+    {
+        let r = r.split('\'').next().unwrap_or(r);
+        return format!(
+            "{} no longer exists on the remote.",
+            r.strip_prefix("refs/heads/").unwrap_or(r)
+        );
+    }
+    if err.contains("There is no tracking information for the current branch") {
+        return "This branch has no upstream to update from yet: push it first (Sync does both)."
+            .into();
+    }
+    if err.contains("refusing to update checked out branch") {
+        return "The remote is a repository with that branch checked out, so git won't push to it. Push to a bare repository, or to another branch.".into();
+    }
+    if err.contains("untracked working tree files would be overwritten") {
+        let files: Vec<&str> = err
+            .lines()
+            .filter(|l| l.starts_with('\t'))
+            .map(str::trim)
+            .collect();
+        return format!(
+            "Files git isn't tracking are in the way of what came in: {}. Move or delete them, then try again.",
+            files.join(", ")
+        );
+    }
+    const BOILERPLATE: &[&str] = &[
+        "Please make sure you have the correct access rights",
+        "and the repository exists.",
+    ];
+    err.lines()
+        .filter(|l| !l.trim_start().starts_with("hint:") && !BOILERPLATE.contains(&l.trim()))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_owned()
+}
+
+/// Git's message, with what to do about it when it's a known breakage.
+pub(crate) fn with_hint(err: String) -> String {
+    match hint(&err) {
+        Some(h) => format!("{err}\n\n{h}"),
+        None => err,
+    }
+}
+
+/// What to do about a damaged or locked repository, from git's message.
+fn hint(err: &str) -> Option<&'static str> {
+    let e = err.to_ascii_lowercase();
+    Some(if e.contains("index.lock") && e.contains("file exists") {
+        "Another git may be running. If none is (a crash can leave the lock behind), \
+         delete .git/index.lock and try again."
+    } else if e.contains("index file smaller than expected")
+        || e.contains("index file corrupt")
+        || e.contains("bad signature")
+    {
+        "The index (.git/index) is damaged. Deleting it and running git reset rebuilds it \
+         from HEAD; your files are kept."
+    } else if e.contains("bad config line") || e.contains("bad config variable") {
+        "Git can't read its config: fix the line it names."
+    } else if e.contains("packed-refs") {
+        "The list of branches (.git/packed-refs) is damaged: fix or remove the line it names."
+    } else if e.contains("bad object")
+        || e.contains("bad tree")
+        || e.contains("unable to read tree")
+        || e.contains("unable to parse commit")
+        || e.contains("does not point to a valid object")
+        || e.contains("packfile")
+        || e.contains("loose object")
+    {
+        "Some of the repository's data is missing or damaged. Run git fsck to see what, \
+         then fetch it again from the remote or clone afresh."
+    } else if e.contains("refusing to merge unrelated histories") {
+        "Your repository and the remote's were started separately and share no commits. \
+         To bring theirs in anyway, run git pull --allow-unrelated-histories; or push \
+         yours to a new branch."
+    } else if e.contains("not a git repository") {
+        "There's a .git here, but git can't read it: a damaged .git/HEAD, or a .git file \
+         pointing at a folder that's gone."
+    } else {
+        return None;
+    })
 }
 
 /// The file's base: its text at HEAD, New, or Untracked.
@@ -347,9 +635,11 @@ fn read_base(top: &Path, rel: &str) -> Base {
 }
 
 /// Every branch, local then remote, sorted by name.
-fn load_branches(top: &Path) -> Vec<Branch> {
-    let format = "%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)";
-    let Ok(out) = git(
+fn load_branches(top: &Path) -> Result<Vec<Branch>, String> {
+    // The full upstream, shortened below: `upstream:short` says
+    // `remotes/origin/main` when a local branch is called `origin/main` too.
+    let format = "%(refname)%00%(HEAD)%00%(upstream)%00%(upstream:track,nobracket)";
+    let out = git(
         top,
         &[
             "for-each-ref",
@@ -357,16 +647,19 @@ fn load_branches(top: &Path) -> Vec<Branch> {
             "refs/heads",
             "refs/remotes",
         ],
-    ) else {
-        return Vec::new();
-    };
+    )?;
     let mut branches: Vec<Branch> = String::from_utf8_lossy(&out)
         .lines()
         .filter_map(|line| {
             let mut f = line.split('\0');
             let refname = f.next()?;
             let head = f.next()? == "*";
-            let upstream = f.next().filter(|u| !u.is_empty()).map(str::to_owned);
+            let upstream = f.next().filter(|u| !u.is_empty()).map(|u| {
+                u.strip_prefix("refs/remotes/")
+                    .or_else(|| u.strip_prefix("refs/heads/"))
+                    .unwrap_or(u)
+                    .to_owned()
+            });
             let track = f.next().unwrap_or_default();
             let (name, remote) = if let Some(n) = refname.strip_prefix("refs/heads/") {
                 (n.to_owned(), false)
@@ -395,8 +688,25 @@ fn load_branches(top: &Path) -> Vec<Branch> {
             })
         })
         .collect();
+    // A new repository's branch has no commits yet, so no ref to list
+    // (#165): it's still the current one.
+    if !branches.iter().any(|b| b.current)
+        && let Ok(name) = git(top, &["symbolic-ref", "--short", "-q", "HEAD"]).map(text)
+        && !name.is_empty()
+        && git(top, &["rev-parse", "-q", "--verify", "HEAD"]).is_err()
+    {
+        branches.push(Branch {
+            name,
+            remote: false,
+            current: true,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+            gone: false,
+        });
+    }
     branches.sort_by(|a, b| a.remote.cmp(&b.remote).then(a.name.cmp(&b.name)));
-    branches
+    Ok(branches)
 }
 
 /// Local branches checked out recently, newest first, from the reflog.
@@ -433,7 +743,12 @@ fn run(
     sync: work::Sync,
 ) -> Result<String, String> {
     let ok = |out: Vec<u8>| text(out);
-    let current = branches.iter().find(|b| b.current).map(|b| b.name.clone());
+    // From HEAD, not the list: a branch with no commits yet isn't listed
+    // (#165), but it's the branch a first commit lands on.
+    let current = git(top, &["symbolic-ref", "--short", "-q", "HEAD"])
+        .ok()
+        .map(text)
+        .filter(|b| !b.is_empty());
     // Update Project updates the current branch, so only its push retries.
     let sync_here = |b: &str| {
         if current.as_deref() == Some(b) {
@@ -446,23 +761,63 @@ fn run(
         }
     };
     match action {
-        Action::Checkout(target) => {
-            // A remote branch with no local one: make a tracking branch.
-            let remote = branches.iter().find(|b| b.remote && &b.name == target);
-            match remote {
-                Some(r) => {
-                    let local = r.name.split_once('/').map_or(r.name.as_str(), |(_, n)| n);
-                    if branches.iter().any(|b| !b.remote && b.name == local) {
-                        git(top, &["switch", local]).map(ok)
-                    } else {
-                        git(top, &["switch", "--track", target]).map(ok)
-                    }
+        // What's typed never reaches git as an option (#168): names and
+        // revisions come after `--end-of-options`, and new names are checked.
+        Action::Checkout(target) | Action::CheckoutLeaving(target) => {
+            // Commits made on a detached HEAD belong to no branch: leaving
+            // them is asked about first (#167).
+            if matches!(action, Action::Checkout(_)) && current.is_none() {
+                let orphans = git(
+                    top,
+                    &[
+                        "log",
+                        "--format=%h %s",
+                        "HEAD",
+                        "--not",
+                        "--branches",
+                        "--remotes",
+                        "--tags",
+                    ],
+                )
+                .map(text)
+                .unwrap_or_default();
+                if !orphans.is_empty() {
+                    let n = orphans.lines().count();
+                    return Err(format!(
+                        "{n} commit{} {LEAVES_COMMITS}:\n{}",
+                        if n == 1 { " is" } else { "s are" },
+                        orphans.lines().take(5).collect::<Vec<_>>().join("\n")
+                    ));
                 }
-                None if branches.iter().any(|b| !b.remote && &b.name == target) => {
-                    git(top, &["switch", target]).map(ok)
+            }
+            let local = |name: &str| branches.iter().any(|b| !b.remote && b.name == name);
+            // The popup names a remote branch in full, as a local branch
+            // can be called `origin/main` too; a typed one by its short name.
+            let remote = target.strip_prefix("refs/remotes/").or_else(|| {
+                (!local(target) && branches.iter().any(|b| b.remote && &b.name == target))
+                    .then_some(target.as_str())
+            });
+            if let Some(remote) = remote {
+                // A remote branch: its local one, made to track it if new.
+                let name = local_name(top, remote);
+                if local(&name) {
+                    git(top, &["switch", "--end-of-options", &name]).map(ok)
+                } else {
+                    let full = format!("refs/remotes/{remote}");
+                    git(
+                        top,
+                        &["switch", "-c", &name, "--track", "--end-of-options", &full],
+                    )
+                    .map(ok)
                 }
+            } else if let Some(name) = target
+                .strip_prefix("refs/heads/")
+                .or(local(target).then_some(target.as_str()))
+            {
+                git(top, &["switch", "--end-of-options", name]).map(ok)
+            } else {
                 // A tag or revision: detached.
-                None => git(top, &["switch", "--detach", target]).map(ok),
+                git(top, &["switch", "--detach", "--end-of-options", target]).map(ok)
             }
         }
         Action::NewBranch {
@@ -470,22 +825,33 @@ fn run(
             from,
             checkout,
         } => {
+            valid_branch_name(top, name)?;
             let start = from.as_deref().unwrap_or("HEAD");
             if *checkout {
-                git(top, &["switch", "-c", name, start]).map(ok)
+                git(top, &["switch", "-c", name, "--end-of-options", start]).map(ok)
             } else {
-                git(top, &["branch", name, start]).map(ok)
+                git(top, &["branch", "--end-of-options", name, start]).map(ok)
             }
         }
-        Action::Rename { from, to } => git(top, &["branch", "-m", from, to]).map(ok),
-        Action::Delete { name, force } => {
-            git(top, &["branch", if *force { "-D" } else { "-d" }, name]).map(ok)
+        Action::Rename { from, to } => {
+            valid_branch_name(top, to)?;
+            git(top, &["branch", "-m", "--end-of-options", from, to]).map(ok)
         }
-        Action::Merge(b) => git(top, &["merge", "--no-edit", b]).map(ok),
-        Action::RebaseOnto(b) => git(top, &["rebase", b]).map(ok),
+        Action::Delete { name, force } => git(
+            top,
+            &[
+                "branch",
+                if *force { "-D" } else { "-d" },
+                "--end-of-options",
+                name,
+            ],
+        )
+        .map(ok),
+        Action::Merge(b) => git(top, &["merge", "--no-edit", "--end-of-options", b]).map(ok),
+        Action::RebaseOnto(b) => git(top, &["rebase", "--end-of-options", b]).map(ok),
         Action::CheckoutAndRebase(b) => {
             let onto = current.ok_or("No current branch to rebase onto")?;
-            git(top, &["rebase", &onto, b]).map(ok)
+            git(top, &["rebase", "--end-of-options", &onto, b]).map(ok)
         }
         Action::Fetch => git(top, &["fetch", "--all", "--prune"]).map(ok),
         Action::Pull(b) => {
@@ -494,13 +860,18 @@ fn run(
             } else {
                 // Fast-forward another branch from its upstream without
                 // checking it out.
-                let up = branches
-                    .iter()
-                    .find(|x| !x.remote && &x.name == b)
-                    .and_then(|x| x.upstream.clone())
+                // The upstream's remote and branch as git has them, not
+                // split at the first `/` (#168): a remote can be `my/fork`,
+                // and the upstream can be a local branch (remote `.`).
+                let format = "--format=%(upstream:remotename)%00%(upstream:remoteref)";
+                let up = git(top, &["for-each-ref", format, &format!("refs/heads/{b}")])
+                    .map(text)
+                    .unwrap_or_default();
+                let (remote, branch) = up
+                    .split_once('\0')
+                    .filter(|(r, b)| !r.is_empty() && !b.is_empty())
                     .ok_or_else(|| format!("{b} has no upstream to update from"))?;
-                let (remote, branch) = up.split_once('/').ok_or("Odd upstream name")?;
-                git(top, &["fetch", remote, &format!("{branch}:{b}")]).map(ok)
+                git(top, &["fetch", remote, &format!("{branch}:refs/heads/{b}")]).map(ok)
             }
         }
         Action::Commit {
@@ -533,6 +904,16 @@ fn run(
             sync_here(branch),
         ),
         Action::Update { rebase } => work::update(top, *rebase),
+        Action::Resume { rebase, push } => {
+            let branch = current
+                .clone()
+                .ok_or("There's no branch to update (detached HEAD)")?;
+            if *push {
+                work::sync_anyway(top, &branch, *rebase)
+            } else {
+                work::update_anyway(top, *rebase)
+            }
+        }
         Action::Sync {
             message,
             paths,
@@ -568,6 +949,18 @@ fn run(
             worktree::remove(top, wt, *force)
         }
         Action::Push(b) => {
+            // Its upstream was deleted on the remote: pushing would bring
+            // it back, so that's asked about (#164).
+            if let Some(gone) = branches
+                .iter()
+                .find(|x| !x.remote && &x.name == b && x.gone)
+            {
+                return Err(format!(
+                    "{} {}: it was deleted there (a merged pull request?). Nothing was pushed.",
+                    gone.upstream.as_deref().unwrap_or(b),
+                    work::GONE
+                ));
+            }
             let has_upstream = branches
                 .iter()
                 .any(|x| !x.remote && &x.name == b && x.upstream.is_some());
@@ -579,26 +972,58 @@ fn run(
 impl Repo {
     /// Watch the repository containing `root` (if any). The first lookup
     /// runs at once; `wake` repaints when answers arrive.
-    pub fn open(root: &Path, wake: impl Fn() + Send + 'static) -> Self {
+    pub fn open(root: &Path, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let state = Arc::new(Mutex::new(State::default()));
+        let wake = Arc::new(wake);
         let (jobs, rx) = mpsc::channel::<Job>();
+        let (actions, action_rx) = mpsc::channel::<Action>();
+        let (found, lookup) = mpsc::channel::<()>();
+        let stop = Arc::new(AtomicBool::new(false));
         let shared = state.clone();
         let root = root.to_path_buf();
+        let read_wake = wake.clone();
         std::thread::spawn(move || {
-            let top = git(&root, &["rev-parse", "--show-toplevel"])
-                .ok()
-                .map(text)
-                .map(PathBuf::from)
-                .and_then(|p| p.canonicalize().ok());
+            let wake = read_wake;
+            let (top, damaged) = find_top(&root);
             if let Ok(mut s) = shared.lock() {
                 s.top.clone_from(&top);
+                s.damaged = damaged;
                 s.checked = true;
             }
+            let _ = found.send(());
             wake();
-            let Some(top) = top else {
-                return; // not a repository: nothing else to do
-            };
+            let mut top = top;
             while let Ok(job) = rx.recv() {
+                // Refresh (on focus and every two seconds) looks again when
+                // there's no repository or its `.git` has gone (#162):
+                // `git init` after opening, or `rm -rf .git`.
+                if matches!(job, Job::Refresh)
+                    && top.as_ref().is_none_or(|t| !t.join(".git").exists())
+                {
+                    let (now, damaged) = find_top(&root);
+                    let same = shared.lock().is_ok_and(|s| s.damaged == damaged);
+                    if now != top || !same {
+                        top.clone_from(&now);
+                        if let Ok(mut s) = shared.lock() {
+                            let (sync, finished) = (s.sync, s.finished);
+                            *s = State {
+                                top: now,
+                                damaged,
+                                checked: true,
+                                sync,
+                                finished,
+                                busy: s.busy.take(),
+                                version: s.version + 1,
+                                ..State::default()
+                            };
+                        }
+                        wake();
+                    }
+                }
+                let Some(top) = top.clone() else {
+                    continue; // not a repository (yet)
+                };
+                let began = shared.lock().map_or(0, |s| s.finished);
                 match job {
                     Job::Read(read) => {
                         read(&top);
@@ -606,12 +1031,17 @@ impl Repo {
                     }
                     Job::Refresh => {
                         let head = git(&top, &["rev-parse", "HEAD"]).ok().map(text);
-                        let branch = git(&top, &["symbolic-ref", "--short", "-q", "HEAD"])
+                        let named = git(&top, &["symbolic-ref", "--short", "-q", "HEAD"])
                             .ok()
                             .map(text)
-                            .filter(|b| !b.is_empty())
-                            .or_else(|| head.as_ref().map(|h| h.chars().take(7).collect()));
+                            .filter(|b| !b.is_empty());
+                        let detached = named.is_none() && head.is_some();
+                        let branch =
+                            named.or_else(|| head.as_ref().map(|h| h.chars().take(7).collect()));
                         let Ok(mut s) = shared.lock() else { return };
+                        if s.finished != began {
+                            continue;
+                        }
                         if s.head != head || s.branch != branch {
                             // A new commit or checkout: every base is stale.
                             if s.head != head {
@@ -619,15 +1049,21 @@ impl Repo {
                             }
                             s.head = head;
                             s.branch = branch;
+                            s.detached = detached;
                             s.version += 1;
                             let listed = s.branches.is_some();
                             drop(s);
                             if listed {
                                 // Keep a shown list in step with outside checkouts.
                                 let branches = load_branches(&top);
-                                let recent = load_recent(&top, &branches);
-                                if let Ok(mut s) = shared.lock() {
-                                    s.branches = Some(branches);
+                                let recent =
+                                    load_recent(&top, branches.as_deref().unwrap_or_default());
+                                if let Ok(mut s) = shared.lock()
+                                    && s.finished == began
+                                {
+                                    s.branches_error =
+                                        branches.as_ref().err().cloned().map(with_hint);
+                                    s.branches = Some(Arc::new(branches.unwrap_or_default()));
                                     s.recent = recent;
                                 }
                             }
@@ -636,66 +1072,43 @@ impl Repo {
                     }
                     Job::Branches => {
                         let branches = load_branches(&top);
-                        let recent = load_recent(&top, &branches);
-                        if let Ok(mut s) = shared.lock() {
-                            s.branches = Some(branches);
+                        let recent = load_recent(&top, branches.as_deref().unwrap_or_default());
+                        if let Ok(mut s) = shared.lock()
+                            && s.finished == began
+                        {
+                            s.branches_error = branches.as_ref().err().cloned().map(with_hint);
+                            s.branches = Some(Arc::new(branches.unwrap_or_default()));
                             s.recent = recent;
                             s.version += 1;
                         }
                         wake();
                     }
                     Job::Status => {
-                        let (changes, ignored) = work::status_and_ignored(&top).ok().unzip();
+                        let status = work::status_and_ignored(&top);
+                        let status_error = status.as_ref().err().cloned().map(with_hint);
+                        let (changes, ignored) = status.ok().unzip();
                         let operation = conflict::operation(&top);
+                        let stale = operation.is_some() && conflict::stale(&top);
                         let stat = changes.as_deref().map(|c| work::diff_stat(&top, c));
                         if let Ok(mut s) = shared.lock()
+                            && s.finished == began
                             && (s.changes != changes
+                                || s.status_error != status_error
                                 || s.ignored != ignored
                                 || s.operation != operation
+                                || s.stale != stale
                                 || s.stat != stat)
                         {
                             s.changes = changes;
+                            s.status_error = status_error;
                             s.ignored = ignored;
                             s.operation = operation;
+                            s.stale = stale;
                             s.stat = stat;
                             s.version += 1;
                             drop(s);
                             wake();
                         }
-                    }
-                    Job::Run(action) => {
-                        let branches = load_branches(&top);
-                        let sync = shared.lock().map(|s| s.sync).unwrap_or_default();
-                        let result = run(&top, &action, &branches, sync);
-                        let (changes, ignored) = work::status_and_ignored(&top).ok().unzip();
-                        let operation = conflict::operation(&top);
-                        let stat = changes.as_deref().map(|c| work::diff_stat(&top, c));
-                        // Afterwards: fresh HEAD, branch, list and bases.
-                        let head = git(&top, &["rev-parse", "HEAD"]).ok().map(text);
-                        let branch = git(&top, &["symbolic-ref", "--short", "-q", "HEAD"])
-                            .ok()
-                            .map(text)
-                            .filter(|b| !b.is_empty())
-                            .or_else(|| head.as_ref().map(|h| h.chars().take(7).collect()));
-                        let branches = load_branches(&top);
-                        let recent = load_recent(&top, &branches);
-                        if let Ok(mut s) = shared.lock() {
-                            if s.head != head {
-                                s.bases.clear();
-                            }
-                            s.head = head;
-                            s.branch = branch;
-                            s.branches = Some(branches);
-                            s.recent = recent;
-                            s.busy = None;
-                            s.changes = changes;
-                            s.ignored = ignored;
-                            s.operation = operation;
-                            s.stat = stat;
-                            s.outcome = Some(Outcome { action, result });
-                            s.version += 1;
-                        }
-                        wake();
                     }
                     Job::Base(path) => {
                         let Ok(rel) = path.strip_prefix(&top) else {
@@ -707,7 +1120,12 @@ impl Repo {
                         let rel = rel.to_string_lossy().replace('\\', "/");
                         let base = read_base(&top, &rel);
                         if let Ok(mut s) = shared.lock() {
-                            s.bases.insert(path, base);
+                            if s.finished == began {
+                                s.bases.insert(path, base);
+                            } else {
+                                // HEAD may have moved: asked again next time.
+                                s.bases.remove(&path);
+                            }
                             s.version += 1;
                         }
                         wake();
@@ -715,7 +1133,90 @@ impl Repo {
                 }
             }
         });
-        let repo = Self { state, jobs };
+        let shared = state.clone();
+        let stopper = stop.clone();
+        std::thread::spawn(move || {
+            STOP.with(|s| *s.borrow_mut() = Some(stopper.clone()));
+            // Actions wait for the lookup; none come without a repository.
+            if lookup.recv().is_err() {
+                return;
+            }
+            while let Ok(action) = action_rx.recv() {
+                let Some(top) = shared.lock().ok().and_then(|s| s.top.clone()) else {
+                    if let Ok(mut s) = shared.lock() {
+                        s.busy = None;
+                        s.outcome = Some(Outcome {
+                            action,
+                            result: Err("This folder is no longer a Git repository".into()),
+                            raw: None,
+                        });
+                    }
+                    wake();
+                    continue;
+                };
+                let branches = load_branches(&top).unwrap_or_default();
+                let sync = shared.lock().map(|s| s.sync).unwrap_or_default();
+                stopper.store(false, Ordering::Relaxed);
+                let result = run(&top, &action, &branches, sync);
+                // Short and plain for the notice; git's own words kept.
+                let raw = result
+                    .as_ref()
+                    .err()
+                    .filter(|raw| tidy(raw) != raw.trim())
+                    .cloned();
+                let result = result.map_err(|e| with_hint(tidy(&e)));
+                // What follows only reads: Stop doesn't apply to it.
+                stopper.store(false, Ordering::Relaxed);
+                let status = work::status_and_ignored(&top);
+                let status_error = status.as_ref().err().cloned().map(with_hint);
+                let (changes, ignored) = status.ok().unzip();
+                let operation = conflict::operation(&top);
+                let stale = operation.is_some() && conflict::stale(&top);
+                let stat = changes.as_deref().map(|c| work::diff_stat(&top, c));
+                // Afterwards: fresh HEAD, branch, list and bases.
+                let head = git(&top, &["rev-parse", "HEAD"]).ok().map(text);
+                let named = git(&top, &["symbolic-ref", "--short", "-q", "HEAD"])
+                    .ok()
+                    .map(text)
+                    .filter(|b| !b.is_empty());
+                let detached = named.is_none() && head.is_some();
+                let branch = named.or_else(|| head.as_ref().map(|h| h.chars().take(7).collect()));
+                let branches = load_branches(&top);
+                let recent = load_recent(&top, branches.as_deref().unwrap_or_default());
+                if let Ok(mut s) = shared.lock() {
+                    if s.head != head {
+                        s.bases.clear();
+                    }
+                    s.head = head;
+                    s.branch = branch;
+                    s.detached = detached;
+                    s.branches_error = branches.as_ref().err().cloned().map(with_hint);
+                    s.branches = Some(Arc::new(branches.unwrap_or_default()));
+                    s.status_error = status_error;
+                    s.recent = recent;
+                    s.busy = None;
+                    s.changes = changes;
+                    s.ignored = ignored;
+                    s.operation = operation;
+                    s.stale = stale;
+                    s.stat = stat;
+                    s.outcome = Some(Outcome {
+                        action,
+                        result,
+                        raw,
+                    });
+                    s.finished += 1;
+                    s.version += 1;
+                }
+                wake();
+            }
+        });
+        let repo = Self {
+            state,
+            jobs,
+            actions,
+            stop,
+        };
         repo.refresh();
         repo
     }
@@ -775,7 +1276,7 @@ impl Repo {
     }
 
     /// The branches, once listed.
-    pub fn branches(&self) -> Option<Vec<Branch>> {
+    pub fn branches(&self) -> Option<Arc<Vec<Branch>>> {
         self.state.lock().ok().and_then(|s| s.branches.clone())
     }
 
@@ -787,19 +1288,42 @@ impl Repo {
             .unwrap_or_default()
     }
 
-    /// Start an action (one at a time; ignored while another runs).
-    /// Collect the result with [`Repo::take_outcome`].
-    pub fn run(&self, action: Action) -> bool {
+    /// Start an action, one at a time: while another runs it's refused,
+    /// with why, to be said where it was asked for (#169). Collect the
+    /// result with [`Repo::take_outcome`].
+    pub fn run(&self, action: Action) -> Result<(), String> {
         let Ok(mut s) = self.state.lock() else {
-            return false;
+            return Err("Git isn't available".into());
         };
-        // Before the lookup finishes the job just waits its turn.
-        if s.busy.is_some() || (s.checked && s.top.is_none()) {
-            return false;
+        if let Some((running, since)) = &s.busy {
+            return Err(format!(
+                "{} didn't start: Git is busy ({}…, {} s). Try again when it's done, or stop it from the status bar.",
+                action.label(),
+                running.label(),
+                since.elapsed().as_secs()
+            ));
         }
-        s.busy = Some(action.clone());
+        // Before the lookup finishes the job just waits its turn.
+        if s.checked && s.top.is_none() {
+            return Err("This folder isn't a Git repository".into());
+        }
+        s.busy = Some((action.clone(), std::time::Instant::now()));
         drop(s);
-        self.jobs.send(Job::Run(action)).is_ok()
+        self.actions
+            .send(action)
+            .map_err(|_| "Git isn't available".to_owned())
+    }
+
+    /// Stop the running action (#160): git and what it started are ended,
+    /// and the action fails with "Stopped".
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// How long the running action has been going.
+    pub fn busy_for(&self) -> Option<std::time::Duration> {
+        let s = self.state.lock().ok()?;
+        s.busy.as_ref().map(|(_, since)| since.elapsed())
     }
 
     /// What a push the remote rejects for being behind should do.
@@ -811,7 +1335,10 @@ impl Repo {
 
     /// The action running now.
     pub fn busy(&self) -> Option<Action> {
-        self.state.lock().ok().and_then(|s| s.busy.clone())
+        self.state
+            .lock()
+            .ok()
+            .and_then(|s| s.busy.as_ref().map(|(a, _)| a.clone()))
     }
 
     /// List the changed files again (the Commit tool showing, a save).
@@ -827,6 +1354,17 @@ impl Repo {
     /// A merge, rebase, cherry-pick or revert in progress.
     pub fn operation(&self) -> Option<conflict::Operation> {
         self.state.lock().ok().and_then(|s| s.operation)
+    }
+
+    /// HEAD is on a commit, not a branch: new commits belong to no
+    /// branch (#167).
+    pub fn detached(&self) -> bool {
+        self.state.lock().is_ok_and(|s| s.detached)
+    }
+
+    /// The operation in progress was left half-recorded (#166).
+    pub fn stale_operation(&self) -> bool {
+        self.state.lock().is_ok_and(|s| s.stale)
     }
 
     /// The changed files, once listed.
@@ -857,6 +1395,21 @@ impl Repo {
     /// Changes whenever HEAD, the branch or a base changes.
     pub fn version(&self) -> u64 {
         self.state.lock().map_or(0, |s| s.version)
+    }
+
+    /// There's a `.git` git can't read (#161): git's message and a hint.
+    pub fn damaged(&self) -> Option<String> {
+        self.state.lock().ok()?.damaged.clone()
+    }
+
+    /// Why the changes couldn't be listed, when they couldn't (#161).
+    pub fn status_error(&self) -> Option<String> {
+        self.state.lock().ok()?.status_error.clone()
+    }
+
+    /// Why the branches couldn't be listed, when they couldn't (#161).
+    pub fn branches_error(&self) -> Option<String> {
+        self.state.lock().ok()?.branches_error.clone()
     }
 
     /// The project is inside a repository (None until known).
@@ -956,7 +1509,7 @@ pub mod tests {
 
     /// Run an action and wait for its outcome.
     fn act(repo: &Repo, action: Action) -> Result<String, String> {
-        assert!(repo.run(action.clone()));
+        repo.run(action.clone()).unwrap();
         let outcome = until(|| repo.take_outcome());
         assert_eq!(outcome.action, action);
         outcome.result
@@ -967,8 +1520,8 @@ pub mod tests {
         repo.load_branches();
         until(|| (repo.version() != before).then_some(()));
         until(|| repo.branches())
-            .into_iter()
-            .map(|b| (b.name, b.current, b.ahead, b.behind))
+            .iter()
+            .map(|b| (b.name.clone(), b.current, b.ahead, b.behind))
             .collect()
     }
 
@@ -1165,5 +1718,311 @@ pub mod tests {
         act(&repo, Action::Pull("main".into())).unwrap();
         let log = text(git(&root, &["log", "--format=%s"]).unwrap());
         assert!(log.contains("Mine") && log.contains("Theirs"), "{log}");
+    }
+
+    /// #160: while an action waits on a slow hook, status, branches and
+    /// bases still answer at once, and Stop ends the hook with the commit.
+    #[cfg(unix)]
+    #[test]
+    fn reads_answer_while_a_hook_hangs_and_stop_ends_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = repo("acky-hook-");
+        let root = dir.path().canonicalize().unwrap();
+        let hook = root.join(".git/hooks/pre-commit");
+        fs::write(&hook, "#!/bin/sh\nsleep 60\n").unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(root.join("main.go"), "package main\n").unwrap();
+        let repo = Repo::open(&root, || {});
+        until(|| repo.branch());
+        repo.run(Action::Commit {
+            message: "slow".into(),
+            paths: vec![root.join("main.go")],
+            amend: false,
+            push: false,
+        })
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let asked = Instant::now();
+        repo.load_status();
+        until(|| repo.changes().filter(|c| !c.is_empty()));
+        assert_eq!(names(&repo)[0].0, "main");
+        let main = root.join("main.go");
+        until(|| Some(repo.base(&main)).filter(|b| *b != Base::Loading));
+        assert!(
+            asked.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            asked.elapsed()
+        );
+        assert!(repo.busy().is_some(), "{:?}", repo.take_outcome());
+        let why = repo.run(Action::Fetch).unwrap_err();
+        assert!(
+            why.starts_with("Fetching didn't start: Git is busy (Committing…"),
+            "{why}"
+        );
+        repo.stop();
+        let stopped = Instant::now();
+        let outcome = until(|| repo.take_outcome());
+        assert_eq!(outcome.result, Err("Stopped".into()));
+        assert!(stopped.elapsed() < Duration::from_secs(3));
+        assert!(repo.busy().is_none());
+        assert!(!root.join(".git/index.lock").exists());
+        // Nothing was committed, and the next action runs.
+        fs::remove_file(&hook).unwrap();
+        assert!(act(&repo, Action::Checkout("main".into())).is_ok());
+    }
+
+    /// #160: a remote that never answers: reads go on, Stop ends the fetch.
+    #[cfg(unix)]
+    #[test]
+    fn stop_ends_a_fetch_that_never_answers() {
+        let dir = repo("acky-dead-remote-");
+        let root = dir.path().canonicalize().unwrap();
+        git_isolated(
+            &root,
+            &["remote", "add", "origin", "ssh://git@example.invalid/x.git"],
+        );
+        git_isolated(&root, &["config", "core.sshCommand", "sleep 60 #"]);
+        let repo = Repo::open(&root, || {});
+        until(|| repo.branch());
+        repo.run(Action::Fetch).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let asked = Instant::now();
+        repo.load_status();
+        until(|| repo.changes());
+        assert!(asked.elapsed() < Duration::from_secs(2));
+        assert!(repo.busy_for().unwrap() >= Duration::from_millis(300));
+        repo.stop();
+        let outcome = until(|| repo.take_outcome());
+        assert_eq!(outcome.result, Err("Stopped".into()));
+    }
+
+    #[test]
+    fn what_reaches_a_remote() {
+        assert!(talks_to_remote(&["fetch", "--all"]));
+        assert!(talks_to_remote(&["-c", "x=y", "push", "origin", "main"]));
+        assert!(talks_to_remote(&["pull", "--rebase"]));
+        assert!(!talks_to_remote(&["status"]));
+        assert!(!talks_to_remote(&["-c", "fetch=1", "log"]));
+    }
+
+    /// #161: damage git can't read is reported, with a hint, not hidden as
+    /// "Not a Git repository" or an endless spinner.
+    #[test]
+    fn damaged_repositories_say_what_is_wrong() {
+        // HEAD garbage, and a broken config: there's a .git, git can't read it.
+        for (name, file, text) in [
+            ("acky-bad-head-", "HEAD", "garbage\n"),
+            ("acky-bad-config-", "config", "[core\n\tbroken = \n[[[\n"),
+        ] {
+            let dir = repo(name);
+            let root = dir.path().canonicalize().unwrap();
+            fs::write(root.join(".git").join(file), text).unwrap();
+            let r = Repo::open(&root, || {});
+            until(|| r.is_repo());
+            assert_eq!(r.is_repo(), Some(false));
+            let why = r.damaged().expect(name);
+            assert!(why.contains("fatal:"), "{why}");
+            assert!(why.lines().count() > 2, "with a hint: {why}");
+        }
+        // A folder with no .git anywhere is just not a repository.
+        let plain = tempfile::tempdir().unwrap();
+        let r = Repo::open(plain.path(), || {});
+        until(|| r.is_repo());
+        assert_eq!(r.damaged(), None);
+
+        // A corrupt index: status fails, and says so.
+        let dir = repo("acky-bad-index-");
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join(".git/index"), "DIRC").unwrap();
+        let r = Repo::open(&root, || {});
+        until(|| r.is_repo());
+        r.load_status();
+        let why = until(|| r.status_error());
+        assert!(why.contains("index file smaller than expected"), "{why}");
+        assert!(why.contains("rebuilds it"), "{why}");
+        assert!(r.changes().is_none());
+
+        // Garbage in packed-refs: the branch list says why it's empty.
+        let dir = repo("acky-bad-packed-");
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join(".git/packed-refs"), "zzzz\n").unwrap();
+        let r = Repo::open(&root, || {});
+        until(|| r.is_repo());
+        r.load_branches();
+        let why = until(|| r.branches_error());
+        assert!(why.contains("packed-refs"), "{why}");
+    }
+
+    /// #161: one branch pointing at a missing commit leaves the rest of the
+    /// log alone.
+    #[test]
+    fn the_log_leaves_out_a_broken_branch() {
+        let dir = repo("acky-bad-ref-");
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(
+            root.join(".git/refs/heads/broken"),
+            "1234567890123456789012345678901234567890\n",
+        )
+        .unwrap();
+        let (commits, skipped) = history::log(&root, &history::Filter::default()).unwrap();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(skipped, ["broken"]);
+    }
+
+    #[test]
+    fn hints_for_common_damage() {
+        let lock = "fatal: Unable to create '/x/.git/index.lock': File exists.\n\nAnother git process seems to be running";
+        assert!(with_hint(lock.into()).contains("delete .git/index.lock"));
+        assert!(
+            with_hint("fatal: bad config line 9 in file .git/config".into())
+                .contains("fix the line")
+        );
+        assert_eq!(
+            with_hint("fatal: something else".into()),
+            "fatal: something else"
+        );
+    }
+
+    /// #165: a new repository (no commits yet) is on its branch, not
+    /// detached: Sync makes the first commit, says plainly that there's no
+    /// remote, and once there is one pushes and sets the upstream.
+    #[test]
+    fn a_new_repository_syncs_its_first_commit() {
+        let dir = tempfile::Builder::new()
+            .prefix("acky-unborn-")
+            .tempdir()
+            .unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        git_isolated(&root, &["init", "-q", "-b", "main"]);
+        fs::write(root.join("a.txt"), "a\n").unwrap();
+        let repo = Repo::open(&root, || {});
+        until(|| repo.is_repo());
+        let list = names(&repo);
+        assert_eq!(list, [("main".to_owned(), true, 0, 0)]);
+        let why = work::outgoing(&root, "main").unwrap_err();
+        assert!(why.contains("no commits yet"), "{why}");
+        let sync = |paths: Vec<PathBuf>| Action::Sync {
+            message: "first".into(),
+            paths,
+            rebase: false,
+        };
+        let why = act(&repo, sync(vec![root.join("a.txt")])).unwrap_err();
+        assert!(why.starts_with("Committed"), "{why}");
+        assert!(why.contains("no remote to push to"), "{why}");
+        let remote = tempfile::tempdir().unwrap();
+        git_isolated(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
+        git_isolated(
+            &root,
+            &["remote", "add", "origin", remote.path().to_str().unwrap()],
+        );
+        act(&repo, sync(vec![])).unwrap();
+        assert!(work::has_upstream(&root, "main"));
+    }
+
+    /// #168: typed names never reach git as options; names with `/` in
+    /// them (a local `origin/main`, a remote called `my/fork`) go where
+    /// they should.
+    #[test]
+    fn names_are_never_options_and_slashes_are_not_split() {
+        let dir = repo("acky-names-");
+        let root = dir.path().canonicalize().unwrap();
+        let remote = tempfile::tempdir().unwrap();
+        git_isolated(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
+        let url = remote.path().to_str().unwrap();
+        git_isolated(&root, &["remote", "add", "origin", url]);
+        git_isolated(&root, &["remote", "add", "my/fork", url]);
+        git_isolated(&root, &["push", "-q", "-u", "origin", "main"]);
+        git_isolated(&root, &["push", "-q", "origin", "main:feat/x"]);
+        git_isolated(&root, &["fetch", "-q", "my/fork"]);
+        let repo = Repo::open(&root, || {});
+        until(|| repo.branch());
+        let head = || repo.branch().unwrap();
+        for typed in ["--discard-changes", "-f", "--orphan"] {
+            assert!(
+                act(&repo, Action::Checkout(typed.into())).is_err(),
+                "{typed}"
+            );
+            assert_eq!(head(), "main", "{typed}");
+        }
+        for name in ["-D", "--all", "a b", "x..y"] {
+            let new = Action::NewBranch {
+                name: name.into(),
+                from: None,
+                checkout: true,
+            };
+            let why = act(&repo, new).unwrap_err();
+            assert!(why.contains("isn't a valid branch name"), "{why}");
+        }
+        // A local branch called origin/main, beside the remote's.
+        git_isolated(&root, &["branch", "origin/main"]);
+        let up = || {
+            names(&repo);
+            repo.branches()
+                .unwrap()
+                .iter()
+                .find(|b| b.name == "main" && !b.remote)
+                .unwrap()
+                .upstream
+                .clone()
+        };
+        assert_eq!(up().as_deref(), Some("origin/main"));
+        act(&repo, Action::Checkout("origin/main".into())).unwrap();
+        assert_eq!(head(), "origin/main", "the local one");
+        act(&repo, Action::Checkout("refs/remotes/origin/main".into())).unwrap();
+        assert_eq!(head(), "main", "the remote one's local branch");
+        // A remote whose name has a slash.
+        act(
+            &repo,
+            Action::Checkout("refs/remotes/my/fork/feat/x".into()),
+        )
+        .unwrap();
+        assert_eq!(head(), "feat/x");
+        // Updating a branch whose upstream is another local branch.
+        act(&repo, Action::Checkout("main".into())).unwrap();
+        git_isolated(&root, &["branch", "--track", "local-up", "main"]);
+        act(&repo, Action::Pull("local-up".into())).unwrap();
+    }
+
+    /// #167: commits on a detached HEAD aren't left behind without asking.
+    #[test]
+    fn leaving_a_detached_heads_commits_is_asked_about() {
+        let dir = repo("acky-detached-");
+        let root = dir.path().canonicalize().unwrap();
+        let repo = Repo::open(&root, || {});
+        until(|| repo.branch());
+        act(&repo, Action::Checkout("HEAD".into())).unwrap();
+        until(|| repo.detached().then_some(()));
+        // Nothing of its own yet: leaving is fine.
+        act(&repo, Action::Checkout("main".into())).unwrap();
+        assert!(!repo.detached());
+        act(&repo, Action::Checkout("HEAD".into())).unwrap();
+        fs::write(root.join("main.go"), "package main\n").unwrap();
+        git_isolated(&root, &["commit", "-qam", "on no branch"]);
+        let why = act(&repo, Action::Checkout("main".into())).unwrap_err();
+        assert!(why.contains(LEAVES_COMMITS), "{why}");
+        assert!(why.contains("on no branch"), "the commit is named: {why}");
+        assert!(repo.detached(), "still there");
+        act(&repo, Action::CheckoutLeaving("main".into())).unwrap();
+        assert_eq!(repo.branch().as_deref(), Some("main"));
+    }
+
+    /// #170: git's raw messages made short.
+    #[test]
+    fn git_messages_are_made_short() {
+        let gpg = "error: gpg failed to sign the data:\ngpg: skipped \"Test <t@e>\": No secret key\n[GNUPG:] INV_SGNR 9 Test <t@e>\n[GNUPG:] FAILURE sign 17\ngpg: signing failed: No secret key\nfatal: failed to write commit object";
+        assert_eq!(
+            tidy(gpg),
+            "Git couldn't sign the commit (gpg: skipped \"Test <t@e>\": No secret key). Check user.signingkey, or turn off commit.gpgsign."
+        );
+        let gone = "Your configuration specifies to merge with the ref 'refs/heads/main'\nfrom the remote, but no such ref was fetched.";
+        assert_eq!(tidy(gone), "main no longer exists on the remote.");
+        let missing = "ERROR: Repository not found.\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.";
+        assert_eq!(
+            tidy(missing),
+            "ERROR: Repository not found.\nfatal: Could not read from remote repository."
+        );
+        let in_way = "error: The following untracked working tree files would be overwritten by merge:\n\tnew.txt\n\tother.txt\nPlease move or remove them before you merge.\nAborting";
+        assert!(tidy(in_way).contains("in the way of what came in: new.txt, other.txt"));
+        assert_eq!(tidy("fatal: x\nhint: do y\nhint: or z"), "fatal: x");
     }
 }

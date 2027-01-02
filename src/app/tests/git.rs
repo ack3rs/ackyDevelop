@@ -641,7 +641,8 @@ fn a_refused_checkout_keeps_the_branch_and_says_why() {
     fs::write(h.dir.join("a.go"), "package a // uncommitted\n").unwrap();
     h.ws()
         .git
-        .run(crate::git::Action::Checkout("feat/x".into()));
+        .run(crate::git::Action::Checkout("feat/x".into()))
+        .unwrap();
     h.until("git's answer", |h| !h.ws().notices.said.is_empty());
     let toast = h.ws().notices.said[0].clone();
     assert!(toast.error);
@@ -923,11 +924,14 @@ fn push_offers_an_upstream_and_never_forces_a_rejected_push() {
     fs::write(dir.join("a.txt"), "mine\n").unwrap();
     g(&dir, &["commit", "-qam", "Mine"]);
     h.ws().notices.said.clear();
-    h.ws().git.run(crate::git::Action::PushWith {
-        branch: "main".into(),
-        force_with_lease: false,
-        set_upstream: false,
-    });
+    h.ws()
+        .git
+        .run(crate::git::Action::PushWith {
+            branch: "main".into(),
+            force_with_lease: false,
+            set_upstream: false,
+        })
+        .unwrap();
     let toast = h.wait_notice();
     assert!(toast.error);
     assert!(toast.body.contains("rejected"), "{}", toast.body);
@@ -956,23 +960,29 @@ fn a_push_behind_the_remote_updates_and_pushes_again() {
     theirs("one.txt");
     fs::write(dir.join("a.txt"), "mine\n").unwrap();
     g(&dir, &["commit", "-qam", "Mine"]);
-    h.ws().git.run(crate::git::Action::PushWith {
-        branch: "main".into(),
-        force_with_lease: false,
-        set_upstream: false,
-    });
+    h.ws()
+        .git
+        .run(crate::git::Action::PushWith {
+            branch: "main".into(),
+            force_with_lease: false,
+            set_upstream: false,
+        })
+        .unwrap();
     let toast = h.wait_notice();
     assert_eq!(toast.title, "Updated and pushed main", "{toast:?}");
     // Commit and Push.
     theirs("two.txt");
     fs::write(dir.join("a.txt"), "mine again\n").unwrap();
     h.ws().notices.said.clear();
-    h.ws().git.run(crate::git::Action::Commit {
-        message: "Mine again".into(),
-        paths: vec![dir.join("a.txt")],
-        amend: false,
-        push: true,
-    });
+    h.ws()
+        .git
+        .run(crate::git::Action::Commit {
+            message: "Mine again".into(),
+            paths: vec![dir.join("a.txt")],
+            amend: false,
+            push: true,
+        })
+        .unwrap();
     let toast = h.wait_notice();
     assert_eq!(toast.title, "Committed, updated and pushed", "{toast:?}");
     // Merged (the default), so the merge commit is on top.
@@ -1104,7 +1114,12 @@ impl Harness {
         self.ws().commit.stash.message = message.into();
         self.settle();
         self.click("Stash Changes");
-        self.until("the stash", |h| h.has_button(message));
+        // Reads no longer wait behind the action (#160): the list can show
+        // it before the outcome is handled.
+        self.until("the stash", |h| {
+            h.has_button(message) && h.ws().git.busy().is_none()
+        });
+        self.settle();
     }
 }
 
@@ -1399,7 +1414,10 @@ fn a_merge_conflict_is_resolved_in_the_three_pane_tool_and_continued() {
     let mut h = conflict_project("merge-tool");
     let dir = h.dir.clone();
     let file = dir.join("main.go");
-    h.ws().git.run(crate::git::Action::Merge("feat".into()));
+    h.ws()
+        .git
+        .run(crate::git::Action::Merge("feat".into()))
+        .unwrap();
     let toast = h.wait_notice();
     assert!(toast.error, "the merge stopped with conflicts: {toast:?}");
     h.frame(vec![]);
@@ -1453,7 +1471,7 @@ fn a_merge_conflict_is_resolved_in_the_three_pane_tool_and_continued() {
     );
     // Nothing in conflict: Continue makes the merge commit.
     h.ws().notices.said.clear();
-    h.ws().git.run(crate::git::Action::Continue);
+    h.ws().git.run(crate::git::Action::Continue).unwrap();
     let toast = h.wait_notice();
     assert!(!toast.error, "{toast:?}");
     assert_eq!(h.ws().git.operation(), None);
@@ -2291,4 +2309,180 @@ fn pull_requests_panel_says_when_not_on_github() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(h.has_text("Pull Requests"));
+}
+
+/// #162: `git init` in a folder already open is noticed, and so is `.git`
+/// going away.
+#[test]
+fn a_repository_made_or_removed_after_opening_is_noticed() {
+    let mut h = Harness::with_files("init-later", &[("a.go", "package a\n")]);
+    h.until("looked", |h| h.ws().git.is_repo() == Some(false));
+    let dir = h.dir.clone();
+    let g = |args: &[&str]| crate::git::tests::git_isolated(&dir, args);
+    g(&["init", "-q", "-b", "main"]);
+    g(&["add", "."]);
+    g(&["commit", "-q", "-m", "first"]);
+    // The next disk check (on focus, or two seconds on).
+    h.ws().last_disk_check = f64::NEG_INFINITY;
+    let in_bar = format!("{} main", egui_phosphor::regular::GIT_BRANCH);
+    h.until("the branch in the status bar", |h| h.has_button(&in_bar));
+    h.until("the changes", |h| h.ws().git.changes().is_some());
+    fs::remove_dir_all(dir.join(".git")).unwrap();
+    h.ws().last_disk_check = f64::NEG_INFINITY;
+    h.until("no repository", |h| {
+        h.ws().git.is_repo() == Some(false) && !h.has_button(&in_bar)
+    });
+}
+
+/// #161: a damaged index shows git's message in the Commit tool and a red
+/// item in the status bar, never an endless spinner.
+#[test]
+fn a_damaged_repository_says_so_instead_of_spinning() {
+    let mut h = branch_project("damaged");
+    fs::write(h.dir.join(".git/index"), "DIRC").unwrap();
+    h.ws().git.load_status();
+    h.menu(Cmd::ToggleCommit);
+    h.until("git's message", |h| {
+        h.has_text("Git can't read this repository")
+    });
+    // Read out by its tip: git's message.
+    h.until("the status bar item", |h| {
+        h.nodes.iter().any(|(_, n)| {
+            n.role() == accesskit::Role::Button
+                && n.label().is_some_and(|l| {
+                    l.contains("index file smaller") && l.ends_with("Click for the Commit tool")
+                })
+        })
+    });
+    // Sync says why instead of "in a moment".
+    h.ws().notices.said.clear();
+    h.ws().start_sync(false);
+    let said = h.wait_notice();
+    assert!(said.body.contains("index file smaller"), "{said:?}");
+}
+
+/// #169: an action asked for while another runs says why it didn't start,
+/// and Stop in the status bar ends the one running (#160).
+#[test]
+fn a_second_action_says_git_is_busy() {
+    let mut h = branch_project("busy");
+    let dir = h.dir.clone();
+    let g = |args: &[&str]| crate::git::tests::git_isolated(&dir, args);
+    g(&["remote", "add", "origin", "ssh://git@example.invalid/x.git"]);
+    g(&["config", "core.sshCommand", "sleep 60 #"]);
+    h.menu(Cmd::Fetch);
+    h.until("fetching", |h| h.ws().git.busy().is_some());
+    h.ws().notices.said.clear();
+    h.menu(Cmd::Fetch);
+    h.until("the notice", |h| !h.ws().notices.said.is_empty());
+    let said = h.last_notice().unwrap();
+    assert_eq!(said.title, "Git is busy");
+    assert!(said.body.contains("(Fetching…"), "{said:?}");
+    // The status bar's item is a button: clicking it stops the fetch.
+    h.click("Fetching…");
+    h.until("stopped", |h| h.ws().git.busy().is_none());
+    h.settle();
+    assert_eq!(h.last_notice().unwrap().body, "Stopped");
+}
+
+/// #167: on a detached HEAD the Commit tool says commits aren't kept, and
+/// checking out asks before leaving them behind, offering a branch.
+#[test]
+fn a_detached_heads_commits_are_not_left_silently() {
+    let mut h = branch_project("detached");
+    let dir = h.dir.clone();
+    let g = |args: &[&str]| crate::git::tests::git_isolated(&dir, args);
+    g(&["switch", "-q", "--detach"]);
+    fs::write(dir.join("a.go"), "package a // detached\n").unwrap();
+    g(&["commit", "-qam", "lost?"]);
+    h.ws().last_disk_check = f64::NEG_INFINITY;
+    h.until("detached", |h| h.ws().git.detached());
+    h.menu(Cmd::ToggleCommit);
+    h.until("the warning", |h| {
+        h.has_text("Not on a branch: commits here aren't kept by any branch.")
+    });
+    h.ws()
+        .git
+        .run(crate::git::Action::Checkout("main".into()))
+        .unwrap();
+    h.until("the question", |h| h.has_button("Leave Them"));
+    assert!(
+        h.nodes
+            .iter()
+            .any(|(_, n)| n.label().or(n.value()).is_some_and(|l| l.contains("lost?"))),
+        "names the commit"
+    );
+    h.click("Create Branch…");
+    h.settle();
+    assert!(matches!(
+        h.ws().branch_popup.prompt,
+        Some(crate::panels::branches::Prompt::NewBranch { .. })
+    ));
+}
+
+/// #163: when an update can't put the uncommitted changes back cleanly,
+/// the Commit tool shows the conflict, and once it's resolved offers to
+/// drop the copy left in the stash.
+#[test]
+fn an_update_clash_offers_to_drop_the_saved_copy() {
+    let (mut h, _remote, clone, _other) = commit_project("clash");
+    let g = |dir: &std::path::Path, args: &[&str]| crate::git::tests::git_isolated(dir, args);
+    fs::write(clone.join("a.txt"), "theirs\n").unwrap();
+    g(&clone, &["commit", "-qam", "Theirs"]);
+    g(&clone, &["push", "-q"]);
+    let dir = h.dir.clone();
+    fs::write(dir.join("a.txt"), "mine\n").unwrap();
+    h.menu(Cmd::UpdateProject);
+    let said = h.wait_notice();
+    assert!(said.body.contains("clashed"), "{said:?}");
+    h.settle();
+    assert_eq!(h.ws().layout.side, Some(SideTool::Commit));
+    assert!(h.ws().commit.saved_copy.is_some());
+    // Resolved as the resolver does: written and added.
+    fs::write(dir.join("a.txt"), "both\n").unwrap();
+    g(&dir, &["add", "a.txt"]);
+    h.ws().git.load_status();
+    h.until("the offer", |h| h.has_button("Drop the Copy"));
+    h.click("Drop the Copy");
+    h.until("dropped", |h| {
+        h.ws().git.busy().is_none() && h.git_out(&["stash", "list"]).is_empty()
+    });
+}
+
+/// #164: Sync after someone force-pushed a commit out asks, and Rebase
+/// Mine onto Theirs pushes without bringing it back.
+#[test]
+fn sync_asks_when_the_remote_was_rewritten() {
+    let (mut h, remote, clone, _other) = commit_project("rewritten");
+    let g = |dir: &std::path::Path, args: &[&str]| crate::git::tests::git_isolated(dir, args);
+    let dir = h.dir.clone();
+    fs::write(clone.join("secret.txt"), "x\n").unwrap();
+    g(&clone, &["add", "."]);
+    g(&clone, &["commit", "-qm", "oops"]);
+    g(&clone, &["push", "-q"]);
+    g(&dir, &["pull", "-q", "--no-rebase"]);
+    g(&clone, &["reset", "-q", "--hard", "HEAD~1"]);
+    g(&clone, &["commit", "-q", "--allow-empty", "-m", "fixed"]);
+    g(&clone, &["push", "-q", "--force"]);
+    g(&dir, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+    h.ws().git.load_status();
+    h.until("the changes", |h| h.ws().git.changes().is_some());
+    h.menu(Cmd::Sync);
+    h.until("the question", |h| h.has_button("Rebase Mine onto Theirs"));
+    h.click("Rebase Mine onto Theirs");
+    h.until("synced", |h| {
+        h.ws().git.busy().is_none() && h.ws().branch_popup.prompt.is_none()
+    });
+    h.settle();
+    let log = |h: &mut Harness| {
+        h.git_out(&[
+            "--git-dir",
+            remote.path().to_str().unwrap(),
+            "log",
+            "--format=%s",
+            "main",
+        ])
+    };
+    h.until("pushed", |h| log(h).contains("mine"));
+    assert!(!log(&mut h).contains("oops"));
 }

@@ -84,7 +84,9 @@ pub struct Filter {
 /// Most commits listed.
 pub const LIMIT: usize = 1000;
 
-pub fn log(top: &Path, filter: &Filter) -> Result<Vec<Commit>, String> {
+/// The commits, and the branches left out because they point at a commit
+/// that's missing (#161): one broken ref no longer empties the whole log.
+pub fn log(top: &Path, filter: &Filter) -> Result<(Vec<Commit>, Vec<String>), String> {
     let limit = format!("-n{LIMIT}");
     let mut args: Vec<String> = vec![
         "log".into(),
@@ -117,12 +119,30 @@ pub fn log(top: &Path, filter: &Filter) -> Result<Vec<Commit>, String> {
     if !path.is_empty() && top.join(path).symlink_metadata().is_ok() {
         args.insert(0, "--literal-pathspecs".into());
     }
-    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = match git(top, &refs) {
-        Ok(out) => out,
-        // A repository with no commits yet.
-        Err(e) if e.contains("does not have any commits") => return Ok(Vec::new()),
-        Err(e) => return Err(e),
+    let mut skipped: Vec<String> = Vec::new();
+    let out = loop {
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        match git(top, &refs) {
+            Ok(out) => break out,
+            // A repository with no commits yet.
+            Err(e) if e.contains("does not have any commits") => {
+                return Ok((Vec::new(), skipped));
+            }
+            Err(e) => {
+                // `--exclude` applies to the `--all` after it.
+                let bad = e
+                    .lines()
+                    .find_map(|l| l.trim().strip_prefix("fatal: bad object refs/"))
+                    .map(|r| format!("refs/{}", r.trim()));
+                match (bad, args.iter().position(|a| a == "--all")) {
+                    (Some(bad), Some(all)) if skipped.len() < 20 && !skipped.contains(&bad) => {
+                        args.insert(all, format!("--exclude={bad}"));
+                        skipped.push(bad);
+                    }
+                    _ => return Err(e),
+                }
+            }
+        }
     };
     let mut commits: Vec<Commit> = String::from_utf8_lossy(&out)
         .lines()
@@ -146,7 +166,14 @@ pub fn log(top: &Path, filter: &Filter) -> Result<Vec<Commit>, String> {
         let prefix = words.to_ascii_lowercase();
         commits.retain(|c| c.hash.starts_with(&prefix));
     }
-    Ok(commits)
+    let skipped = skipped
+        .iter()
+        .map(|r| {
+            let r = r.strip_prefix("refs/heads/").unwrap_or(r);
+            r.strip_prefix("refs/").unwrap_or(r).to_owned()
+        })
+        .collect();
+    Ok((commits, skipped))
 }
 
 /// One row of the graph: the commit's lane, the lanes passing through, and
@@ -380,7 +407,7 @@ mod tests {
                 },
             )
             .unwrap();
-            found.into_iter().map(|c| c.subject).collect()
+            found.0.into_iter().map(|c| c.subject).collect()
         };
         assert_eq!(subjects("[a].go"), ["[a].go"]);
         assert_eq!(subjects("*a*.go").len(), 3, "typed patterns still work");
@@ -412,7 +439,8 @@ mod tests {
             &top,
             &["merge", "-q", "--no-ff", "-m", "Merge feat", "feat"],
         );
-        let all = log(&top, &Filter::default()).unwrap();
+        let (all, skipped) = log(&top, &Filter::default()).unwrap();
+        assert!(skipped.is_empty());
         assert_eq!(all.len(), 4);
         let merge = &all[0];
         assert_eq!(merge.subject, "Merge feat");
@@ -429,6 +457,7 @@ mod tests {
         let only = |f: Filter| -> Vec<String> {
             log(&top, &f)
                 .unwrap()
+                .0
                 .into_iter()
                 .map(|c| c.subject)
                 .collect()

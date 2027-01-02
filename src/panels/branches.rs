@@ -13,7 +13,7 @@ use super::dialog::{self, Button, Tone};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use egui::{Align2, Id, Key, TextEdit};
+use egui::{Align2, Id, Key, RichText, TextEdit};
 use egui_phosphor::regular as icon;
 
 use crate::git::{Action, Branch};
@@ -36,6 +36,23 @@ pub enum Prompt {
     Revision(String),
     /// Delete a branch git says isn't merged.
     ForceDelete(String),
+    /// Check out `target`, leaving a detached HEAD's commits (listed in
+    /// `why`) on no branch (#167).
+    LeaveCommits {
+        target: String,
+        why: String,
+    },
+    /// The upstream was force-pushed to drop commits we have (#164): how
+    /// to go on with the Update, or Sync when `push`.
+    Rewritten {
+        why: String,
+        push: bool,
+    },
+    /// `branch`'s upstream was deleted on the remote (#164).
+    Gone {
+        branch: String,
+        why: String,
+    },
 }
 
 /// What the popup asks the app to do.
@@ -71,6 +88,21 @@ pub struct BranchPopup {
     /// Favourite branch names, saved per project.
     favourites: BTreeSet<String>,
     root: Option<PathBuf>,
+    /// Why git couldn't list the branches, if it couldn't (#161).
+    pub error: Option<String>,
+    /// The rows as last built, and what they were built from (#171):
+    /// thousands of branches aren't sorted into folders every frame.
+    rows_cache: Option<(RowsKey, std::sync::Arc<Vec<Row>>)>,
+}
+
+/// What the rows depend on.
+#[derive(PartialEq)]
+struct RowsKey {
+    version: u64,
+    query: String,
+    collapsed: BTreeSet<String>,
+    favourites: BTreeSet<String>,
+    recent: Vec<String>,
 }
 
 /// One row of the list.
@@ -357,7 +389,12 @@ fn submenu(b: &Branch, current: Option<&str>) -> Vec<(String, Result<SubPick, &'
         if is_current {
             Err("Already checked out")
         } else {
-            Ok(SubPick::Run(Action::Checkout(b.name.clone())))
+            // A remote one in full: a local branch can share its name.
+            Ok(SubPick::Run(Action::Checkout(if b.remote {
+                reference.clone()
+            } else {
+                b.name.clone()
+            })))
         },
     ));
     out.push((
@@ -379,11 +416,11 @@ fn submenu(b: &Branch, current: Option<&str>) -> Vec<(String, Result<SubPick, &'
         ));
         out.push((
             format!("Rebase '{cur}' onto '{}'", b.name),
-            Ok(SubPick::Run(Action::RebaseOnto(b.name.clone()))),
+            Ok(SubPick::Run(Action::RebaseOnto(reference.clone()))),
         ));
         out.push((
             format!("Merge '{}' into '{cur}'", b.name),
-            Ok(SubPick::Run(Action::Merge(b.name.clone()))),
+            Ok(SubPick::Run(Action::Merge(reference.clone()))),
         ));
         out.push((
             format!("Compare with '{cur}'"),
@@ -482,10 +519,12 @@ fn row_height(row: &Row) -> f32 {
 }
 
 /// Draw the popup and any prompt. Returns what to do.
+/// `version` changes whenever the branch list does.
 pub fn show(
     ctx: &egui::Context,
     p: &mut BranchPopup,
     branches: Option<&[Branch]>,
+    version: u64,
     recent: &[String],
     busy: Option<&Action>,
 ) -> Option<Pick> {
@@ -497,7 +536,28 @@ pub fn show(
     let empty = Vec::new();
     let list = branches.unwrap_or(&empty);
     let current = list.iter().find(|b| b.current).map(|b| b.name.clone());
-    let rows = p.rows(list, recent);
+    let fresh = p.rows_cache.as_ref().is_some_and(|(k, _)| {
+        k.version == version
+            && k.query == p.query
+            && k.collapsed == p.collapsed
+            && k.favourites == p.favourites
+            && k.recent == recent
+    });
+    if !fresh {
+        let key = RowsKey {
+            version,
+            query: p.query.clone(),
+            collapsed: p.collapsed.clone(),
+            favourites: p.favourites.clone(),
+            recent: recent.to_vec(),
+        };
+        p.rows_cache = Some((key, std::sync::Arc::new(p.rows(list, recent))));
+    }
+    let rows = p
+        .rows_cache
+        .as_ref()
+        .map(|(_, r)| r.clone())
+        .unwrap_or_default();
     let selectable: Vec<usize> = rows
         .iter()
         .enumerate()
@@ -638,7 +698,7 @@ pub fn show(
             .max(screen.left() + 8.0),
         p.anchor.y,
     );
-    let mut submenu_at: Option<egui::Pos2> = None;
+    let mut submenu_row: Option<egui::Rect> = None;
     let now = ctx.input(|i| i.time);
     let mut hovering = false;
     let area = egui::Area::new(Id::unique("branch_popup"))
@@ -687,7 +747,9 @@ pub fn show(
                         ui.label(widgets::dim(format!("{}…", action.label())));
                     });
                 }
-                if branches.is_none() {
+                if let Some(error) = &p.error {
+                    ui.label(RichText::new(error).color(c.red));
+                } else if branches.is_none() {
                     ui.label(widgets::dim("Listing branches…"));
                 }
                 ui.add_space(8.0);
@@ -702,7 +764,27 @@ pub fn show(
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         let mut index = 0;
-                        for row in &rows {
+                        // Rows out of sight are only space (#171): with
+                        // thousands of branches, drawing them all took 11 ms
+                        // a frame. Heights are exact, so the scrollbar is too.
+                        let clip = ui.clip_rect().expand(ROW_HEIGHT * 4.0);
+                        let gap = ui.spacing().item_spacing.y;
+                        let mut skipped = 0.0;
+                        for row in rows.iter() {
+                            if let Row::Action { .. } | Row::Branch { .. } = row {
+                                let top = ui.cursor().top() + skipped;
+                                let h = row_height(row);
+                                let keep = index == p.selected && (up || down);
+                                if !keep && (top > clip.bottom() || top + h < clip.top()) {
+                                    skipped += h + gap;
+                                    index += 1;
+                                    continue;
+                                }
+                            }
+                            if skipped > 0.0 {
+                                ui.add_space(skipped);
+                                skipped = 0.0;
+                            }
                             if let Row::Header(text) = row {
                                 let colour = match *text {
                                     "Local" => c.green,
@@ -763,8 +845,11 @@ pub fn show(
                                 && p.submenu.as_deref() == Some(branch.name.as_str())
                                 && p.selected == index - 1
                             {
-                                submenu_at = Some(r.response.rect.right_top());
+                                submenu_row = Some(r.response.rect);
                             }
+                        }
+                        if skipped > 0.0 {
+                            ui.add_space(skipped);
                         }
                         if index == 0 && branches.is_some() {
                             ui.label(widgets::dim("Nothing matches"));
@@ -777,11 +862,37 @@ pub fn show(
         p.hovered = None;
     }
 
-    // The › submenu, beside its row.
-    if let (Some(items), Some(at)) = (&sub_items, submenu_at) {
-        egui::Area::new(Id::unique("branch_submenu"))
+    // The › submenu, beside its row: to the right of the popup when it
+    // fits, else to its left (the status bar's popup sits against the right
+    // edge, #159), and upwards when it would run off the bottom. Its size is
+    // last frame's, or a guess on the first.
+    if let (Some(items), Some(row)) = (&sub_items, submenu_row) {
+        let sub_id = Id::unique("branch_submenu");
+        let size = ctx
+            .memory(|m| m.area_rect(sub_id))
+            .map(|r| r.size())
+            .unwrap_or(egui::vec2(260.0, items.len() as f32 * 30.0 + 12.0));
+        let popup = area.response.rect;
+        let (x, left) = if popup.right() + 4.0 + size.x <= screen.right() {
+            (popup.right() + 4.0, true)
+        } else {
+            (popup.left() - 4.0, false)
+        };
+        let (y, top) = if row.top() + size.y <= screen.bottom() {
+            (row.top(), true)
+        } else {
+            (row.bottom(), false)
+        };
+        let pivot = match (left, top) {
+            (true, true) => Align2::LEFT_TOP,
+            (true, false) => Align2::LEFT_BOTTOM,
+            (false, true) => Align2::RIGHT_TOP,
+            (false, false) => Align2::RIGHT_BOTTOM,
+        };
+        let shown = egui::Area::new(sub_id)
             .order(egui::Order::Foreground)
-            .fixed_pos(at + egui::vec2(4.0, 0.0))
+            .fixed_pos(egui::pos2(x, y))
+            .pivot(pivot)
             .show(ctx, |ui| {
                 widgets::popup_frame().show(ui, |ui| {
                     ui.set_min_width(240.0);
@@ -806,6 +917,8 @@ pub fn show(
                     }
                 });
             });
+        // A click on the popup raises it; the options stay above it.
+        ctx.move_to_top(shown.response.layer_id);
     }
     match chosen_item {
         Some(SubPick::Compare(a, b)) => {
@@ -1160,6 +1273,8 @@ fn prompt(ctx: &egui::Context, p: &mut BranchPopup) -> Option<Pick> {
     let prompt = p.prompt.as_mut()?;
     let mut pick = None;
     let mut done = false;
+    // The prompt that follows this one, if any.
+    let mut next = None;
     let modal = dialog::show(ctx, "branch_prompt", 420.0, |ui| {
         let enter = ui.input(|i| i.key_pressed(Key::Enter));
         match prompt {
@@ -1247,6 +1362,98 @@ fn prompt(ctx: &egui::Context, p: &mut BranchPopup) -> Option<Pick> {
                     }
                 });
             }
+            Prompt::LeaveCommits { target, why } => {
+                dialog::header(
+                    ui,
+                    dialog::icon::DELETE,
+                    Tone::Danger,
+                    "Leave these commits behind?",
+                );
+                dialog::text(
+                    ui,
+                    format!(
+                        "{why}\n\nThey'd only be reachable from the reflog. A branch keeps them."
+                    ),
+                );
+                dialog::footer(ui, |ui| {
+                    if dialog::button(ui, "Leave Them", Button::Danger, true).clicked() {
+                        pick = Some(Pick::Run(Action::CheckoutLeaving(target.clone())));
+                        done = true;
+                    }
+                    if dialog::button(ui, "Create Branch…", Button::Main, true).clicked() {
+                        next = Some(Prompt::NewBranch {
+                            from: None,
+                            name: String::new(),
+                            checkout: true,
+                        });
+                        done = true;
+                    }
+                    if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
+                        done = true;
+                    }
+                });
+            }
+            Prompt::Rewritten { why, push } => {
+                dialog::header(
+                    ui,
+                    dialog::icon::BRANCH,
+                    Tone::Danger,
+                    "Someone rewrote the remote branch",
+                );
+                dialog::text(
+                    ui,
+                    format!(
+                        "{why}\n\nRebase puts your own commits on top of theirs and leaves those out. Merge keeps them{}.",
+                        if *push { ", and pushes them back" } else { "" }
+                    ),
+                );
+                dialog::footer(ui, |ui| {
+                    if dialog::button(ui, "Rebase Mine onto Theirs", Button::Main, true).clicked() {
+                        pick = Some(Pick::Run(Action::Resume {
+                            rebase: true,
+                            push: *push,
+                        }));
+                        done = true;
+                    }
+                    if dialog::button(ui, "Merge Anyway", Button::Danger, true).clicked() {
+                        pick = Some(Pick::Run(Action::Resume {
+                            rebase: false,
+                            push: *push,
+                        }));
+                        done = true;
+                    }
+                    if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
+                        done = true;
+                    }
+                });
+            }
+            Prompt::Gone { branch, why } => {
+                dialog::header(
+                    ui,
+                    dialog::icon::BRANCH,
+                    Tone::Ask,
+                    format!("{branch} was deleted on the remote"),
+                );
+                dialog::text(
+                    ui,
+                    format!(
+                        "{why}\n\nIf it was merged, check out another branch and delete this one. Or push it again, as a new branch there."
+                    ),
+                );
+                dialog::footer(ui, |ui| {
+                    if dialog::button(ui, "Push as a New Branch", Button::Main, true).clicked() {
+                        pick = Some(Pick::Run(Action::PushWith {
+                            branch: branch.clone(),
+                            force_with_lease: false,
+                            set_upstream: true,
+                        }));
+                        done = true;
+                    }
+                    if dialog::button(ui, "Cancel", Button::Plain, true).clicked() {
+                        done = true;
+                    }
+                });
+            }
             Prompt::ForceDelete(name) => {
                 dialog::header(
                     ui,
@@ -1277,7 +1484,7 @@ fn prompt(ctx: &egui::Context, p: &mut BranchPopup) -> Option<Pick> {
         done = true;
     }
     if done {
-        p.prompt = None;
+        p.prompt = next;
     }
     pick
 }

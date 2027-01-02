@@ -34,7 +34,7 @@ pub struct AddPrompt {
     focus: bool,
 }
 
-type Log = (Filter, Option<String>, Load<Vec<Commit>>);
+type Log = (Filter, Option<String>, Load<(Vec<Commit>, Vec<String>)>);
 
 #[derive(Default)]
 pub struct GitTool {
@@ -99,7 +99,7 @@ impl GitTool {
     #[cfg(test)]
     pub fn commits(&self) -> Option<Vec<Commit>> {
         match &self.log {
-            Some((_, _, Load::Ready(c))) if self.next.is_none() => Some(c.clone()),
+            Some((_, _, Load::Ready((c, _)))) if self.next.is_none() => Some(c.clone()),
             _ => None,
         }
     }
@@ -228,7 +228,16 @@ fn log_tab(
             ui.label(RichText::new(e.as_str()).color(c.red));
             return;
         }
-        Load::Ready(commits) => commits.clone(),
+        Load::Ready((commits, skipped)) => {
+            if !skipped.is_empty() {
+                ui.label(RichText::new(format!(
+                    "Left out, pointing at a missing commit: {}. Run git fsck to see what's damaged.",
+                    skipped.join(", ")
+                ))
+                .color(c.red));
+            }
+            commits.clone()
+        }
     };
     if t.graph.len() != commits.len() {
         t.graph = history::graph(&commits);

@@ -43,6 +43,8 @@ pub enum CommitAction {
     Abort,
     /// Make, apply or drop a stash (#65).
     Stash(Action),
+    /// Make a branch at HEAD (on a detached HEAD, #167).
+    NewBranch,
     /// Show a file (relative to the repository) in two commits.
     Compare {
         left: String,
@@ -77,6 +79,9 @@ pub struct CommitPanel {
     last_message: Option<Load<String>>,
     /// The Push dialog, when open.
     pub push: Option<PushDialog>,
+    /// A stash holding a copy of uncommitted changes an update couldn't
+    /// put back cleanly (#163): offered for dropping once resolved.
+    pub saved_copy: Option<String>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -202,7 +207,14 @@ pub fn show(
         });
     });
     let Some(changes) = changes else {
-        if repo.is_repo() == Some(false) {
+        // Git's own message when it can't read the repository (#161),
+        // never a spinner that never ends.
+        if let Some(why) = repo.damaged().or_else(|| repo.status_error()) {
+            ui.add_space(8.0);
+            ui.label(RichText::new("Git can't read this repository").strong());
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(why).color(theme::c().red)).wrap());
+        } else if repo.is_repo() == Some(false) {
             empty(ui, "Not a Git repository");
         } else {
             ui.add(egui::Spinner::new());
@@ -224,11 +236,17 @@ pub fn show(
             .corner_radius(4)
             .inner_margin(6)
             .show(ui, |ui| {
-                ui.label(crate::theme::title(format!(
-                    "A {} is in progress",
-                    op.name()
-                )));
-                if remaining > 0 {
+                let stale = repo.stale_operation();
+                ui.label(crate::theme::title(if stale {
+                    format!("An unfinished {} was left behind", op.name())
+                } else {
+                    format!("A {} is in progress", op.name())
+                }));
+                if stale {
+                    ui.label(widgets::dim(
+                        "Git's record of it is incomplete (after a crash?). Abort clears it without touching your files.",
+                    ));
+                } else if remaining > 0 {
                     ui.label(widgets::dim(format!(
                         "{remaining} file{} still in conflict",
                         if remaining == 1 { "" } else { "s" }
@@ -239,7 +257,7 @@ pub fn show(
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(
-                            remaining == 0 && !busy,
+                            remaining == 0 && !busy && !stale,
                             egui::Button::new(format!("Continue {}", op.name())),
                         )
                         .on_disabled_hover_text("Resolve every conflict first")
@@ -249,6 +267,30 @@ pub fn show(
                     }
                     if ui.add_enabled(!busy, egui::Button::new("Abort")).clicked() {
                         action = Some(CommitAction::Abort);
+                    }
+                });
+            });
+    }
+
+    // An update's copy of the uncommitted changes, once they're resolved.
+    if let Some(hash) = p.saved_copy.clone()
+        && !changes.iter().any(|c| c.status == Status::Conflicted)
+    {
+        egui::Frame::new()
+            .fill(c.accent.gamma_multiply(0.12))
+            .corner_radius(4)
+            .inner_margin(6)
+            .show(ui, |ui| {
+                ui.label(widgets::dim(
+                    "Resolved. The copy of your changes saved before the update is still in the stash.",
+                ));
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!busy, egui::Button::new("Drop the Copy")).clicked() {
+                        action = Some(CommitAction::Stash(Action::StashDrop { hash }));
+                        p.saved_copy = None;
+                    }
+                    if ui.button("Keep It").clicked() {
+                        p.saved_copy = None;
                     }
                 });
             });
@@ -433,6 +475,18 @@ pub fn show(
             });
         });
     });
+    // On a detached HEAD, commits belong to no branch (#167).
+    if repo.detached() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("Not on a branch: commits here aren't kept by any branch.")
+                    .color(theme::c().orange),
+            );
+            if ui.small_button("Create Branch…").clicked() {
+                action = Some(CommitAction::NewBranch);
+            }
+        });
+    }
     let field = ui.add(
         TextEdit::multiline(&mut p.message)
             .id_salt("commit_message")
@@ -451,7 +505,14 @@ pub fn show(
         if ui
             .add_enabled(
                 can,
-                egui::Button::new(if p.amend { "Amend Commit" } else { "Commit" }),
+                egui::Button::new(if p.amend {
+                    "Amend Commit"
+                } else if repo.operation() == Some(crate::git::conflict::Operation::Merge) {
+                    // The merge, whole, with the message (#166).
+                    "Commit Merge"
+                } else {
+                    "Commit"
+                }),
             )
             .on_hover_text("⌘Enter")
             .clicked()
