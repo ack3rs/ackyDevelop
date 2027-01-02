@@ -342,12 +342,34 @@ fn git_env(
         // ssh asks for a passphrase or a new host key on a terminal the
         // app may have been started from; this makes it fail instead.
         cmd.env("SSH_ASKPASS_REQUIRE", "force");
+        // The config that matters, in one call: the user's ssh, remotes'
+        // addresses, proxies and address rewrites.
+        let config = command(dir)
+            .args([
+                "config",
+                "--get-regexp",
+                r"^(core\.sshcommand|remote\..*\.url|http\.(.*\.)?proxy|url\..*\.insteadof)$",
+            ])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
         let own_ssh = std::env::var_os("GIT_SSH_COMMAND").is_some()
             || std::env::var_os("GIT_SSH").is_some()
-            || command(dir)
-                .args(["config", "--get", "core.sshCommand"])
-                .output()
-                .is_ok_and(|o| !o.stdout.trim_ascii().is_empty());
+            || config.lines().any(|l| l.starts_with("core.sshcommand "));
+        // An HTTPS host that never accepts the connection would take the
+        // system's connect timeout (75 s on macOS); git has no setting for
+        // it (#173). Not behind a proxy, or with addresses rewritten.
+        let proxied = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()))
+            || config
+                .lines()
+                .any(|l| l.starts_with("http.") || l.starts_with("url."));
+        if !proxied {
+            for (host, port) in https_hosts(&config, args) {
+                reachable(&host, port, CONNECT_TIMEOUT)?;
+            }
+        }
         if !own_ssh {
             cmd.env(
                 "GIT_SSH_COMMAND",
@@ -374,6 +396,92 @@ fn git_env(
         let std = String::from_utf8_lossy(&out.stdout);
         Err(format!("{}\n{}", err.trim(), std.trim()).trim().to_owned())
     }
+}
+
+/// How long an HTTPS remote has to accept a connection (#173).
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The HTTPS hosts (and ports) git `args` would reach, given the remotes'
+/// addresses in `config` (`git config --get-regexp` lines): the remotes
+/// named in `args`, every remote for `--all`, else `origin`; and any
+/// address given outright.
+fn https_hosts(config: &str, args: &[&str]) -> Vec<(String, u16)> {
+    let remotes: Vec<(&str, &str)> = config
+        .lines()
+        .filter_map(|l| {
+            let (key, url) = l.split_once(' ')?;
+            let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
+            Some((name, url.trim()))
+        })
+        .collect();
+    let mut urls: Vec<&str> = args
+        .iter()
+        .copied()
+        .filter(|a| a.starts_with("https://"))
+        .collect();
+    let named: Vec<&str> = remotes
+        .iter()
+        .filter(|(n, _)| args.contains(n))
+        .map(|(_, u)| *u)
+        .collect();
+    if !named.is_empty() {
+        urls.extend(named);
+    } else if args.contains(&"--all") {
+        urls.extend(remotes.iter().map(|(_, u)| *u));
+    } else if urls.is_empty() {
+        urls.extend(
+            remotes
+                .iter()
+                .filter(|(n, _)| *n == "origin")
+                .map(|(_, u)| *u),
+        );
+    }
+    let mut hosts: Vec<(String, u16)> = urls
+        .iter()
+        .filter_map(|u| {
+            let rest = u.strip_prefix("https://")?;
+            let authority = rest.split('/').next()?;
+            let authority = authority.rsplit('@').next()?;
+            // `host`, `host:port`, `[v6]` or `[v6]:port`.
+            let (host, port) = match authority.strip_prefix('[') {
+                Some(v6) => {
+                    let (host, after) = v6.split_once(']')?;
+                    (host, after.strip_prefix(':'))
+                }
+                None => match authority.split_once(':') {
+                    Some((host, port)) => (host, Some(port)),
+                    None => (authority, None),
+                },
+            };
+            let port = port.map_or(Some(443), |p| p.parse().ok())?;
+            (!host.is_empty()).then(|| (host.to_owned(), port))
+        })
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
+/// Whether `host:port` accepts a connection within `timeout`, in words if not.
+fn reachable(host: &str, port: u16, timeout: std::time::Duration) -> Result<(), String> {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let addresses: Vec<_> = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| {
+            format!("Couldn't find {host}: {e}. Check your connection, or the remote's address.")
+        })?
+        .collect();
+    let mut last = None;
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, timeout) {
+            Ok(_) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(format!(
+        "Couldn't reach {host}{}. Check your connection, or the remote's address.",
+        last.map(|e| format!(" ({e})")).unwrap_or_default()
+    ))
 }
 
 /// How long one fetch, pull or push may take in all.
@@ -2070,5 +2178,52 @@ pub mod tests {
         let shown = until(|| r.status_error());
         assert!(shown.contains("git submodule update --init"), "{shown}");
         assert!(r.changes().is_some(), "the changes still list");
+    }
+
+    /// #173: which HTTPS hosts a network command reaches.
+    #[test]
+    fn https_hosts_a_command_reaches() {
+        let config = "core.sshcommand ssh\n\
+            remote.origin.url https://github.com/a/b.git\n\
+            remote.my.fork.url https://user@git.example.com:8443/x.git\n\
+            remote.ssh.url git@github.com:a/b.git\n\
+            remote.v6.url https://[::1]:9000/r";
+        let h = |args: &[&str]| https_hosts(config, args);
+        assert_eq!(h(&["fetch", "origin"]), [("github.com".to_owned(), 443)]);
+        assert_eq!(
+            h(&["pull", "--rebase"]),
+            [("github.com".to_owned(), 443)],
+            "origin"
+        );
+        assert_eq!(
+            h(&["push", "my.fork", "main"]),
+            [("git.example.com".to_owned(), 8443)]
+        );
+        assert_eq!(h(&["push", "ssh", "main"]), [], "ssh isn't checked here");
+        assert_eq!(
+            h(&["fetch", "--all", "--prune"]),
+            [
+                ("::1".to_owned(), 9000),
+                ("git.example.com".to_owned(), 8443),
+                ("github.com".to_owned(), 443)
+            ]
+        );
+        assert_eq!(
+            h(&["ls-remote", "https://h.example/r"]),
+            [("h.example".to_owned(), 443)]
+        );
+    }
+
+    /// #173: a host that never accepts the connection is given up on.
+    #[test]
+    fn an_unreachable_host_is_given_up_on() {
+        let start = Instant::now();
+        // A non-routable address: the connection is never answered.
+        let why = reachable("10.255.255.1", 443, Duration::from_millis(300)).unwrap_err();
+        assert!(why.starts_with("Couldn't reach 10.255.255.1"), "{why}");
+        assert!(start.elapsed() < Duration::from_secs(3));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        reachable("127.0.0.1", port, Duration::from_secs(1)).unwrap();
     }
 }
