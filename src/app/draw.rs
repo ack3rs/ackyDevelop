@@ -138,9 +138,6 @@ pub(super) fn show_workspace(
         .show_separator_line(false)
         .show(ui, |ui| {
             let mut tasks = Vec::new();
-            if let Some(action) = ws.git.busy() {
-                tasks.push(format!("{}…", action.label()));
-            }
             if let Some(name) = ws.plugins.running() {
                 tasks.push(format!("Running {name}…"));
             }
@@ -149,6 +146,12 @@ pub(super) fn show_workspace(
             }
             let branch = ws.git.branch().filter(|_| ws.git.is_repo() == Some(true));
             let mut items = status_bar::items(&ws.editor, settings, branch.as_deref(), &tasks);
+            if let Some(action) = ws.git.busy() {
+                let running = ws.git.busy_for().unwrap_or_default();
+                items.push(status_bar::git_item(&action.label(), running));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(500));
+            }
             items.insert(0, status_bar::index_item(&ws.index));
             items.insert(1, mcp);
             if let Some(title) = ws.editor.docs.iter().find_map(editor::Doc::ai_running) {
@@ -236,6 +239,7 @@ pub(super) fn show_workspace(
                 }
                 Some((status_bar::Click::ModuleUpdates, rect)) => ws.modules_menu = (true, rect),
                 Some((status_bar::Click::Changes, _)) => ws.layout.side = Some(SideTool::Commit),
+                Some((status_bar::Click::StopGit, _)) => ws.git.stop(),
                 // The list, or Recent Files when it's switched off.
                 Some((status_bar::Click::Unsaved, _)) if settings.editor.list() => {
                     ws.layout.side = Some(SideTool::Project);

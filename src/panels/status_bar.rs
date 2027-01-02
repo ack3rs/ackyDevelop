@@ -37,6 +37,8 @@ pub enum Click {
     Changes,
     /// Unsaved files while the Open Files list is hidden (#45): show it.
     Unsaved,
+    /// The running git action (#160): stop it.
+    StopGit,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,6 +161,21 @@ pub fn items(
         });
     }
     out
+}
+
+/// The git action running now, with how long it has taken once that's
+/// worth saying. Click to stop it (#160).
+pub fn git_item(label: &str, running: std::time::Duration) -> Item {
+    let secs = running.as_secs();
+    let text = if secs >= 3 {
+        format!("{label}… {secs} s {}", icon::STOP_CIRCLE)
+    } else {
+        format!("{label}…")
+    };
+    Item {
+        busy: true,
+        ..Item::plain(text, format!("{label}\nClick to stop it")).click(Click::StopGit)
+    }
 }
 
 /// The project's bookmarks, TODOs and links, each its icon and count, at

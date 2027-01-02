@@ -1104,7 +1104,12 @@ impl Harness {
         self.ws().commit.stash.message = message.into();
         self.settle();
         self.click("Stash Changes");
-        self.until("the stash", |h| h.has_button(message));
+        // Reads no longer wait behind the action (#160): the list can show
+        // it before the outcome is handled.
+        self.until("the stash", |h| {
+            h.has_button(message) && h.ws().git.busy().is_none()
+        });
+        self.settle();
     }
 }
 

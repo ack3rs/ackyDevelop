@@ -5,9 +5,10 @@
 //! rename, delete, merge, rebase, fetch, pull, push) run here too and
 //! report git's own message when it refuses.
 //!
-//! It runs the `git` command (as the plan proposes), on one worker thread,
-//! so SSH, credential helpers, hooks and worktrees behave as in the
-//! terminal and the UI never waits. `GIT_OPTIONAL_LOCKS=0` keeps these
+//! It runs the `git` command (as the plan proposes), reads on one thread
+//! and actions on another (#160), so SSH, credential helpers, hooks and
+//! worktrees behave as in the terminal, the UI never waits, and a slow
+//! action never holds up the status bar. Actions can be stopped. `GIT_OPTIONAL_LOCKS=0` keeps these
 //! read-only calls from taking the index lock a running `git` might need.
 //! The handle is cheap to clone.
 
@@ -25,6 +26,7 @@ pub mod worktree;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -214,8 +216,8 @@ struct State {
     branches: Option<Vec<Branch>>,
     /// Local branches checked out recently, newest first (from the reflog).
     recent: Vec<String>,
-    /// The action running now.
-    busy: Option<Action>,
+    /// The action running now, and since when.
+    busy: Option<(Action, std::time::Instant)>,
     /// The last action's outcome, until taken.
     outcome: Option<Outcome>,
     /// Changed files (#15), once listed.
@@ -228,6 +230,9 @@ struct State {
     stat: Option<work::DiffStat>,
     /// What a rejected push does (from the settings).
     sync: work::Sync,
+    /// Actions finished. A read that began before one finished is older
+    /// than what the action wrote, and is dropped.
+    finished: u64,
 }
 
 type ReadJob = Box<dyn FnOnce(&Path) + Send>;
@@ -237,13 +242,18 @@ enum Job {
     Base(PathBuf),
     Branches,
     Status,
-    Run(Action),
 }
 
+/// Reads (status, branches, bases, logs) run on one thread and actions on
+/// another (#160), so a slow hook or a remote that doesn't answer holds up
+/// only the action, never the status bar, gutter or Commit tool.
 #[derive(Clone)]
 pub struct Repo {
     state: Arc<Mutex<State>>,
     jobs: Sender<Job>,
+    actions: Sender<Action>,
+    /// Set to stop the running action.
+    stop: Arc<AtomicBool>,
 }
 
 /// The git executable: PATH first, then where macOS and Homebrew put it
@@ -286,12 +296,44 @@ fn git_env(
     env: &[(&str, &str)],
 ) -> Result<Vec<u8>, String> {
     let mut cmd = command(dir);
+    let remote = talks_to_remote(args);
+    if remote {
+        // A remote that stops answering fails instead of hanging (#160):
+        // HTTPS gives up below 1 KB/s for 30 s, SSH after 15 s to connect
+        // or a minute of silence, unless the user set their own ssh.
+        cmd.args([
+            "-c",
+            "http.lowSpeedLimit=1000",
+            "-c",
+            "http.lowSpeedTime=30",
+        ]);
+        // ssh asks for a passphrase or a new host key on a terminal the
+        // app may have been started from; this makes it fail instead.
+        cmd.env("SSH_ASKPASS_REQUIRE", "force");
+        let own_ssh = std::env::var_os("GIT_SSH_COMMAND").is_some()
+            || std::env::var_os("GIT_SSH").is_some()
+            || command(dir)
+                .args(["config", "--get", "core.sshCommand"])
+                .output()
+                .is_ok_and(|o| !o.stdout.trim_ascii().is_empty());
+        if !own_ssh {
+            cmd.env(
+                "GIT_SSH_COMMAND",
+                "ssh -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4",
+            );
+        }
+    }
     if locked::only_looks(args) {
         locked::lock_down(&mut cmd, dir);
     }
     cmd.envs(env.iter().copied());
     cmd.args(args).args(path);
-    let out = cmd.output().map_err(|e| e.to_string())?;
+    let stop = STOP.with(|s| s.borrow().clone());
+    let out = match stop {
+        // On the action thread: Stop works, and a remote has a deadline.
+        Some(stop) => wait_or_stop(cmd, &stop, remote.then_some(REMOTE_DEADLINE))?,
+        None => cmd.output().map_err(|e| e.to_string())?,
+    };
     if out.status.success() {
         Ok(out.stdout)
     } else {
@@ -300,6 +342,77 @@ fn git_env(
         let std = String::from_utf8_lossy(&out.stdout);
         Err(format!("{}\n{}", err.trim(), std.trim()).trim().to_owned())
     }
+}
+
+/// How long one fetch, pull or push may take in all.
+const REMOTE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(600);
+
+thread_local! {
+    /// Set on the action thread: git it runs stops when this is set.
+    static STOP: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether git `args` reach a remote (and so can wait on the network).
+fn talks_to_remote(args: &[&str]) -> bool {
+    let mut words = args.iter().copied();
+    while let Some(word) = words.next() {
+        if word == "-c" {
+            words.next();
+        } else if !word.starts_with('-') {
+            return matches!(word, "fetch" | "pull" | "push" | "ls-remote");
+        }
+    }
+    false
+}
+
+/// Run `cmd` in its own process group (hooks, ssh and credential helpers
+/// with it) until it ends, `stop` is set or `deadline` passes.
+fn wait_or_stop(
+    mut cmd: Command,
+    stop: &AtomicBool,
+    deadline: Option<std::time::Duration>,
+) -> Result<std::process::Output, String> {
+    use std::time::{Duration, Instant};
+    cmd.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let child = cmd.spawn().map_err(|e| e.to_string())?;
+    let pid = child.id();
+    let (done, finished) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(child.wait_with_output());
+    });
+    let start = Instant::now();
+    let why = loop {
+        match finished.recv_timeout(Duration::from_millis(25)) {
+            Ok(out) => return out.map_err(|e| e.to_string()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err("git vanished".into()),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if stop.load(Ordering::Relaxed) {
+            break "Stopped".to_owned();
+        }
+        if let Some(d) = deadline
+            && start.elapsed() > d
+        {
+            break format!(
+                "Gave up after {} minutes: the remote is still not done",
+                d.as_secs() / 60
+            );
+        }
+    };
+    // TERM first, so git removes its lock files; KILL if it lingers.
+    #[cfg(unix)]
+    if let Some(group) = rustix::process::Pid::from_raw(pid as i32) {
+        use rustix::process::{Signal, kill_process_group};
+        let _ = kill_process_group(group, Signal::TERM);
+        if finished.recv_timeout(Duration::from_secs(2)).is_err() {
+            let _ = kill_process_group(group, Signal::KILL);
+            let _ = finished.recv_timeout(Duration::from_secs(2));
+        }
+    }
+    Err(why)
 }
 
 /// Git, ready to run in `dir` without asking anything in a terminal.
@@ -581,12 +694,18 @@ fn run(
 impl Repo {
     /// Watch the repository containing `root` (if any). The first lookup
     /// runs at once; `wake` repaints when answers arrive.
-    pub fn open(root: &Path, wake: impl Fn() + Send + 'static) -> Self {
+    pub fn open(root: &Path, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let state = Arc::new(Mutex::new(State::default()));
+        let wake = Arc::new(wake);
         let (jobs, rx) = mpsc::channel::<Job>();
+        let (actions, action_rx) = mpsc::channel::<Action>();
+        let (found, lookup) = mpsc::channel::<()>();
+        let stop = Arc::new(AtomicBool::new(false));
         let shared = state.clone();
         let root = root.to_path_buf();
+        let read_wake = wake.clone();
         std::thread::spawn(move || {
+            let wake = read_wake;
             let top = git(&root, &["rev-parse", "--show-toplevel"])
                 .ok()
                 .map(text)
@@ -596,11 +715,13 @@ impl Repo {
                 s.top.clone_from(&top);
                 s.checked = true;
             }
+            let _ = found.send(());
             wake();
             let Some(top) = top else {
                 return; // not a repository: nothing else to do
             };
             while let Ok(job) = rx.recv() {
+                let began = shared.lock().map_or(0, |s| s.finished);
                 match job {
                     Job::Read(read) => {
                         read(&top);
@@ -614,6 +735,9 @@ impl Repo {
                             .filter(|b| !b.is_empty())
                             .or_else(|| head.as_ref().map(|h| h.chars().take(7).collect()));
                         let Ok(mut s) = shared.lock() else { return };
+                        if s.finished != began {
+                            continue;
+                        }
                         if s.head != head || s.branch != branch {
                             // A new commit or checkout: every base is stale.
                             if s.head != head {
@@ -628,7 +752,9 @@ impl Repo {
                                 // Keep a shown list in step with outside checkouts.
                                 let branches = load_branches(&top);
                                 let recent = load_recent(&top, &branches);
-                                if let Ok(mut s) = shared.lock() {
+                                if let Ok(mut s) = shared.lock()
+                                    && s.finished == began
+                                {
                                     s.branches = Some(branches);
                                     s.recent = recent;
                                 }
@@ -639,7 +765,9 @@ impl Repo {
                     Job::Branches => {
                         let branches = load_branches(&top);
                         let recent = load_recent(&top, &branches);
-                        if let Ok(mut s) = shared.lock() {
+                        if let Ok(mut s) = shared.lock()
+                            && s.finished == began
+                        {
                             s.branches = Some(branches);
                             s.recent = recent;
                             s.version += 1;
@@ -651,6 +779,7 @@ impl Repo {
                         let operation = conflict::operation(&top);
                         let stat = changes.as_deref().map(|c| work::diff_stat(&top, c));
                         if let Ok(mut s) = shared.lock()
+                            && s.finished == began
                             && (s.changes != changes
                                 || s.ignored != ignored
                                 || s.operation != operation
@@ -665,40 +794,6 @@ impl Repo {
                             wake();
                         }
                     }
-                    Job::Run(action) => {
-                        let branches = load_branches(&top);
-                        let sync = shared.lock().map(|s| s.sync).unwrap_or_default();
-                        let result = run(&top, &action, &branches, sync);
-                        let (changes, ignored) = work::status_and_ignored(&top).ok().unzip();
-                        let operation = conflict::operation(&top);
-                        let stat = changes.as_deref().map(|c| work::diff_stat(&top, c));
-                        // Afterwards: fresh HEAD, branch, list and bases.
-                        let head = git(&top, &["rev-parse", "HEAD"]).ok().map(text);
-                        let branch = git(&top, &["symbolic-ref", "--short", "-q", "HEAD"])
-                            .ok()
-                            .map(text)
-                            .filter(|b| !b.is_empty())
-                            .or_else(|| head.as_ref().map(|h| h.chars().take(7).collect()));
-                        let branches = load_branches(&top);
-                        let recent = load_recent(&top, &branches);
-                        if let Ok(mut s) = shared.lock() {
-                            if s.head != head {
-                                s.bases.clear();
-                            }
-                            s.head = head;
-                            s.branch = branch;
-                            s.branches = Some(branches);
-                            s.recent = recent;
-                            s.busy = None;
-                            s.changes = changes;
-                            s.ignored = ignored;
-                            s.operation = operation;
-                            s.stat = stat;
-                            s.outcome = Some(Outcome { action, result });
-                            s.version += 1;
-                        }
-                        wake();
-                    }
                     Job::Base(path) => {
                         let Ok(rel) = path.strip_prefix(&top) else {
                             if let Ok(mut s) = shared.lock() {
@@ -709,7 +804,12 @@ impl Repo {
                         let rel = rel.to_string_lossy().replace('\\', "/");
                         let base = read_base(&top, &rel);
                         if let Ok(mut s) = shared.lock() {
-                            s.bases.insert(path, base);
+                            if s.finished == began {
+                                s.bases.insert(path, base);
+                            } else {
+                                // HEAD may have moved: asked again next time.
+                                s.bases.remove(&path);
+                            }
                             s.version += 1;
                         }
                         wake();
@@ -717,7 +817,62 @@ impl Repo {
                 }
             }
         });
-        let repo = Self { state, jobs };
+        let shared = state.clone();
+        let stopper = stop.clone();
+        std::thread::spawn(move || {
+            STOP.with(|s| *s.borrow_mut() = Some(stopper.clone()));
+            // Actions wait for the lookup; none come without a repository.
+            if lookup.recv().is_err() {
+                return;
+            }
+            while let Ok(action) = action_rx.recv() {
+                let Some(top) = shared.lock().ok().and_then(|s| s.top.clone()) else {
+                    return;
+                };
+                let branches = load_branches(&top);
+                let sync = shared.lock().map(|s| s.sync).unwrap_or_default();
+                stopper.store(false, Ordering::Relaxed);
+                let result = run(&top, &action, &branches, sync);
+                // What follows only reads: Stop doesn't apply to it.
+                stopper.store(false, Ordering::Relaxed);
+                let (changes, ignored) = work::status_and_ignored(&top).ok().unzip();
+                let operation = conflict::operation(&top);
+                let stat = changes.as_deref().map(|c| work::diff_stat(&top, c));
+                // Afterwards: fresh HEAD, branch, list and bases.
+                let head = git(&top, &["rev-parse", "HEAD"]).ok().map(text);
+                let branch = git(&top, &["symbolic-ref", "--short", "-q", "HEAD"])
+                    .ok()
+                    .map(text)
+                    .filter(|b| !b.is_empty())
+                    .or_else(|| head.as_ref().map(|h| h.chars().take(7).collect()));
+                let branches = load_branches(&top);
+                let recent = load_recent(&top, &branches);
+                if let Ok(mut s) = shared.lock() {
+                    if s.head != head {
+                        s.bases.clear();
+                    }
+                    s.head = head;
+                    s.branch = branch;
+                    s.branches = Some(branches);
+                    s.recent = recent;
+                    s.busy = None;
+                    s.changes = changes;
+                    s.ignored = ignored;
+                    s.operation = operation;
+                    s.stat = stat;
+                    s.outcome = Some(Outcome { action, result });
+                    s.finished += 1;
+                    s.version += 1;
+                }
+                wake();
+            }
+        });
+        let repo = Self {
+            state,
+            jobs,
+            actions,
+            stop,
+        };
         repo.refresh();
         repo
     }
@@ -799,9 +954,21 @@ impl Repo {
         if s.busy.is_some() || (s.checked && s.top.is_none()) {
             return false;
         }
-        s.busy = Some(action.clone());
+        s.busy = Some((action.clone(), std::time::Instant::now()));
         drop(s);
-        self.jobs.send(Job::Run(action)).is_ok()
+        self.actions.send(action).is_ok()
+    }
+
+    /// Stop the running action (#160): git and what it started are ended,
+    /// and the action fails with "Stopped".
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    /// How long the running action has been going.
+    pub fn busy_for(&self) -> Option<std::time::Duration> {
+        let s = self.state.lock().ok()?;
+        s.busy.as_ref().map(|(_, since)| since.elapsed())
     }
 
     /// What a push the remote rejects for being behind should do.
@@ -813,7 +980,10 @@ impl Repo {
 
     /// The action running now.
     pub fn busy(&self) -> Option<Action> {
-        self.state.lock().ok().and_then(|s| s.busy.clone())
+        self.state
+            .lock()
+            .ok()
+            .and_then(|s| s.busy.as_ref().map(|(a, _)| a.clone()))
     }
 
     /// List the changed files again (the Commit tool showing, a save).
@@ -1167,5 +1337,85 @@ pub mod tests {
         act(&repo, Action::Pull("main".into())).unwrap();
         let log = text(git(&root, &["log", "--format=%s"]).unwrap());
         assert!(log.contains("Mine") && log.contains("Theirs"), "{log}");
+    }
+
+    /// #160: while an action waits on a slow hook, status, branches and
+    /// bases still answer at once, and Stop ends the hook with the commit.
+    #[cfg(unix)]
+    #[test]
+    fn reads_answer_while_a_hook_hangs_and_stop_ends_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = repo("acky-hook-");
+        let root = dir.path().canonicalize().unwrap();
+        let hook = root.join(".git/hooks/pre-commit");
+        fs::write(&hook, "#!/bin/sh\nsleep 60\n").unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(root.join("main.go"), "package main\n").unwrap();
+        let repo = Repo::open(&root, || {});
+        until(|| repo.branch());
+        assert!(repo.run(Action::Commit {
+            message: "slow".into(),
+            paths: vec![root.join("main.go")],
+            amend: false,
+            push: false,
+        }));
+        std::thread::sleep(Duration::from_millis(300));
+        let asked = Instant::now();
+        repo.load_status();
+        until(|| repo.changes().filter(|c| !c.is_empty()));
+        assert_eq!(names(&repo)[0].0, "main");
+        let main = root.join("main.go");
+        until(|| Some(repo.base(&main)).filter(|b| *b != Base::Loading));
+        assert!(
+            asked.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            asked.elapsed()
+        );
+        assert!(repo.busy().is_some(), "{:?}", repo.take_outcome());
+        assert!(!repo.run(Action::Fetch), "one action at a time");
+        repo.stop();
+        let stopped = Instant::now();
+        let outcome = until(|| repo.take_outcome());
+        assert_eq!(outcome.result, Err("Stopped".into()));
+        assert!(stopped.elapsed() < Duration::from_secs(3));
+        assert!(repo.busy().is_none());
+        assert!(!root.join(".git/index.lock").exists());
+        // Nothing was committed, and the next action runs.
+        fs::remove_file(&hook).unwrap();
+        assert!(act(&repo, Action::Checkout("main".into())).is_ok());
+    }
+
+    /// #160: a remote that never answers: reads go on, Stop ends the fetch.
+    #[cfg(unix)]
+    #[test]
+    fn stop_ends_a_fetch_that_never_answers() {
+        let dir = repo("acky-dead-remote-");
+        let root = dir.path().canonicalize().unwrap();
+        git_isolated(
+            &root,
+            &["remote", "add", "origin", "ssh://git@example.invalid/x.git"],
+        );
+        git_isolated(&root, &["config", "core.sshCommand", "sleep 60 #"]);
+        let repo = Repo::open(&root, || {});
+        until(|| repo.branch());
+        assert!(repo.run(Action::Fetch));
+        std::thread::sleep(Duration::from_millis(300));
+        let asked = Instant::now();
+        repo.load_status();
+        until(|| repo.changes());
+        assert!(asked.elapsed() < Duration::from_secs(2));
+        assert!(repo.busy_for().unwrap() >= Duration::from_millis(300));
+        repo.stop();
+        let outcome = until(|| repo.take_outcome());
+        assert_eq!(outcome.result, Err("Stopped".into()));
+    }
+
+    #[test]
+    fn what_reaches_a_remote() {
+        assert!(talks_to_remote(&["fetch", "--all"]));
+        assert!(talks_to_remote(&["-c", "x=y", "push", "origin", "main"]));
+        assert!(talks_to_remote(&["pull", "--rebase"]));
+        assert!(!talks_to_remote(&["status"]));
+        assert!(!talks_to_remote(&["-c", "fetch=1", "log"]));
     }
 }
