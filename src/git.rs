@@ -127,6 +127,12 @@ pub enum Action {
         rebase: bool,
         push: bool,
     },
+    /// Delete `branch`, whose upstream was deleted after it was merged into
+    /// `onto`: check out `onto`, update it, then delete (#173).
+    DeleteMerged {
+        branch: String,
+        onto: String,
+    },
     /// Save a conflicted file's resolution and mark it resolved (#17).
     Resolve {
         path: PathBuf,
@@ -182,7 +188,9 @@ impl Action {
             }
             Action::NewBranch { name, .. } => format!("Creating {name}"),
             Action::Rename { to, .. } => format!("Renaming to {to}"),
-            Action::Delete { name, .. } => format!("Deleting {name}"),
+            Action::Delete { name, .. } | Action::DeleteMerged { branch: name, .. } => {
+                format!("Deleting {name}")
+            }
             Action::Merge(b) => format!("Merging {}", short(b)),
             Action::RebaseOnto(b) => format!("Rebasing onto {}", short(b)),
             Action::CheckoutAndRebase(b) => format!("Rebasing {b}"),
@@ -342,12 +350,34 @@ fn git_env(
         // ssh asks for a passphrase or a new host key on a terminal the
         // app may have been started from; this makes it fail instead.
         cmd.env("SSH_ASKPASS_REQUIRE", "force");
+        // The config that matters, in one call: the user's ssh, remotes'
+        // addresses, proxies and address rewrites.
+        let config = command(dir)
+            .args([
+                "config",
+                "--get-regexp",
+                r"^(core\.sshcommand|remote\..*\.url|http\.(.*\.)?proxy|url\..*\.insteadof)$",
+            ])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
         let own_ssh = std::env::var_os("GIT_SSH_COMMAND").is_some()
             || std::env::var_os("GIT_SSH").is_some()
-            || command(dir)
-                .args(["config", "--get", "core.sshCommand"])
-                .output()
-                .is_ok_and(|o| !o.stdout.trim_ascii().is_empty());
+            || config.lines().any(|l| l.starts_with("core.sshcommand "));
+        // An HTTPS host that never accepts the connection would take the
+        // system's connect timeout (75 s on macOS); git has no setting for
+        // it (#173). Not behind a proxy, or with addresses rewritten.
+        let proxied = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()))
+            || config
+                .lines()
+                .any(|l| l.starts_with("http.") || l.starts_with("url."));
+        if !proxied {
+            for (host, port) in https_hosts(&config, args) {
+                reachable(&host, port, CONNECT_TIMEOUT)?;
+            }
+        }
         if !own_ssh {
             cmd.env(
                 "GIT_SSH_COMMAND",
@@ -374,6 +404,92 @@ fn git_env(
         let std = String::from_utf8_lossy(&out.stdout);
         Err(format!("{}\n{}", err.trim(), std.trim()).trim().to_owned())
     }
+}
+
+/// How long an HTTPS remote has to accept a connection (#173).
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The HTTPS hosts (and ports) git `args` would reach, given the remotes'
+/// addresses in `config` (`git config --get-regexp` lines): the remotes
+/// named in `args`, every remote for `--all`, else `origin`; and any
+/// address given outright.
+fn https_hosts(config: &str, args: &[&str]) -> Vec<(String, u16)> {
+    let remotes: Vec<(&str, &str)> = config
+        .lines()
+        .filter_map(|l| {
+            let (key, url) = l.split_once(' ')?;
+            let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
+            Some((name, url.trim()))
+        })
+        .collect();
+    let mut urls: Vec<&str> = args
+        .iter()
+        .copied()
+        .filter(|a| a.starts_with("https://"))
+        .collect();
+    let named: Vec<&str> = remotes
+        .iter()
+        .filter(|(n, _)| args.contains(n))
+        .map(|(_, u)| *u)
+        .collect();
+    if !named.is_empty() {
+        urls.extend(named);
+    } else if args.contains(&"--all") {
+        urls.extend(remotes.iter().map(|(_, u)| *u));
+    } else if urls.is_empty() {
+        urls.extend(
+            remotes
+                .iter()
+                .filter(|(n, _)| *n == "origin")
+                .map(|(_, u)| *u),
+        );
+    }
+    let mut hosts: Vec<(String, u16)> = urls
+        .iter()
+        .filter_map(|u| {
+            let rest = u.strip_prefix("https://")?;
+            let authority = rest.split('/').next()?;
+            let authority = authority.rsplit('@').next()?;
+            // `host`, `host:port`, `[v6]` or `[v6]:port`.
+            let (host, port) = match authority.strip_prefix('[') {
+                Some(v6) => {
+                    let (host, after) = v6.split_once(']')?;
+                    (host, after.strip_prefix(':'))
+                }
+                None => match authority.split_once(':') {
+                    Some((host, port)) => (host, Some(port)),
+                    None => (authority, None),
+                },
+            };
+            let port = port.map_or(Some(443), |p| p.parse().ok())?;
+            (!host.is_empty()).then(|| (host.to_owned(), port))
+        })
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
+/// Whether `host:port` accepts a connection within `timeout`, in words if not.
+fn reachable(host: &str, port: u16, timeout: std::time::Duration) -> Result<(), String> {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let addresses: Vec<_> = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| {
+            format!("Couldn't find {host}: {e}. Check your connection, or the remote's address.")
+        })?
+        .collect();
+    let mut last = None;
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, timeout) {
+            Ok(_) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(format!(
+        "Couldn't reach {host}{}. Check your connection, or the remote's address.",
+        last.map(|e| format!(" ({e})")).unwrap_or_default()
+    ))
 }
 
 /// How long one fetch, pull or push may take in all.
@@ -847,6 +963,9 @@ fn run(
             ],
         )
         .map(ok),
+        Action::DeleteMerged { branch, onto } => {
+            work::delete_merged(top, branch, onto, sync.rebase)
+        }
         Action::Merge(b) => git(top, &["merge", "--no-edit", "--end-of-options", b]).map(ok),
         Action::RebaseOnto(b) => git(top, &["rebase", "--end-of-options", b]).map(ok),
         Action::CheckoutAndRebase(b) => {
@@ -955,8 +1074,11 @@ fn run(
                 .iter()
                 .find(|x| !x.remote && &x.name == b && x.gone)
             {
+                let merged = work::merged_into_default(top, b)
+                    .map(|d| format!("\n{}{d}.", work::MERGED_INTO))
+                    .unwrap_or_default();
                 return Err(format!(
-                    "{} {}: it was deleted there (a merged pull request?). Nothing was pushed.",
+                    "{} {}: it was deleted there (a merged pull request?). Nothing was pushed.{merged}",
                     gone.upstream.as_deref().unwrap_or(b),
                     work::GONE
                 ));
@@ -1085,7 +1207,12 @@ impl Repo {
                     }
                     Job::Status => {
                         let status = work::status_and_ignored(&top);
-                        let status_error = status.as_ref().err().cloned().map(with_hint);
+                        let status_error = status
+                            .as_ref()
+                            .err()
+                            .cloned()
+                            .map(with_hint)
+                            .or_else(|| work::broken_submodules(&top));
                         let (changes, ignored) = status.ok().unzip();
                         let operation = conflict::operation(&top);
                         let stale = operation.is_some() && conflict::stale(&top);
@@ -1168,7 +1295,12 @@ impl Repo {
                 // What follows only reads: Stop doesn't apply to it.
                 stopper.store(false, Ordering::Relaxed);
                 let status = work::status_and_ignored(&top);
-                let status_error = status.as_ref().err().cloned().map(with_hint);
+                let status_error = status
+                    .as_ref()
+                    .err()
+                    .cloned()
+                    .map(with_hint)
+                    .or_else(|| work::broken_submodules(&top));
                 let (changes, ignored) = status.ok().unzip();
                 let operation = conflict::operation(&top);
                 let stale = operation.is_some() && conflict::stale(&top);
@@ -2024,5 +2156,88 @@ pub mod tests {
         let in_way = "error: The following untracked working tree files would be overwritten by merge:\n\tnew.txt\n\tother.txt\nPlease move or remove them before you merge.\nAborting";
         assert!(tidy(in_way).contains("in the way of what came in: new.txt, other.txt"));
         assert_eq!(tidy("fatal: x\nhint: do y\nhint: or z"), "fatal: x");
+    }
+
+    /// #173: a submodule whose git data is gone is reported, though status
+    /// (which ignores submodules) still lists the changes.
+    #[test]
+    fn a_broken_submodule_is_reported() {
+        let sub = repo("acky-sub-");
+        let dir = repo("acky-super-");
+        let root = dir.path().canonicalize().unwrap();
+        let url = sub.path().to_str().unwrap();
+        git_isolated(
+            &root,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                url,
+                "vendor/sub",
+            ],
+        );
+        git_isolated(&root, &["commit", "-qm", "sub"]);
+        assert_eq!(work::broken_submodules(&root), None);
+        fs::remove_dir_all(root.join(".git/modules")).unwrap();
+        let why = work::broken_submodules(&root).unwrap();
+        assert!(
+            why.starts_with("The submodule vendor/sub is missing its git data"),
+            "{why}"
+        );
+        let r = Repo::open(&root, || {});
+        until(|| r.is_repo());
+        r.load_status();
+        let shown = until(|| r.status_error());
+        assert!(shown.contains("git submodule update --init"), "{shown}");
+        assert!(r.changes().is_some(), "the changes still list");
+    }
+
+    /// #173: which HTTPS hosts a network command reaches.
+    #[test]
+    fn https_hosts_a_command_reaches() {
+        let config = "core.sshcommand ssh\n\
+            remote.origin.url https://github.com/a/b.git\n\
+            remote.my.fork.url https://user@git.example.com:8443/x.git\n\
+            remote.ssh.url git@github.com:a/b.git\n\
+            remote.v6.url https://[::1]:9000/r";
+        let h = |args: &[&str]| https_hosts(config, args);
+        assert_eq!(h(&["fetch", "origin"]), [("github.com".to_owned(), 443)]);
+        assert_eq!(
+            h(&["pull", "--rebase"]),
+            [("github.com".to_owned(), 443)],
+            "origin"
+        );
+        assert_eq!(
+            h(&["push", "my.fork", "main"]),
+            [("git.example.com".to_owned(), 8443)]
+        );
+        assert_eq!(h(&["push", "ssh", "main"]), [], "ssh isn't checked here");
+        assert_eq!(
+            h(&["fetch", "--all", "--prune"]),
+            [
+                ("::1".to_owned(), 9000),
+                ("git.example.com".to_owned(), 8443),
+                ("github.com".to_owned(), 443)
+            ]
+        );
+        assert_eq!(
+            h(&["ls-remote", "https://h.example/r"]),
+            [("h.example".to_owned(), 443)]
+        );
+    }
+
+    /// #173: a host that never accepts the connection is given up on.
+    #[test]
+    fn an_unreachable_host_is_given_up_on() {
+        let start = Instant::now();
+        // A non-routable address: the connection is never answered.
+        let why = reachable("10.255.255.1", 443, Duration::from_millis(300)).unwrap_err();
+        assert!(why.starts_with("Couldn't reach 10.255.255.1"), "{why}");
+        assert!(start.elapsed() < Duration::from_secs(3));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        reachable("127.0.0.1", port, Duration::from_secs(1)).unwrap();
     }
 }

@@ -48,6 +48,46 @@ pub fn status(top: &Path) -> Result<Vec<Change>, String> {
 
 /// The changes, and the paths git ignores (#7): absolute, an ignored
 /// folder as itself (not each file in it), with no trailing slash.
+/// Submodules whose `.git` file points at a folder that's gone (#173):
+/// status can't see them (read-only calls ignore submodules), but checkout,
+/// stash and update fail on them. None when all is well. Read from
+/// `.gitmodules` and the `.git` files, without running git.
+pub fn broken_submodules(top: &Path) -> Option<String> {
+    let modules = std::fs::read_to_string(top.join(".gitmodules")).ok()?;
+    let broken: Vec<&str> = modules
+        .lines()
+        .filter_map(|l| {
+            let (key, value) = l.split_once('=')?;
+            (key.trim() == "path").then(|| value.trim())
+        })
+        .filter(|path| {
+            let dot_git = top.join(path).join(".git");
+            let Ok(file) = std::fs::read_to_string(&dot_git) else {
+                return false; // not checked out, or a folder of its own
+            };
+            let Some(dir) = file.trim().strip_prefix("gitdir:") else {
+                return false;
+            };
+            let dir = Path::new(dir.trim());
+            let dir = if dir.is_absolute() {
+                dir.to_path_buf()
+            } else {
+                top.join(path).join(dir)
+            };
+            !dir.exists()
+        })
+        .collect();
+    if broken.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "The submodule{} {} {} missing its git data (the folder its .git file points at is gone), so checking out, stashing and updating will fail.\n\nRun git submodule update --init to fetch it again.",
+        if broken.len() == 1 { "" } else { "s" },
+        broken.join(", "),
+        if broken.len() == 1 { "is" } else { "are" },
+    ))
+}
+
 pub fn status_and_ignored(top: &Path) -> Result<(Vec<Change>, Vec<PathBuf>), String> {
     let out = git(
         top,
@@ -466,6 +506,92 @@ pub fn update_anyway(top: &Path, rebase: bool) -> Result<String, String> {
 /// (force-pushed) or deleted on the remote (#164).
 pub const REWRITTEN: &str = "was rewritten on the remote (force-pushed)";
 pub const GONE: &str = "no longer exists on the remote";
+/// After GONE, when the branch's work is all in the default branch (#173):
+/// `It's merged into main.`
+pub const MERGED_INTO: &str = "It's merged into ";
+
+/// The remote's default branch (`origin/HEAD`, else a `main` or
+/// `master` there or here), if `branch` is merged into it (#173): a
+/// branch whose upstream was deleted after its pull request was merged.
+pub fn merged_into_default(top: &Path, branch: &str) -> Option<String> {
+    let remote = remote_of(top, branch);
+    let head = git(
+        top,
+        &[
+            "symbolic-ref",
+            "--short",
+            "-q",
+            &format!("refs/remotes/{remote}/HEAD"),
+        ],
+    )
+    .map(text)
+    .ok();
+    let exists = |r: &str| git(top, &["rev-parse", "-q", "--verify", r]).is_ok();
+    let default = head
+        .as_deref()
+        .and_then(|h| h.strip_prefix(&format!("{remote}/")))
+        .map(str::to_owned)
+        .or_else(|| {
+            ["main", "master"].into_iter().map(str::to_owned).find(|d| {
+                exists(&format!("refs/remotes/{remote}/{d}")) || exists(&format!("refs/heads/{d}"))
+            })
+        })
+        .filter(|d| d != branch)?;
+    let into = [
+        format!("refs/remotes/{remote}/{default}"),
+        format!("refs/heads/{default}"),
+    ]
+    .into_iter()
+    .find(|r| exists(r))?;
+    git(
+        top,
+        &[
+            "merge-base",
+            "--is-ancestor",
+            &format!("refs/heads/{branch}"),
+            &into,
+        ],
+    )
+    .is_ok()
+    .then_some(default)
+}
+
+/// Delete `branch`, whose upstream is gone and whose work is in `onto`:
+/// check out `onto`, bring it up to date, then delete (#173).
+pub fn delete_merged(top: &Path, branch: &str, onto: &str, rebase: bool) -> Result<String, String> {
+    let remote = remote_of(top, branch);
+    let local = git(
+        top,
+        &["rev-parse", "-q", "--verify", &format!("refs/heads/{onto}")],
+    )
+    .is_ok();
+    if local {
+        git(top, &["switch", "--end-of-options", onto])?;
+    } else {
+        let upstream = format!("refs/remotes/{remote}/{onto}");
+        git(
+            top,
+            &[
+                "switch",
+                "-c",
+                onto,
+                "--track",
+                "--end-of-options",
+                &upstream,
+            ],
+        )?;
+    }
+    if has_upstream(top, onto) {
+        update(top, rebase).map_err(|e| {
+            format!("Checked out {onto}, but couldn't update it, so {branch} wasn't deleted.\n{e}")
+        })?;
+    }
+    git(top, &["branch", "-d", "--end-of-options", branch])
+        .map_err(|e| format!("Checked out {onto}, but {branch} wasn't deleted.\n{e}"))?;
+    Ok(format!(
+        "Deleted {branch}, which was merged into {onto}. Now on {onto}."
+    ))
+}
 
 /// Fetch `branch`'s upstream and stop before anything is merged or pushed
 /// if, since we last fetched, it was deleted on the remote (a merged pull
@@ -501,8 +627,11 @@ fn check_upstream(top: &Path, branch: &str) -> Result<(), String> {
         merge.strip_prefix("refs/heads/").unwrap_or(&merge)
     );
     let Some(new) = tip(top) else {
+        let merged = merged_into_default(top, branch)
+            .map(|d| format!("\n{MERGED_INTO}{d}."))
+            .unwrap_or_default();
         return Err(format!(
-            "{shown} {GONE}: it was deleted there (a merged pull request?). Nothing was pulled or pushed."
+            "{shown} {GONE}: it was deleted there (a merged pull request?). Nothing was pulled or pushed.{merged}"
         ));
     };
     let Some(old) = old.filter(|o| *o != new) else {
@@ -1323,5 +1452,36 @@ mod tests {
             err.starts_with("origin already has a main with commits yours doesn't"),
             "{err}"
         );
+    }
+
+    /// #173: a branch merged on the remote and then deleted there is
+    /// offered for deleting here: checked out main, updated, deleted.
+    #[test]
+    fn a_merged_branch_deleted_on_the_remote_can_be_deleted_here() {
+        let (_d, top, _r, clone, _o) = with_remote("acky-merged-gone-");
+        git_isolated(&top, &["switch", "-q", "-c", "feature"]);
+        fs::write(top.join("f.txt"), "f\n").unwrap();
+        git_isolated(&top, &["add", "."]);
+        git_isolated(&top, &["commit", "-qm", "feature"]);
+        git_isolated(&top, &["push", "-q", "-u", "origin", "feature"]);
+        // Unmerged: no offer.
+        git_isolated(&clone, &["push", "-q", "origin", "--delete", "feature"]);
+        let err = sync(&top, "feature", false).unwrap_err();
+        assert!(err.contains(GONE) && !err.contains(MERGED_INTO), "{err}");
+        // Merged on the remote (the pull request), then deleted.
+        git_isolated(&top, &["push", "-q", "origin", "feature"]);
+        git_isolated(&clone, &["fetch", "-q"]);
+        git_isolated(&clone, &["merge", "-q", "--no-edit", "origin/feature"]);
+        git_isolated(&clone, &["push", "-q", "origin", "main", ":feature"]);
+        let err = sync(&top, "feature", false).unwrap_err();
+        assert!(err.contains(&format!("{MERGED_INTO}main.")), "{err}");
+        let done = delete_merged(&top, "feature", "main", false).unwrap();
+        assert_eq!(
+            done,
+            "Deleted feature, which was merged into main. Now on main."
+        );
+        assert_eq!(show(&top, &["branch", "--show-current"]).trim(), "main");
+        assert!(top.join("f.txt").exists(), "main was brought up to date");
+        assert!(!show(&top, &["branch"]).contains("feature"));
     }
 }

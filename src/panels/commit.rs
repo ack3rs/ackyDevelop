@@ -225,6 +225,11 @@ pub fn show(
     if p.tab == Tab::Stash {
         return super::stash::show(ui, &mut p.stash, repo, changes, unsaved, busy).or(action);
     }
+    // Trouble git's status doesn't show, such as a broken submodule (#173).
+    if let Some(why) = repo.status_error() {
+        ui.add(egui::Label::new(RichText::new(why).color(theme::c().red)).wrap());
+        ui.add_space(4.0);
+    }
     // A merge or rebase in progress (#17): finish it or give it up.
     if let Some(op) = repo.operation() {
         let remaining = changes
