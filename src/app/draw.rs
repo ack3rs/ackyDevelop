@@ -438,10 +438,14 @@ pub(super) fn show_workspace(
                         }
                         Some(CommitAction::Resolve(path)) => ws.open_merge(&path),
                         Some(CommitAction::Continue) => {
-                            ws.git.run(crate::git::Action::Continue);
+                            if let Err(why) = ws.git.run(crate::git::Action::Continue) {
+                                ws.notices.error("Git is busy", why);
+                            }
                         }
                         Some(CommitAction::Abort) => {
-                            ws.git.run(crate::git::Action::Abort);
+                            if let Err(why) = ws.git.run(crate::git::Action::Abort) {
+                                ws.notices.error("Git is busy", why);
+                            }
                         }
                         Some(CommitAction::Update) => {
                             actions.push(Action::Command(Cmd::UpdateProject))

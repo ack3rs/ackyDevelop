@@ -124,7 +124,7 @@ impl Drop for Report {
 /// Run an action on the worker and wait for its outcome.
 fn act(r: &mut Report, repo: &Repo, action: Action) -> Option<Result<String, String>> {
     let label = format!("run {}", action.label());
-    if !repo.run(action) {
+    if repo.run(action).is_err() {
         r.say(
             &label,
             "REFUSED by Repo::run (busy or not a repo), silently",
@@ -582,7 +582,8 @@ fn t21_hanging_hook_blocks_everything() {
         paths: vec![top.join("edit.txt")],
         amend: false,
         push: false,
-    });
+    })
+    .unwrap();
     std::thread::sleep(Duration::from_millis(300));
     r.say("busy", format!("{:?}", repo.busy().map(|a| a.label())));
     let before = repo.version();
@@ -601,7 +602,7 @@ fn t21_hanging_hook_blocks_everything() {
     );
     r.say(
         "second action",
-        if repo.run(Action::Fetch) {
+        if repo.run(Action::Fetch).is_ok() {
             "queued"
         } else {
             "REFUSED silently (Repo::run returns false; the popup ignores it)"
@@ -626,7 +627,7 @@ fn t22_unreachable_remote_blocks_everything() {
     let repo = Repo::open(&top, || {});
     within(|| repo.is_repo());
     let t = Instant::now();
-    repo.run(Action::Fetch);
+    repo.run(Action::Fetch).unwrap();
     std::thread::sleep(Duration::from_millis(300));
     let before = repo.version();
     repo.load_status();
@@ -1293,7 +1294,7 @@ fn g09_double_click_and_busy() {
     let fetch = repo.run(Action::Fetch);
     r.say(
         "first / second / fetch accepted",
-        format!("{first} / {second} / {fetch}"),
+        format!("{first:?} / {second:?} / {fetch:?}"),
     );
     let o = within(|| repo.take_outcome());
     r.say(

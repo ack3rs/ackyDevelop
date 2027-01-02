@@ -1071,19 +1071,30 @@ impl Repo {
             .unwrap_or_default()
     }
 
-    /// Start an action (one at a time; ignored while another runs).
-    /// Collect the result with [`Repo::take_outcome`].
-    pub fn run(&self, action: Action) -> bool {
+    /// Start an action, one at a time: while another runs it's refused,
+    /// with why, to be said where it was asked for (#169). Collect the
+    /// result with [`Repo::take_outcome`].
+    pub fn run(&self, action: Action) -> Result<(), String> {
         let Ok(mut s) = self.state.lock() else {
-            return false;
+            return Err("Git isn't available".into());
         };
+        if let Some((running, since)) = &s.busy {
+            return Err(format!(
+                "{} didn't start: Git is busy ({}…, {} s). Try again when it's done, or stop it from the status bar.",
+                action.label(),
+                running.label(),
+                since.elapsed().as_secs()
+            ));
+        }
         // Before the lookup finishes the job just waits its turn.
-        if s.busy.is_some() || (s.checked && s.top.is_none()) {
-            return false;
+        if s.checked && s.top.is_none() {
+            return Err("This folder isn't a Git repository".into());
         }
         s.busy = Some((action.clone(), std::time::Instant::now()));
         drop(s);
-        self.actions.send(action).is_ok()
+        self.actions
+            .send(action)
+            .map_err(|_| "Git isn't available".to_owned())
     }
 
     /// Stop the running action (#160): git and what it started are ended,
@@ -1270,7 +1281,7 @@ pub mod tests {
 
     /// Run an action and wait for its outcome.
     fn act(repo: &Repo, action: Action) -> Result<String, String> {
-        assert!(repo.run(action.clone()));
+        repo.run(action.clone()).unwrap();
         let outcome = until(|| repo.take_outcome());
         assert_eq!(outcome.action, action);
         outcome.result
@@ -1495,12 +1506,13 @@ pub mod tests {
         fs::write(root.join("main.go"), "package main\n").unwrap();
         let repo = Repo::open(&root, || {});
         until(|| repo.branch());
-        assert!(repo.run(Action::Commit {
+        repo.run(Action::Commit {
             message: "slow".into(),
             paths: vec![root.join("main.go")],
             amend: false,
             push: false,
-        }));
+        })
+        .unwrap();
         std::thread::sleep(Duration::from_millis(300));
         let asked = Instant::now();
         repo.load_status();
@@ -1514,7 +1526,11 @@ pub mod tests {
             asked.elapsed()
         );
         assert!(repo.busy().is_some(), "{:?}", repo.take_outcome());
-        assert!(!repo.run(Action::Fetch), "one action at a time");
+        let why = repo.run(Action::Fetch).unwrap_err();
+        assert!(
+            why.starts_with("Fetching didn't start: Git is busy (Committing…"),
+            "{why}"
+        );
         repo.stop();
         let stopped = Instant::now();
         let outcome = until(|| repo.take_outcome());
@@ -1540,7 +1556,7 @@ pub mod tests {
         git_isolated(&root, &["config", "core.sshCommand", "sleep 60 #"]);
         let repo = Repo::open(&root, || {});
         until(|| repo.branch());
-        assert!(repo.run(Action::Fetch));
+        repo.run(Action::Fetch).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         let asked = Instant::now();
         repo.load_status();

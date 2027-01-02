@@ -582,7 +582,9 @@ impl AckyDevelop {
                     Some(crate::panels::branches::Prompt::Revision(String::new()));
             }
             (Cmd::Fetch, Some(ws)) => {
-                ws.git.run(crate::git::Action::Fetch);
+                if let Err(why) = ws.git.run(crate::git::Action::Fetch) {
+                    ws.notices.error("Git is busy", why);
+                }
             }
             (Cmd::GoToLine, Some(ws)) => ws.editor.go_to_line = Some(String::new()),
             (Cmd::FindInFiles, Some(ws)) => {

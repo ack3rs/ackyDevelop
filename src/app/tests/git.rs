@@ -641,7 +641,8 @@ fn a_refused_checkout_keeps_the_branch_and_says_why() {
     fs::write(h.dir.join("a.go"), "package a // uncommitted\n").unwrap();
     h.ws()
         .git
-        .run(crate::git::Action::Checkout("feat/x".into()));
+        .run(crate::git::Action::Checkout("feat/x".into()))
+        .unwrap();
     h.until("git's answer", |h| !h.ws().notices.said.is_empty());
     let toast = h.ws().notices.said[0].clone();
     assert!(toast.error);
@@ -923,11 +924,14 @@ fn push_offers_an_upstream_and_never_forces_a_rejected_push() {
     fs::write(dir.join("a.txt"), "mine\n").unwrap();
     g(&dir, &["commit", "-qam", "Mine"]);
     h.ws().notices.said.clear();
-    h.ws().git.run(crate::git::Action::PushWith {
-        branch: "main".into(),
-        force_with_lease: false,
-        set_upstream: false,
-    });
+    h.ws()
+        .git
+        .run(crate::git::Action::PushWith {
+            branch: "main".into(),
+            force_with_lease: false,
+            set_upstream: false,
+        })
+        .unwrap();
     let toast = h.wait_notice();
     assert!(toast.error);
     assert!(toast.body.contains("rejected"), "{}", toast.body);
@@ -956,23 +960,29 @@ fn a_push_behind_the_remote_updates_and_pushes_again() {
     theirs("one.txt");
     fs::write(dir.join("a.txt"), "mine\n").unwrap();
     g(&dir, &["commit", "-qam", "Mine"]);
-    h.ws().git.run(crate::git::Action::PushWith {
-        branch: "main".into(),
-        force_with_lease: false,
-        set_upstream: false,
-    });
+    h.ws()
+        .git
+        .run(crate::git::Action::PushWith {
+            branch: "main".into(),
+            force_with_lease: false,
+            set_upstream: false,
+        })
+        .unwrap();
     let toast = h.wait_notice();
     assert_eq!(toast.title, "Updated and pushed main", "{toast:?}");
     // Commit and Push.
     theirs("two.txt");
     fs::write(dir.join("a.txt"), "mine again\n").unwrap();
     h.ws().notices.said.clear();
-    h.ws().git.run(crate::git::Action::Commit {
-        message: "Mine again".into(),
-        paths: vec![dir.join("a.txt")],
-        amend: false,
-        push: true,
-    });
+    h.ws()
+        .git
+        .run(crate::git::Action::Commit {
+            message: "Mine again".into(),
+            paths: vec![dir.join("a.txt")],
+            amend: false,
+            push: true,
+        })
+        .unwrap();
     let toast = h.wait_notice();
     assert_eq!(toast.title, "Committed, updated and pushed", "{toast:?}");
     // Merged (the default), so the merge commit is on top.
@@ -1404,7 +1414,10 @@ fn a_merge_conflict_is_resolved_in_the_three_pane_tool_and_continued() {
     let mut h = conflict_project("merge-tool");
     let dir = h.dir.clone();
     let file = dir.join("main.go");
-    h.ws().git.run(crate::git::Action::Merge("feat".into()));
+    h.ws()
+        .git
+        .run(crate::git::Action::Merge("feat".into()))
+        .unwrap();
     let toast = h.wait_notice();
     assert!(toast.error, "the merge stopped with conflicts: {toast:?}");
     h.frame(vec![]);
@@ -1458,7 +1471,7 @@ fn a_merge_conflict_is_resolved_in_the_three_pane_tool_and_continued() {
     );
     // Nothing in conflict: Continue makes the merge commit.
     h.ws().notices.said.clear();
-    h.ws().git.run(crate::git::Action::Continue);
+    h.ws().git.run(crate::git::Action::Continue).unwrap();
     let toast = h.wait_notice();
     assert!(!toast.error, "{toast:?}");
     assert_eq!(h.ws().git.operation(), None);
@@ -2346,4 +2359,28 @@ fn a_damaged_repository_says_so_instead_of_spinning() {
     h.ws().start_sync(false);
     let said = h.wait_notice();
     assert!(said.body.contains("index file smaller"), "{said:?}");
+}
+
+/// #169: an action asked for while another runs says why it didn't start,
+/// and Stop in the status bar ends the one running (#160).
+#[test]
+fn a_second_action_says_git_is_busy() {
+    let mut h = branch_project("busy");
+    let dir = h.dir.clone();
+    let g = |args: &[&str]| crate::git::tests::git_isolated(&dir, args);
+    g(&["remote", "add", "origin", "ssh://git@example.invalid/x.git"]);
+    g(&["config", "core.sshCommand", "sleep 60 #"]);
+    h.menu(Cmd::Fetch);
+    h.until("fetching", |h| h.ws().git.busy().is_some());
+    h.ws().notices.said.clear();
+    h.menu(Cmd::Fetch);
+    h.until("the notice", |h| !h.ws().notices.said.is_empty());
+    let said = h.last_notice().unwrap();
+    assert_eq!(said.title, "Git is busy");
+    assert!(said.body.contains("(Fetching…"), "{said:?}");
+    // The status bar's item is a button: clicking it stops the fetch.
+    h.click("Fetching…");
+    h.until("stopped", |h| h.ws().git.busy().is_none());
+    h.settle();
+    assert_eq!(h.last_notice().unwrap().body, "Stopped");
 }
