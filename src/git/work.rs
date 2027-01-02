@@ -48,6 +48,46 @@ pub fn status(top: &Path) -> Result<Vec<Change>, String> {
 
 /// The changes, and the paths git ignores (#7): absolute, an ignored
 /// folder as itself (not each file in it), with no trailing slash.
+/// Submodules whose `.git` file points at a folder that's gone (#173):
+/// status can't see them (read-only calls ignore submodules), but checkout,
+/// stash and update fail on them. None when all is well. Read from
+/// `.gitmodules` and the `.git` files, without running git.
+pub fn broken_submodules(top: &Path) -> Option<String> {
+    let modules = std::fs::read_to_string(top.join(".gitmodules")).ok()?;
+    let broken: Vec<&str> = modules
+        .lines()
+        .filter_map(|l| {
+            let (key, value) = l.split_once('=')?;
+            (key.trim() == "path").then(|| value.trim())
+        })
+        .filter(|path| {
+            let dot_git = top.join(path).join(".git");
+            let Ok(file) = std::fs::read_to_string(&dot_git) else {
+                return false; // not checked out, or a folder of its own
+            };
+            let Some(dir) = file.trim().strip_prefix("gitdir:") else {
+                return false;
+            };
+            let dir = Path::new(dir.trim());
+            let dir = if dir.is_absolute() {
+                dir.to_path_buf()
+            } else {
+                top.join(path).join(dir)
+            };
+            !dir.exists()
+        })
+        .collect();
+    if broken.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "The submodule{} {} {} missing its git data (the folder its .git file points at is gone), so checking out, stashing and updating will fail.\n\nRun git submodule update --init to fetch it again.",
+        if broken.len() == 1 { "" } else { "s" },
+        broken.join(", "),
+        if broken.len() == 1 { "is" } else { "are" },
+    ))
+}
+
 pub fn status_and_ignored(top: &Path) -> Result<(Vec<Change>, Vec<PathBuf>), String> {
     let out = git(
         top,

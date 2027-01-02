@@ -239,6 +239,7 @@ All built (see Done). The table stays as the record of what each ticket was.
 | [#167](https://github.com/ack3rs/ackyDevelop/issues/167) | Warn about commits on a detached HEAD | S | Low |
 | [#171](https://github.com/ack3rs/ackyDevelop/issues/171) | Cache and virtualise the branch popup's rows | S | Medium |
 | [#170](https://github.com/ack3rs/ackyDevelop/issues/170) | Short, accurate messages from git's output | S | Low |
+| [#173](https://github.com/ack3rs/ackyDevelop/issues/173) | Follow-ups: broken submodules, HTTPS connect timeout, delete a branch deleted on the remote | M | Medium |
 
 ## #25 Settings › Appearance redesign
 

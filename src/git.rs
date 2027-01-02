@@ -1085,7 +1085,12 @@ impl Repo {
                     }
                     Job::Status => {
                         let status = work::status_and_ignored(&top);
-                        let status_error = status.as_ref().err().cloned().map(with_hint);
+                        let status_error = status
+                            .as_ref()
+                            .err()
+                            .cloned()
+                            .map(with_hint)
+                            .or_else(|| work::broken_submodules(&top));
                         let (changes, ignored) = status.ok().unzip();
                         let operation = conflict::operation(&top);
                         let stale = operation.is_some() && conflict::stale(&top);
@@ -1168,7 +1173,12 @@ impl Repo {
                 // What follows only reads: Stop doesn't apply to it.
                 stopper.store(false, Ordering::Relaxed);
                 let status = work::status_and_ignored(&top);
-                let status_error = status.as_ref().err().cloned().map(with_hint);
+                let status_error = status
+                    .as_ref()
+                    .err()
+                    .cloned()
+                    .map(with_hint)
+                    .or_else(|| work::broken_submodules(&top));
                 let (changes, ignored) = status.ok().unzip();
                 let operation = conflict::operation(&top);
                 let stale = operation.is_some() && conflict::stale(&top);
@@ -2024,5 +2034,41 @@ pub mod tests {
         let in_way = "error: The following untracked working tree files would be overwritten by merge:\n\tnew.txt\n\tother.txt\nPlease move or remove them before you merge.\nAborting";
         assert!(tidy(in_way).contains("in the way of what came in: new.txt, other.txt"));
         assert_eq!(tidy("fatal: x\nhint: do y\nhint: or z"), "fatal: x");
+    }
+
+    /// #173: a submodule whose git data is gone is reported, though status
+    /// (which ignores submodules) still lists the changes.
+    #[test]
+    fn a_broken_submodule_is_reported() {
+        let sub = repo("acky-sub-");
+        let dir = repo("acky-super-");
+        let root = dir.path().canonicalize().unwrap();
+        let url = sub.path().to_str().unwrap();
+        git_isolated(
+            &root,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                url,
+                "vendor/sub",
+            ],
+        );
+        git_isolated(&root, &["commit", "-qm", "sub"]);
+        assert_eq!(work::broken_submodules(&root), None);
+        fs::remove_dir_all(root.join(".git/modules")).unwrap();
+        let why = work::broken_submodules(&root).unwrap();
+        assert!(
+            why.starts_with("The submodule vendor/sub is missing its git data"),
+            "{why}"
+        );
+        let r = Repo::open(&root, || {});
+        until(|| r.is_repo());
+        r.load_status();
+        let shown = until(|| r.status_error());
+        assert!(shown.contains("git submodule update --init"), "{shown}");
+        assert!(r.changes().is_some(), "the changes still list");
     }
 }
