@@ -21,6 +21,8 @@ tracks cleanup of Git notifications, branch controls and the project tree.
 
 ## Done
 
+- #158 Git hardening, #159–#171 (2027-01-02): status, branches and the gutter no longer wait behind a running action, which can be stopped from the status bar. Remotes that stop answering time out. Update and Sync use git's autostash, so Abort and Continue give uncommitted work back, and they stop to ask about a force-pushed or deleted upstream instead of undoing it. A damaged repository says what's wrong rather than "Not a Git repository" or an endless spinner, and the repository is looked for again when `.git` comes or goes. Also fixed: new repositories before their first commit; a missing remote; stale rebases; Commit during a merge; commits on a detached HEAD; typed names taken as options; names with `/`; busy clicks that did nothing; raw git messages; and the branch popup with thousands of branches (11.7 ms a frame, now 0.7 ms). The popup's options open beside it in every corner. Not done: a broken submodule still shows as clean (t30).
+
 - #44 Activity per project, #95 module update follow-ups (2026-12-30): each Activity line records the window's project and, once lines come from more than one, shows it dimmed. The window copies only the rows on screen, not the whole log every frame. Check for Newer Module Versions clears failed updates; the outdated check uses `-mod=readonly`, so `vendor/` no longer stops it; a second update asked for while one runs is said in Activity; a timeout stops `go` and everything it started (a process group); and a failed `go get` never puts go.mod back over a save made while it ran.
 
 - #136 Git info, #135 Close all, #45 Open files follow-ups (2026-12-30): the status bar counts files and lines changed since HEAD, leaving out binary files (git status now runs every 2 s whatever the side panel shows). The Open Files header has a × that closes every file, asking about unsaved ones in turn. Rows and tabs have Close, Close Others, Close All, Close Saved and Reveal in Project. The list takes ↑/↓, Enter, Delete and ⌘W, reorders by dragging (kept in the session), and says "unsaved" to screen readers. With the list out of sight the status bar counts unsaved files. See the [guide](README.md#status-bar).
@@ -219,6 +221,8 @@ Made on 2026-12-14 unless dated otherwise, and recorded on each issue.
 ## Git hardening (#158, 2027-01-02)
 
 Filed after re-testing the Git menu and syncing against corrupted repositories and a real GitHub remote. The method and results are in [#158's comment](https://github.com/ack3rs/ackyDevelop/issues/158#issuecomment-8294982794). Rerun with `cargo test git::torture -- --ignored --nocapture --test-threads=1` (`src/git/torture.rs`) and `cargo test git_menu -- --ignored` (`src/app/tests/git_menu.rs`).
+
+All built (see Done). The table stays as the record of what each ticket was.
 
 | Issue | Deliverable | Size | Complexity |
 |---|---|---|---|

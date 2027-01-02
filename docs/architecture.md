@@ -418,18 +418,35 @@ real one when it's installed.
 ## Git (#14, #15, #16, #17, #25)
 
 `src/git.rs`: `Repo`, one per workspace, runs the `git` CLI (PATH, then
-`/usr/bin`, Homebrew) on a worker thread with `GIT_OPTIONAL_LOCKS=0` and
-`LC_ALL=C`. Calls that only look (`git/locked.rs::only_looks`:
+`/usr/bin`, Homebrew) with `GIT_OPTIONAL_LOCKS=0` and `LC_ALL=C`, on two
+threads (#160): reads (refresh, status, branches, bases, `read` jobs) on
+one, actions (`run`, one at a time; a second is refused with why, #169) on
+the other, so a slow hook or remote never holds up the status bar. A read
+that began before an action finished is dropped (`State::finished`), not
+written over the action's fresh state. On the action thread git runs in its
+own process group, so `Repo::stop` ends it and what it started (TERM, then
+KILL). Fetch, pull and push get `http.lowSpeedLimit`/`lowSpeedTime`, an SSH
+connect and keep-alive timeout unless the user set their own ssh,
+`SSH_ASKPASS_REQUIRE=force` (no terminal prompts) and a 10-minute deadline.
+Action errors pass through `tidy` (short messages, #170) and `with_hint`
+(what to do about a damaged repository, #161); the full text rides along in
+`Outcome::raw` for the Activity log. Calls that only look (`git/locked.rs::only_looks`:
 status, diff, log, blame, cat-file…) are locked down (#38): `lock_down` sets,
 through `GIT_CONFIG_COUNT`, `core.fsmonitor=false`, `core.hooksPath=/dev/null`,
 no external diff or signature checks, and makes every filter and diff driver the
 repository's own config defines do nothing (found with `git config --show-scope`;
 yours, such as git-lfs, are left). gh, which runs git, gets the same. Actions you
 ask for are not locked down. A new automatic git call must be one `only_looks`
-knows. It finds the top folder (`rev-parse --show-toplevel`), and on
-`refresh` (the 2-second disk check and window focus) reads HEAD and the
-branch (`symbolic-ref --short`, else a short hash); a new HEAD clears the
-cached bases. `base(path)` answers `Loading` the first time and asks
+knows. It finds the top folder (`rev-parse --show-toplevel`; when that
+fails but a `.git` exists up the tree, the repository is `damaged`, with
+git's message, #161), and on `refresh` (the 2-second disk check and window
+focus) looks again if there's none or its `.git` has gone (#162), then
+reads HEAD and the branch (`symbolic-ref --short`, else a short hash and
+`detached`, #167); a new HEAD clears the cached bases. Status and branch
+listing failures are kept (`status_error`, `branches_error`) for the
+Commit tool, popup and status bar to show. Update and Sync pull with
+`--autostash` (#163), after `check_upstream` has fetched and stopped for a
+force-pushed or deleted upstream (#164). `base(path)` answers `Loading` the first time and asks
 git: untracked → `Untracked` (no markers), tracked but not in HEAD → `New`
 (all added), else `Text` from `cat-file blob HEAD:path`. `version()`
 changes with any of it.

@@ -768,12 +768,29 @@ else pushed since your last fetch. A rejected push shows git's message; it
 is never retried with force.
 
 **Update Project** (Git menu, the Commit tool's ⤓, or the branch popup):
-saves open files, stashes local changes (including new files), pulls with
-a merge (or a rebase: Settings › Version Control › **Rebase when
-updating**), and restores them. Older stashes are left alone. If the
-update stops with conflicts, the notification names the files and says how
-to resolve them, and that your changes are still in the stash. It's described
-under [conflicts](#git-log-conflicts-and-worktrees).
+saves open files, then pulls with a merge (or a rebase: Settings › Version
+Control › **Rebase when updating**), with git's own autostash: uncommitted
+changes are put aside and come back when it's done. New files you haven't
+added are left where they are. It says what it brought in.
+
+- If the update stops with conflicts, the notification names the files and
+  says how to resolve them. Your uncommitted changes come back after
+  **Continue** or **Abort**. It's described under
+  [conflicts](#git-log-conflicts-and-worktrees).
+- If the update works but your uncommitted changes clash with what came in,
+  the Commit tool opens on the conflict. Once it's resolved it offers to drop
+  the copy git kept in the stash.
+- If someone force-pushed the branch to take out commits you still have, it
+  stops, names them and asks: **Rebase Mine onto Theirs** (leaves them out),
+  **Merge Anyway** or **Cancel**. If the branch was deleted on the remote
+  (a merged pull request), it says so.
+
+One Git action runs at a time. The status bar shows it, with how long it has
+run after a few seconds; click it to stop it, with everything it started.
+Asking for another meanwhile says Git is busy. Status, branches and the
+gutter keep answering while it runs. A remote that stops answering is given
+up on (SSH after 15 s to connect or a minute of silence; HTTPS below 1 KB/s
+for 30 s).
 
 **Sync** (⌥⌘K, Git › Sync, or the Commit tool's ⇅) does the whole round trip
 in one go: it commits what's ticked in the Commit tool with its message,
@@ -784,9 +801,15 @@ the branches have diverged.
 - With nothing ticked it just updates and pushes. With files ticked and no
   message it opens the Commit tool for one, and does nothing else. Sync never
   amends.
-- A branch that's never been pushed is pushed and its upstream set.
+- A branch that's never been pushed is pushed and its upstream set. This
+  works in a new repository before its first commit too. With no remote it
+  says so, and how to add one.
 - If the update stops with conflicts, nothing is pushed and your commit is
   safe: resolve them as for Update Project, then Sync again.
+- A force-pushed or deleted upstream stops it before anything is pushed,
+  as for Update Project. It never pushes back what someone took out, or a
+  branch deleted on the remote (that's offered as **Push as a New
+  Branch**).
 
 **Stash** (the Commit tool's other tab) puts your changes aside and lists every
 stash in the repository, newest first, with its branch and age.
