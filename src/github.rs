@@ -75,41 +75,75 @@ fn run(dir: &Path, args: &[&str], timeout: Duration) -> Option<(bool, Vec<u8>, V
     // gh runs git in the repository: nothing the repository names (#38).
     // Network programs stay yours: `gh pr checkout` fetches (#102).
     crate::git::locked::lock_down(&mut gh, dir, false);
-    let mut child = gh
-        .args(args)
+    gh.args(args)
         .current_dir(dir)
-        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_PROMPT_DISABLED", "1");
+    run_limited(gh, timeout)
+}
+
+/// The most gh may print (on stdout or stderr) before it's stopped.
+const MAX_GH_OUTPUT: usize = 8 << 20;
+
+/// Run `cmd` in its own process group (gh, and the git it starts):
+/// (succeeded, stdout, stderr). None when it won't start or takes longer
+/// than `timeout`; either way the whole group is stopped (#102). Output
+/// past [`MAX_GH_OUTPUT`] stops it too, as a failure.
+fn run_limited(mut cmd: Command, timeout: Duration) -> Option<(bool, Vec<u8>, Vec<u8>)> {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut child = cmd
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
+        .process_group(0)
         .spawn()
         .ok()?;
-    // Read as it comes (a full pipe would stall gh), and stop it if the
-    // network keeps it too long.
-    let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+    // Read as it comes (a full pipe would stall gh), up to the limit.
+    let too_much = Arc::new(AtomicBool::new(false));
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        let too_much = too_much.clone();
         std::thread::spawn(move || {
             let mut out = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut out);
+            if let Some(pipe) = pipe {
+                let _ = pipe.take(MAX_GH_OUTPUT as u64 + 1).read_to_end(&mut out);
+            }
+            if out.len() > MAX_GH_OUTPUT {
+                too_much.store(true, Ordering::Relaxed);
             }
             out
         })
     };
     let stdout = read(child.stdout.take().map(|p| Box::new(p) as _));
     let stderr = read(child.stderr.take().map(|p| Box::new(p) as _));
+    let over = "gh's output is over 8 MB".as_bytes().to_vec();
     let start = std::time::Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) if start.elapsed() < timeout && !too_much.load(Ordering::Relaxed) => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
             _ => {
+                if let Some(group) = rustix::process::Pid::from_raw(child.id() as i32) {
+                    let _ =
+                        rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+                }
                 let _ = child.kill();
                 let _ = child.wait();
+                if too_much.load(Ordering::Relaxed) {
+                    return Some((false, stdout.join().ok()?, over));
+                }
                 return None;
             }
         }
     };
-    Some((status.success(), stdout.join().ok()?, stderr.join().ok()?))
+    let (out, err) = (stdout.join().ok()?, stderr.join().ok()?);
+    if too_much.load(Ordering::Relaxed) {
+        return Some((false, out, over));
+    }
+    Some((status.success(), out, err))
 }
 
 /// gh on PATH, or where Homebrew puts it (an app opened from the Finder
@@ -126,4 +160,59 @@ pub fn gh_binary() -> Option<PathBuf> {
             .map(PathBuf::from)
             .find(|p| p.is_file())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sh(script: &str) -> Command {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", script]);
+        cmd
+    }
+
+    /// A timeout stops what gh started too, not only gh (#102).
+    #[test]
+    fn a_timeout_stops_what_gh_started() {
+        let dir = std::env::temp_dir().join(format!("acky-gh-group-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pidfile = dir.join("pid");
+        let script = format!("sleep 30 & echo $! > '{}'; wait", pidfile.display());
+        let started = std::time::Instant::now();
+        assert_eq!(run_limited(sh(&script), Duration::from_millis(300)), None);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let pid: i32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let pid = rustix::process::Pid::from_raw(pid).unwrap();
+        let gone = (0..40).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            rustix::process::test_kill_process(pid).is_err()
+        });
+        assert!(gone, "the sleep gh started is still running");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Reading stops past 8 MiB, and that's a failure, in time (#102).
+    #[test]
+    fn endless_output_is_cut_off() {
+        let started = std::time::Instant::now();
+        let (ok, out, err) = run_limited(sh("yes"), Duration::from_secs(60)).unwrap();
+        assert!(!ok);
+        assert!(out.len() <= MAX_GH_OUTPUT + 1, "{}", out.len());
+        assert_eq!(String::from_utf8_lossy(&err), "gh's output is over 8 MB");
+        assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn what_gh_prints_comes_back() {
+        let got = run_limited(
+            sh("echo out; echo err >&2; exit 3"),
+            Duration::from_secs(10),
+        );
+        assert_eq!(got, Some((false, b"out\n".to_vec(), b"err\n".to_vec())));
+    }
 }
