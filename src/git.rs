@@ -488,6 +488,10 @@ fn hint(err: &str) -> Option<&'static str> {
     {
         "Some of the repository's data is missing or damaged. Run git fsck to see what, \
          then fetch it again from the remote or clone afresh."
+    } else if e.contains("refusing to merge unrelated histories") {
+        "Your repository and the remote's were started separately and share no commits. \
+         To bring theirs in anyway, run git pull --allow-unrelated-histories; or push \
+         yours to a new branch."
     } else if e.contains("not a git repository") {
         "There's a .git here, but git can't read it: a damaged .git/HEAD, or a .git file \
          pointing at a folder that's gone."
@@ -567,6 +571,23 @@ fn load_branches(top: &Path) -> Result<Vec<Branch>, String> {
             })
         })
         .collect();
+    // A new repository's branch has no commits yet, so no ref to list
+    // (#165): it's still the current one.
+    if !branches.iter().any(|b| b.current)
+        && let Ok(name) = git(top, &["symbolic-ref", "--short", "-q", "HEAD"]).map(text)
+        && !name.is_empty()
+        && git(top, &["rev-parse", "-q", "--verify", "HEAD"]).is_err()
+    {
+        branches.push(Branch {
+            name,
+            remote: false,
+            current: true,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+            gone: false,
+        });
+    }
     branches.sort_by(|a, b| a.remote.cmp(&b.remote).then(a.name.cmp(&b.name)));
     Ok(branches)
 }
@@ -605,7 +626,12 @@ fn run(
     sync: work::Sync,
 ) -> Result<String, String> {
     let ok = |out: Vec<u8>| text(out);
-    let current = branches.iter().find(|b| b.current).map(|b| b.name.clone());
+    // From HEAD, not the list: a branch with no commits yet isn't listed
+    // (#165), but it's the branch a first commit lands on.
+    let current = git(top, &["symbolic-ref", "--short", "-q", "HEAD"])
+        .ok()
+        .map(text)
+        .filter(|b| !b.is_empty());
     // Update Project updates the current branch, so only its push retries.
     let sync_here = |b: &str| {
         if current.as_deref() == Some(b) {
@@ -1611,5 +1637,41 @@ pub mod tests {
             with_hint("fatal: something else".into()),
             "fatal: something else"
         );
+    }
+
+    /// #165: a new repository (no commits yet) is on its branch, not
+    /// detached: Sync makes the first commit, says plainly that there's no
+    /// remote, and once there is one pushes and sets the upstream.
+    #[test]
+    fn a_new_repository_syncs_its_first_commit() {
+        let dir = tempfile::Builder::new()
+            .prefix("acky-unborn-")
+            .tempdir()
+            .unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        git_isolated(&root, &["init", "-q", "-b", "main"]);
+        fs::write(root.join("a.txt"), "a\n").unwrap();
+        let repo = Repo::open(&root, || {});
+        until(|| repo.is_repo());
+        let list = names(&repo);
+        assert_eq!(list, [("main".to_owned(), true, 0, 0)]);
+        let why = work::outgoing(&root, "main").unwrap_err();
+        assert!(why.contains("no commits yet"), "{why}");
+        let sync = |paths: Vec<PathBuf>| Action::Sync {
+            message: "first".into(),
+            paths,
+            rebase: false,
+        };
+        let why = act(&repo, sync(vec![root.join("a.txt")])).unwrap_err();
+        assert!(why.starts_with("Committed"), "{why}");
+        assert!(why.contains("no remote to push to"), "{why}");
+        let remote = tempfile::tempdir().unwrap();
+        git_isolated(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
+        git_isolated(
+            &root,
+            &["remote", "add", "origin", remote.path().to_str().unwrap()],
+        );
+        act(&repo, sync(vec![])).unwrap();
+        assert!(work::has_upstream(&root, "main"));
     }
 }

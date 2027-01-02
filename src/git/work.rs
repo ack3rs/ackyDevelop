@@ -264,6 +264,7 @@ pub fn push(
     set_upstream: bool,
 ) -> Result<String, String> {
     let remote = remote_of(top, branch);
+    ready_to_push(top, branch, &remote)?;
     let mut args = vec!["push", "--porcelain"];
     if force_with_lease {
         args.push("--force-with-lease");
@@ -274,6 +275,38 @@ pub fn push(
     args.push(&remote);
     args.push(branch);
     git(top, &args).map(text)
+}
+
+/// Why `branch` can't be pushed to `remote` yet, in words (#165), rather
+/// than git's "src refspec main does not match any" or "'origin' does not
+/// appear to be a git repository".
+fn ready_to_push(top: &Path, branch: &str, remote: &str) -> Result<(), String> {
+    if git(
+        top,
+        &[
+            "rev-parse",
+            "-q",
+            "--verify",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .is_err()
+    {
+        return Err(format!(
+            "{branch} has no commits yet: make the first commit, then push."
+        ));
+    }
+    let remotes = git(top, &["remote"]).map(text).unwrap_or_default();
+    if remotes.is_empty() {
+        return Err("This repository has no remote to push to. Add one (git remote add origin <address>) or publish it on GitHub, then push again.".into());
+    }
+    if !remotes.lines().any(|r| r == remote) {
+        return Err(format!(
+            "There's no remote called {remote} (this repository has {}).",
+            remotes.lines().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    Ok(())
 }
 
 /// What to do when a push is rejected because the remote is ahead:
@@ -450,6 +483,21 @@ pub struct Outgoing {
 /// The commits `branch` would push: those not on its upstream, or not on
 /// any remote for a new branch.
 pub fn outgoing(top: &Path, branch: &str) -> Result<Outgoing, String> {
+    if git(
+        top,
+        &[
+            "rev-parse",
+            "-q",
+            "--verify",
+            &format!("refs/heads/{branch}"),
+        ],
+    )
+    .is_err()
+    {
+        return Err(format!(
+            "{branch} has no commits yet: make the first commit, then push."
+        ));
+    }
     let upstream = git(
         top,
         &[
