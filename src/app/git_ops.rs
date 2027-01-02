@@ -191,9 +191,14 @@ impl Workspace {
                     && let Some(branch) = self.git.branch()
                 {
                     let why = e.trim_start_matches("Committed, but the sync stopped:\n");
+                    let merged_into = why
+                        .lines()
+                        .find_map(|l| l.strip_prefix(crate::git::work::MERGED_INTO))
+                        .map(|d| d.trim_end_matches('.').to_owned());
                     self.branch_popup.prompt = Some(Prompt::Gone {
                         branch,
                         why: why.to_owned(),
+                        merged_into,
                     });
                     return None;
                 }

@@ -127,6 +127,12 @@ pub enum Action {
         rebase: bool,
         push: bool,
     },
+    /// Delete `branch`, whose upstream was deleted after it was merged into
+    /// `onto`: check out `onto`, update it, then delete (#173).
+    DeleteMerged {
+        branch: String,
+        onto: String,
+    },
     /// Save a conflicted file's resolution and mark it resolved (#17).
     Resolve {
         path: PathBuf,
@@ -182,7 +188,9 @@ impl Action {
             }
             Action::NewBranch { name, .. } => format!("Creating {name}"),
             Action::Rename { to, .. } => format!("Renaming to {to}"),
-            Action::Delete { name, .. } => format!("Deleting {name}"),
+            Action::Delete { name, .. } | Action::DeleteMerged { branch: name, .. } => {
+                format!("Deleting {name}")
+            }
             Action::Merge(b) => format!("Merging {}", short(b)),
             Action::RebaseOnto(b) => format!("Rebasing onto {}", short(b)),
             Action::CheckoutAndRebase(b) => format!("Rebasing {b}"),
@@ -955,6 +963,9 @@ fn run(
             ],
         )
         .map(ok),
+        Action::DeleteMerged { branch, onto } => {
+            work::delete_merged(top, branch, onto, sync.rebase)
+        }
         Action::Merge(b) => git(top, &["merge", "--no-edit", "--end-of-options", b]).map(ok),
         Action::RebaseOnto(b) => git(top, &["rebase", "--end-of-options", b]).map(ok),
         Action::CheckoutAndRebase(b) => {
@@ -1063,8 +1074,11 @@ fn run(
                 .iter()
                 .find(|x| !x.remote && &x.name == b && x.gone)
             {
+                let merged = work::merged_into_default(top, b)
+                    .map(|d| format!("\n{}{d}.", work::MERGED_INTO))
+                    .unwrap_or_default();
                 return Err(format!(
-                    "{} {}: it was deleted there (a merged pull request?). Nothing was pushed.",
+                    "{} {}: it was deleted there (a merged pull request?). Nothing was pushed.{merged}",
                     gone.upstream.as_deref().unwrap_or(b),
                     work::GONE
                 ));

@@ -52,6 +52,8 @@ pub enum Prompt {
     Gone {
         branch: String,
         why: String,
+        /// The default branch it's merged into, if it is (#173).
+        merged_into: Option<String>,
     },
 }
 
@@ -1427,7 +1429,11 @@ fn prompt(ctx: &egui::Context, p: &mut BranchPopup) -> Option<Pick> {
                     }
                 });
             }
-            Prompt::Gone { branch, why } => {
+            Prompt::Gone {
+                branch,
+                why,
+                merged_into,
+            } => {
                 dialog::header(
                     ui,
                     dialog::icon::BRANCH,
@@ -1436,12 +1442,31 @@ fn prompt(ctx: &egui::Context, p: &mut BranchPopup) -> Option<Pick> {
                 );
                 dialog::text(
                     ui,
-                    format!(
-                        "{why}\n\nIf it was merged, check out another branch and delete this one. Or push it again, as a new branch there."
-                    ),
+                    match merged_into {
+                        Some(onto) => format!(
+                            "{why}\n\nDelete This Branch checks out {onto}, brings it up to date and deletes {branch}. Or push it again, as a new branch there."
+                        ),
+                        None => format!(
+                            "{why}\n\nIf it was merged, check out another branch and delete this one. Or push it again, as a new branch there."
+                        ),
+                    },
                 );
                 dialog::footer(ui, |ui| {
-                    if dialog::button(ui, "Push as a New Branch", Button::Main, true).clicked() {
+                    if let Some(onto) = merged_into
+                        && dialog::button(ui, "Delete This Branch", Button::Main, true).clicked()
+                    {
+                        pick = Some(Pick::Run(Action::DeleteMerged {
+                            branch: branch.clone(),
+                            onto: onto.clone(),
+                        }));
+                        done = true;
+                    }
+                    let push = if merged_into.is_some() {
+                        Button::Plain
+                    } else {
+                        Button::Main
+                    };
+                    if dialog::button(ui, "Push as a New Branch", push, true).clicked() {
                         pick = Some(Pick::Run(Action::PushWith {
                             branch: branch.clone(),
                             force_with_lease: false,

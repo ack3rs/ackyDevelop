@@ -783,14 +783,19 @@ added are left where they are. It says what it brought in.
 - If someone force-pushed the branch to take out commits you still have, it
   stops, names them and asks: **Rebase Mine onto Theirs** (leaves them out),
   **Merge Anyway** or **Cancel**. If the branch was deleted on the remote
-  (a merged pull request), it says so.
+  (a merged pull request), it says so. When its work is all in the default
+  branch, **Delete This Branch** checks that out, brings it up to date and
+  deletes this one.
 
 One Git action runs at a time. The status bar shows it, with how long it has
 run after a few seconds; click it to stop it, with everything it started.
 Asking for another meanwhile says Git is busy. Status, branches and the
 gutter keep answering while it runs. A remote that stops answering is given
-up on (SSH after 15 s to connect or a minute of silence; HTTPS below 1 KB/s
-for 30 s).
+up on (SSH after 15 s to connect or a minute of silence; HTTPS after 15 s
+to connect, unless you use a proxy, or below 1 KB/s for 30 s).
+
+A submodule whose git data has gone missing is named in the status bar and
+the Commit tool, with `git submodule update --init` as the fix.
 
 **Sync** (⌥⌘K, Git › Sync, or the Commit tool's ⇅) does the whole round trip
 in one go: it commits what's ticked in the Commit tool with its message,
