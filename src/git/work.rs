@@ -555,7 +555,18 @@ pub fn sync_anyway(top: &Path, branch: &str, rebase: bool) -> Result<String, Str
         format!("{branch} is new on the remote.")
     };
     // The push's porcelain lines are noise once it worked.
-    push(top, branch, false, !upstream)?;
+    push(top, branch, false, !upstream).map_err(|e| {
+        // A first push to a branch the remote already has, with history
+        // of its own: a repository started separately (#165).
+        if !upstream && rejected_as_behind(&e) {
+            let remote = remote_of(top, branch);
+            format!(
+                "{remote} already has a {branch} with commits yours doesn't, so it wasn't replaced. If your repository was started separately, bring theirs in first (git pull --allow-unrelated-histories {remote} {branch}), or push yours to a new branch."
+            )
+        } else {
+            e
+        }
+    })?;
     Ok(updated)
 }
 
@@ -1290,5 +1301,27 @@ mod tests {
             };
             assert_eq!(said, expected);
         }
+    }
+
+    /// #165 (g01): a new repository synced to a remote that already has a
+    /// main of its own says so, instead of git's "failed to push some refs".
+    #[test]
+    fn a_first_sync_to_a_remote_with_its_own_history_says_so() {
+        let (_d, _top, remote, _clone, _o) = with_remote("acky-unrelated-");
+        let fresh = tempfile::tempdir().unwrap();
+        let top = fresh.path().canonicalize().unwrap();
+        git_isolated(&top, &["init", "-q", "-b", "main"]);
+        git_isolated(
+            &top,
+            &["remote", "add", "origin", remote.path().to_str().unwrap()],
+        );
+        fs::write(top.join("other.txt"), "x\n").unwrap();
+        git_isolated(&top, &["add", "."]);
+        git_isolated(&top, &["commit", "-qm", "separate"]);
+        let err = sync(&top, "main", false).unwrap_err();
+        assert!(
+            err.starts_with("origin already has a main with commits yours doesn't"),
+            "{err}"
+        );
     }
 }

@@ -159,6 +159,12 @@ fn look(r: &mut Report, repo: &Repo, top: &Path) {
             return;
         }
     }
+    if let Some(why) = repo.damaged() {
+        r.say("damaged (#161)", short(&why));
+    }
+    if repo.is_repo() != Some(true) {
+        return; // nothing else is read without a repository
+    }
     repo.refresh();
     std::thread::sleep(Duration::from_millis(300));
     r.say(
@@ -190,10 +196,17 @@ fn look(r: &mut Report, repo: &Repo, top: &Path) {
             format!("HUNG or never listed: {:?}", repo.branches()),
         ),
     }
+    if let Some(why) = repo.branches_error() {
+        r.say("branches error (#161)", short(&why));
+    }
     r.say("recent", format!("{:?}", repo.recent()));
     repo.load_status();
-    match within(|| repo.changes()) {
-        Some((c, t)) => r.say("status", format!("{} changes ({t:.1?})", c.len())),
+    match within(|| {
+        repo.changes()
+            .map(|c| format!("{} changes", c.len()))
+            .or_else(|| repo.status_error().map(|e| format!("shown: {}", short(&e))))
+    }) {
+        Some((c, t)) => r.say("status", format!("{c} ({t:.1?})")),
         None => r.say(
             "status",
             format!(
