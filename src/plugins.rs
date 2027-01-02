@@ -571,10 +571,9 @@ fn execute(spec: &Spec, stop: &AtomicBool) -> Result<Output, String> {
         };
         if let Some(why) = why {
             // The whole group: `sh` and anything it started.
-            let _ = Command::new("kill")
-                .args(["-KILL", "--", &format!("-{pid}")])
-                .stderr(Stdio::null())
-                .status();
+            if let Some(group) = rustix::process::Pid::from_raw(pid as i32) {
+                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+            }
             let _ = child.kill();
             let _ = child.wait();
             break Err(why);

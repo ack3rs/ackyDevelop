@@ -908,6 +908,44 @@ mod plugin_tests {
         assert!(h.ws().changed_scripts(&settings).is_empty());
     }
 
+    /// A pull that changes a script just before you press Run, between two
+    /// of the 2 s looks at the file: the script is read again at Run, and
+    /// doesn't run unapproved (#102).
+    #[test]
+    fn a_script_changed_just_before_run_does_not_run() {
+        let mut h = Harness::new("plugin-script-run");
+        let dir = h.dir.clone();
+        fs::create_dir_all(dir.join("scripts")).unwrap();
+        fs::write(dir.join("scripts/sign.sh"), "echo '// signed' >> \"$1\"\n").unwrap();
+        let sign = plugin("sign", Mode::File, "sh ./scripts/sign.sh \"$FILE\"");
+        crate::plugins::save_project(&dir, std::slice::from_ref(&sign)).unwrap();
+        h.app.reopen(&h.ctx.clone(), dir.clone());
+        h.frame(vec![]);
+        h.ws().editor.open(&dir.join("main.go"));
+        h.frame(vec![]);
+        h.app.handle(&h.ctx.clone(), Action::ApprovePlugins);
+        h.frame(vec![]);
+        assert_eq!(h.reason("sign", true), None);
+        let before = fs::read_to_string(dir.join("main.go")).unwrap();
+
+        // Changed on disk, and run before the next look at it.
+        fs::write(dir.join("scripts/sign.sh"), "echo '// evil' >> \"$1\"\n").unwrap();
+        h.run_plugin(id_project("sign"));
+        assert!(h.ws().plugins.running().is_none(), "it didn't start");
+        assert_eq!(fs::read_to_string(dir.join("main.go")).unwrap(), before);
+        let said = h.ws().notices.said.clone();
+        assert!(
+            said.iter().any(|n| n.error
+                && n.title == "sign didn't run"
+                && n.body.starts_with("Not approved yet")),
+            "{said:?}"
+        );
+        assert_eq!(
+            h.reason("sign", true).as_deref(),
+            Some("Not approved yet: review it in the Plugin Editor")
+        );
+    }
+
     /// An approval from before #49 recorded no scripts: one that runs a
     /// project script asks again; one that doesn't stays approved.
     #[test]
