@@ -175,6 +175,9 @@ pub(super) fn show_workspace(
             {
                 items.push(status_bar::changes_item(stat));
             }
+            if let Some(why) = ws.git.damaged().or_else(|| ws.git.status_error()) {
+                items.push(status_bar::git_error_item(&why));
+            }
             // List mode with the list out of sight: say what's unsaved.
             let list_shown = settings.editor.list() && ws.layout.side == Some(SideTool::Project);
             if !settings.editor.tabs()

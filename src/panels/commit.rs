@@ -202,7 +202,14 @@ pub fn show(
         });
     });
     let Some(changes) = changes else {
-        if repo.is_repo() == Some(false) {
+        // Git's own message when it can't read the repository (#161),
+        // never a spinner that never ends.
+        if let Some(why) = repo.damaged().or_else(|| repo.status_error()) {
+            ui.add_space(8.0);
+            ui.label(RichText::new("Git can't read this repository").strong());
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(why).color(theme::c().red)).wrap());
+        } else if repo.is_repo() == Some(false) {
             empty(ui, "Not a Git repository");
         } else {
             ui.add(egui::Spinner::new());

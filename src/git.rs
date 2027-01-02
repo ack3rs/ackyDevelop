@@ -207,6 +207,12 @@ struct State {
     top: Option<PathBuf>,
     /// Looked for the repository (whether found or not).
     checked: bool,
+    /// There's a `.git` but git can't read it (#161): why, with a hint.
+    damaged: Option<String>,
+    /// Why the last status failed, if it did (#161).
+    status_error: Option<String>,
+    /// Why listing the branches failed, if it did.
+    branches_error: Option<String>,
     head: Option<String>,
     branch: Option<String>,
     bases: HashMap<PathBuf, Base>,
@@ -437,13 +443,57 @@ fn text(bytes: Vec<u8>) -> String {
     String::from_utf8_lossy(&bytes).trim_end().to_owned()
 }
 
-/// The top folder of the repository containing `root`, if any.
-fn find_top(root: &Path) -> Option<PathBuf> {
-    git(root, &["rev-parse", "--show-toplevel"])
-        .ok()
-        .map(text)
-        .map(PathBuf::from)
-        .and_then(|p| p.canonicalize().ok())
+/// The top folder of the repository containing `root`, if any, and why
+/// git can't read it when there's a `.git` it can't use (#161): a corrupt
+/// HEAD or config, or a `.git` file pointing at a folder that's gone.
+fn find_top(root: &Path) -> (Option<PathBuf>, Option<String>) {
+    match git(root, &["rev-parse", "--show-toplevel"]) {
+        Ok(out) => (PathBuf::from(text(out)).canonicalize().ok(), None),
+        Err(e) if root.ancestors().any(|d| d.join(".git").exists()) => (None, Some(with_hint(e))),
+        Err(_) => (None, None),
+    }
+}
+
+/// Git's message, with what to do about it when it's a known breakage.
+pub(crate) fn with_hint(err: String) -> String {
+    match hint(&err) {
+        Some(h) => format!("{err}\n\n{h}"),
+        None => err,
+    }
+}
+
+/// What to do about a damaged or locked repository, from git's message.
+fn hint(err: &str) -> Option<&'static str> {
+    let e = err.to_ascii_lowercase();
+    Some(if e.contains("index.lock") && e.contains("file exists") {
+        "Another git may be running. If none is (a crash can leave the lock behind), \
+         delete .git/index.lock and try again."
+    } else if e.contains("index file smaller than expected")
+        || e.contains("index file corrupt")
+        || e.contains("bad signature")
+    {
+        "The index (.git/index) is damaged. Deleting it and running git reset rebuilds it \
+         from HEAD; your files are kept."
+    } else if e.contains("bad config line") || e.contains("bad config variable") {
+        "Git can't read its config: fix the line it names."
+    } else if e.contains("packed-refs") {
+        "The list of branches (.git/packed-refs) is damaged: fix or remove the line it names."
+    } else if e.contains("bad object")
+        || e.contains("bad tree")
+        || e.contains("unable to read tree")
+        || e.contains("unable to parse commit")
+        || e.contains("does not point to a valid object")
+        || e.contains("packfile")
+        || e.contains("loose object")
+    {
+        "Some of the repository's data is missing or damaged. Run git fsck to see what, \
+         then fetch it again from the remote or clone afresh."
+    } else if e.contains("not a git repository") {
+        "There's a .git here, but git can't read it: a damaged .git/HEAD, or a .git file \
+         pointing at a folder that's gone."
+    } else {
+        return None;
+    })
 }
 
 /// The file's base: its text at HEAD, New, or Untracked.
@@ -471,9 +521,9 @@ fn read_base(top: &Path, rel: &str) -> Base {
 }
 
 /// Every branch, local then remote, sorted by name.
-fn load_branches(top: &Path) -> Vec<Branch> {
+fn load_branches(top: &Path) -> Result<Vec<Branch>, String> {
     let format = "%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)";
-    let Ok(out) = git(
+    let out = git(
         top,
         &[
             "for-each-ref",
@@ -481,9 +531,7 @@ fn load_branches(top: &Path) -> Vec<Branch> {
             "refs/heads",
             "refs/remotes",
         ],
-    ) else {
-        return Vec::new();
-    };
+    )?;
     let mut branches: Vec<Branch> = String::from_utf8_lossy(&out)
         .lines()
         .filter_map(|line| {
@@ -520,7 +568,7 @@ fn load_branches(top: &Path) -> Vec<Branch> {
         })
         .collect();
     branches.sort_by(|a, b| a.remote.cmp(&b.remote).then(a.name.cmp(&b.name)));
-    branches
+    Ok(branches)
 }
 
 /// Local branches checked out recently, newest first, from the reflog.
@@ -715,9 +763,10 @@ impl Repo {
         let read_wake = wake.clone();
         std::thread::spawn(move || {
             let wake = read_wake;
-            let top = find_top(&root);
+            let (top, damaged) = find_top(&root);
             if let Ok(mut s) = shared.lock() {
                 s.top.clone_from(&top);
+                s.damaged = damaged;
                 s.checked = true;
             }
             let _ = found.send(());
@@ -730,13 +779,15 @@ impl Repo {
                 if matches!(job, Job::Refresh)
                     && top.as_ref().is_none_or(|t| !t.join(".git").exists())
                 {
-                    let now = find_top(&root);
-                    if now != top {
+                    let (now, damaged) = find_top(&root);
+                    let same = shared.lock().is_ok_and(|s| s.damaged == damaged);
+                    if now != top || !same {
                         top.clone_from(&now);
                         if let Ok(mut s) = shared.lock() {
                             let (sync, finished) = (s.sync, s.finished);
                             *s = State {
                                 top: now,
+                                damaged,
                                 checked: true,
                                 sync,
                                 finished,
@@ -781,11 +832,14 @@ impl Repo {
                             if listed {
                                 // Keep a shown list in step with outside checkouts.
                                 let branches = load_branches(&top);
-                                let recent = load_recent(&top, &branches);
+                                let recent =
+                                    load_recent(&top, branches.as_deref().unwrap_or_default());
                                 if let Ok(mut s) = shared.lock()
                                     && s.finished == began
                                 {
-                                    s.branches = Some(branches);
+                                    s.branches_error =
+                                        branches.as_ref().err().cloned().map(with_hint);
+                                    s.branches = Some(branches.unwrap_or_default());
                                     s.recent = recent;
                                 }
                             }
@@ -794,28 +848,33 @@ impl Repo {
                     }
                     Job::Branches => {
                         let branches = load_branches(&top);
-                        let recent = load_recent(&top, &branches);
+                        let recent = load_recent(&top, branches.as_deref().unwrap_or_default());
                         if let Ok(mut s) = shared.lock()
                             && s.finished == began
                         {
-                            s.branches = Some(branches);
+                            s.branches_error = branches.as_ref().err().cloned().map(with_hint);
+                            s.branches = Some(branches.unwrap_or_default());
                             s.recent = recent;
                             s.version += 1;
                         }
                         wake();
                     }
                     Job::Status => {
-                        let (changes, ignored) = work::status_and_ignored(&top).ok().unzip();
+                        let status = work::status_and_ignored(&top);
+                        let status_error = status.as_ref().err().cloned().map(with_hint);
+                        let (changes, ignored) = status.ok().unzip();
                         let operation = conflict::operation(&top);
                         let stat = changes.as_deref().map(|c| work::diff_stat(&top, c));
                         if let Ok(mut s) = shared.lock()
                             && s.finished == began
                             && (s.changes != changes
+                                || s.status_error != status_error
                                 || s.ignored != ignored
                                 || s.operation != operation
                                 || s.stat != stat)
                         {
                             s.changes = changes;
+                            s.status_error = status_error;
                             s.ignored = ignored;
                             s.operation = operation;
                             s.stat = stat;
@@ -867,13 +926,15 @@ impl Repo {
                     wake();
                     continue;
                 };
-                let branches = load_branches(&top);
+                let branches = load_branches(&top).unwrap_or_default();
                 let sync = shared.lock().map(|s| s.sync).unwrap_or_default();
                 stopper.store(false, Ordering::Relaxed);
-                let result = run(&top, &action, &branches, sync);
+                let result = run(&top, &action, &branches, sync).map_err(with_hint);
                 // What follows only reads: Stop doesn't apply to it.
                 stopper.store(false, Ordering::Relaxed);
-                let (changes, ignored) = work::status_and_ignored(&top).ok().unzip();
+                let status = work::status_and_ignored(&top);
+                let status_error = status.as_ref().err().cloned().map(with_hint);
+                let (changes, ignored) = status.ok().unzip();
                 let operation = conflict::operation(&top);
                 let stat = changes.as_deref().map(|c| work::diff_stat(&top, c));
                 // Afterwards: fresh HEAD, branch, list and bases.
@@ -884,14 +945,16 @@ impl Repo {
                     .filter(|b| !b.is_empty())
                     .or_else(|| head.as_ref().map(|h| h.chars().take(7).collect()));
                 let branches = load_branches(&top);
-                let recent = load_recent(&top, &branches);
+                let recent = load_recent(&top, branches.as_deref().unwrap_or_default());
                 if let Ok(mut s) = shared.lock() {
                     if s.head != head {
                         s.bases.clear();
                     }
                     s.head = head;
                     s.branch = branch;
-                    s.branches = Some(branches);
+                    s.branches_error = branches.as_ref().err().cloned().map(with_hint);
+                    s.branches = Some(branches.unwrap_or_default());
+                    s.status_error = status_error;
                     s.recent = recent;
                     s.busy = None;
                     s.changes = changes;
@@ -1067,6 +1130,21 @@ impl Repo {
     /// Changes whenever HEAD, the branch or a base changes.
     pub fn version(&self) -> u64 {
         self.state.lock().map_or(0, |s| s.version)
+    }
+
+    /// There's a `.git` git can't read (#161): git's message and a hint.
+    pub fn damaged(&self) -> Option<String> {
+        self.state.lock().ok()?.damaged.clone()
+    }
+
+    /// Why the changes couldn't be listed, when they couldn't (#161).
+    pub fn status_error(&self) -> Option<String> {
+        self.state.lock().ok()?.status_error.clone()
+    }
+
+    /// Why the branches couldn't be listed, when they couldn't (#161).
+    pub fn branches_error(&self) -> Option<String> {
+        self.state.lock().ok()?.branches_error.clone()
     }
 
     /// The project is inside a repository (None until known).
@@ -1455,5 +1533,83 @@ pub mod tests {
         assert!(talks_to_remote(&["pull", "--rebase"]));
         assert!(!talks_to_remote(&["status"]));
         assert!(!talks_to_remote(&["-c", "fetch=1", "log"]));
+    }
+
+    /// #161: damage git can't read is reported, with a hint, not hidden as
+    /// "Not a Git repository" or an endless spinner.
+    #[test]
+    fn damaged_repositories_say_what_is_wrong() {
+        // HEAD garbage, and a broken config: there's a .git, git can't read it.
+        for (name, file, text) in [
+            ("acky-bad-head-", "HEAD", "garbage\n"),
+            ("acky-bad-config-", "config", "[core\n\tbroken = \n[[[\n"),
+        ] {
+            let dir = repo(name);
+            let root = dir.path().canonicalize().unwrap();
+            fs::write(root.join(".git").join(file), text).unwrap();
+            let r = Repo::open(&root, || {});
+            until(|| r.is_repo());
+            assert_eq!(r.is_repo(), Some(false));
+            let why = r.damaged().expect(name);
+            assert!(why.contains("fatal:"), "{why}");
+            assert!(why.lines().count() > 2, "with a hint: {why}");
+        }
+        // A folder with no .git anywhere is just not a repository.
+        let plain = tempfile::tempdir().unwrap();
+        let r = Repo::open(plain.path(), || {});
+        until(|| r.is_repo());
+        assert_eq!(r.damaged(), None);
+
+        // A corrupt index: status fails, and says so.
+        let dir = repo("acky-bad-index-");
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join(".git/index"), "DIRC").unwrap();
+        let r = Repo::open(&root, || {});
+        until(|| r.is_repo());
+        r.load_status();
+        let why = until(|| r.status_error());
+        assert!(why.contains("index file smaller than expected"), "{why}");
+        assert!(why.contains("rebuilds it"), "{why}");
+        assert!(r.changes().is_none());
+
+        // Garbage in packed-refs: the branch list says why it's empty.
+        let dir = repo("acky-bad-packed-");
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join(".git/packed-refs"), "zzzz\n").unwrap();
+        let r = Repo::open(&root, || {});
+        until(|| r.is_repo());
+        r.load_branches();
+        let why = until(|| r.branches_error());
+        assert!(why.contains("packed-refs"), "{why}");
+    }
+
+    /// #161: one branch pointing at a missing commit leaves the rest of the
+    /// log alone.
+    #[test]
+    fn the_log_leaves_out_a_broken_branch() {
+        let dir = repo("acky-bad-ref-");
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(
+            root.join(".git/refs/heads/broken"),
+            "1234567890123456789012345678901234567890\n",
+        )
+        .unwrap();
+        let (commits, skipped) = history::log(&root, &history::Filter::default()).unwrap();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(skipped, ["broken"]);
+    }
+
+    #[test]
+    fn hints_for_common_damage() {
+        let lock = "fatal: Unable to create '/x/.git/index.lock': File exists.\n\nAnother git process seems to be running";
+        assert!(with_hint(lock.into()).contains("delete .git/index.lock"));
+        assert!(
+            with_hint("fatal: bad config line 9 in file .git/config".into())
+                .contains("fix the line")
+        );
+        assert_eq!(
+            with_hint("fatal: something else".into()),
+            "fatal: something else"
+        );
     }
 }

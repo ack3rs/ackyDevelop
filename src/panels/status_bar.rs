@@ -178,6 +178,17 @@ pub fn git_item(label: &str, running: std::time::Duration) -> Item {
     }
 }
 
+/// Git can't read the repository (#161): red, git's message on hover,
+/// click for the Commit tool, which shows it in full.
+pub fn git_error_item(why: &str) -> Item {
+    Item {
+        colour: Some(theme::c().red),
+        icon: Some((icon::WARNING, theme::c().red)),
+        ..Item::plain("Git: damaged", format!("{why}\nClick for the Commit tool"))
+            .click(Click::Changes)
+    }
+}
+
 /// The project's bookmarks, TODOs and links, each its icon and count, at
 /// the left end: click one for the Bookmarks panel.
 pub fn marker_items(counts: [usize; 3]) -> Vec<Item> {

@@ -216,7 +216,10 @@ fn look(r: &mut Report, repo: &Repo, top: &Path) {
     }
     let logged = repo.read(|top| history::log(top, &history::Filter::default()));
     match within(|| logged.try_recv().ok()) {
-        Some((Ok(c), t)) => r.say("log", format!("{} commits ({t:.1?})", c.len())),
+        Some((Ok((c, skipped)), t)) => r.say(
+            "log",
+            format!("{} commits ({t:.1?}), left out {skipped:?}", c.len()),
+        ),
         Some((Err(e), _)) => r.say("log", format!("ERR {}", short(&e))),
         None => r.say("log", "HUNG"),
     }

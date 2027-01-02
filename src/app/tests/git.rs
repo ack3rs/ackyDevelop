@@ -2320,3 +2320,30 @@ fn a_repository_made_or_removed_after_opening_is_noticed() {
         h.ws().git.is_repo() == Some(false) && !h.has_button(&in_bar)
     });
 }
+
+/// #161: a damaged index shows git's message in the Commit tool and a red
+/// item in the status bar, never an endless spinner.
+#[test]
+fn a_damaged_repository_says_so_instead_of_spinning() {
+    let mut h = branch_project("damaged");
+    fs::write(h.dir.join(".git/index"), "DIRC").unwrap();
+    h.ws().git.load_status();
+    h.menu(Cmd::ToggleCommit);
+    h.until("git's message", |h| {
+        h.has_text("Git can't read this repository")
+    });
+    // Read out by its tip: git's message.
+    h.until("the status bar item", |h| {
+        h.nodes.iter().any(|(_, n)| {
+            n.role() == accesskit::Role::Button
+                && n.label().is_some_and(|l| {
+                    l.contains("index file smaller") && l.ends_with("Click for the Commit tool")
+                })
+        })
+    });
+    // Sync says why instead of "in a moment".
+    h.ws().notices.said.clear();
+    h.ws().start_sync(false);
+    let said = h.wait_notice();
+    assert!(said.body.contains("index file smaller"), "{said:?}");
+}

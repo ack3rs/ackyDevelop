@@ -13,7 +13,7 @@ use super::dialog::{self, Button, Tone};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use egui::{Align2, Id, Key, TextEdit};
+use egui::{Align2, Id, Key, RichText, TextEdit};
 use egui_phosphor::regular as icon;
 
 use crate::git::{Action, Branch};
@@ -71,6 +71,8 @@ pub struct BranchPopup {
     /// Favourite branch names, saved per project.
     favourites: BTreeSet<String>,
     root: Option<PathBuf>,
+    /// Why git couldn't list the branches, if it couldn't (#161).
+    pub error: Option<String>,
 }
 
 /// One row of the list.
@@ -687,7 +689,9 @@ pub fn show(
                         ui.label(widgets::dim(format!("{}…", action.label())));
                     });
                 }
-                if branches.is_none() {
+                if let Some(error) = &p.error {
+                    ui.label(RichText::new(error).color(c.red));
+                } else if branches.is_none() {
                     ui.label(widgets::dim("Listing branches…"));
                 }
                 ui.add_space(8.0);

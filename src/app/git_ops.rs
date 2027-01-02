@@ -13,6 +13,7 @@ impl Workspace {
         let list = self.git.branches();
         let recent = self.git.recent();
         let busy = self.git.busy();
+        self.branch_popup.error = self.git.branches_error();
         match branches::show(
             ctx,
             &mut self.branch_popup,
@@ -200,10 +201,11 @@ impl Workspace {
         let Some(changes) = self.changes() else {
             self.layout.side = Some(SideTool::Commit);
             self.git.load_status();
-            self.notices.error(
-                "Can't sync yet",
-                "Still reading the changes: Sync again in a moment.",
-            );
+            // Git can't list them (#161): say why, not "in a moment".
+            let why = self.git.status_error().or(self.git.damaged());
+            let why =
+                why.unwrap_or_else(|| "Still reading the changes: Sync again in a moment.".into());
+            self.notices.error("Can't sync", why);
             return;
         };
         // Ticks as the Commit tool would show them, if it hasn't yet.
