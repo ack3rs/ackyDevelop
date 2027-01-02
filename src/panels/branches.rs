@@ -638,7 +638,7 @@ pub fn show(
             .max(screen.left() + 8.0),
         p.anchor.y,
     );
-    let mut submenu_at: Option<egui::Pos2> = None;
+    let mut submenu_row: Option<egui::Rect> = None;
     let now = ctx.input(|i| i.time);
     let mut hovering = false;
     let area = egui::Area::new(Id::unique("branch_popup"))
@@ -763,7 +763,7 @@ pub fn show(
                                 && p.submenu.as_deref() == Some(branch.name.as_str())
                                 && p.selected == index - 1
                             {
-                                submenu_at = Some(r.response.rect.right_top());
+                                submenu_row = Some(r.response.rect);
                             }
                         }
                         if index == 0 && branches.is_some() {
@@ -777,11 +777,37 @@ pub fn show(
         p.hovered = None;
     }
 
-    // The › submenu, beside its row.
-    if let (Some(items), Some(at)) = (&sub_items, submenu_at) {
-        egui::Area::new(Id::unique("branch_submenu"))
+    // The › submenu, beside its row: to the right of the popup when it
+    // fits, else to its left (the status bar's popup sits against the right
+    // edge, #159), and upwards when it would run off the bottom. Its size is
+    // last frame's, or a guess on the first.
+    if let (Some(items), Some(row)) = (&sub_items, submenu_row) {
+        let sub_id = Id::unique("branch_submenu");
+        let size = ctx
+            .memory(|m| m.area_rect(sub_id))
+            .map(|r| r.size())
+            .unwrap_or(egui::vec2(260.0, items.len() as f32 * 30.0 + 12.0));
+        let popup = area.response.rect;
+        let (x, left) = if popup.right() + 4.0 + size.x <= screen.right() {
+            (popup.right() + 4.0, true)
+        } else {
+            (popup.left() - 4.0, false)
+        };
+        let (y, top) = if row.top() + size.y <= screen.bottom() {
+            (row.top(), true)
+        } else {
+            (row.bottom(), false)
+        };
+        let pivot = match (left, top) {
+            (true, true) => Align2::LEFT_TOP,
+            (true, false) => Align2::LEFT_BOTTOM,
+            (false, true) => Align2::RIGHT_TOP,
+            (false, false) => Align2::RIGHT_BOTTOM,
+        };
+        let shown = egui::Area::new(sub_id)
             .order(egui::Order::Foreground)
-            .fixed_pos(at + egui::vec2(4.0, 0.0))
+            .fixed_pos(egui::pos2(x, y))
+            .pivot(pivot)
             .show(ctx, |ui| {
                 widgets::popup_frame().show(ui, |ui| {
                     ui.set_min_width(240.0);
@@ -806,6 +832,8 @@ pub fn show(
                     }
                 });
             });
+        // A click on the popup raises it; the options stay above it.
+        ctx.move_to_top(shown.response.layer_id);
     }
     match chosen_item {
         Some(SubPick::Compare(a, b)) => {

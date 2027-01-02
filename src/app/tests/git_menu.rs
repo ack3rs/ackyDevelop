@@ -40,7 +40,6 @@ fn pointer_click(h: &mut Harness, at: egui::Pos2) {
 /// branch's › options were pushed back over the popup by the screen edge
 /// and drawn underneath it, so only the bottom of "Delete" showed.
 #[test]
-#[ignore = "#158: fails until the options open where they can be seen"]
 fn options_from_the_status_bar_show_on_top_and_beside_the_popup() {
     let mut h = branch_project("br-158");
     // The status bar's branch sits bottom right in a 1200 × 800 window.
@@ -103,6 +102,42 @@ fn options_from_the_status_bar_show_on_top_and_beside_the_popup() {
     assert!(
         delete.left() >= popup.right() || delete.right() <= popup.left(),
         "the options sit beside the popup, not over it: {delete:?} vs {popup:?}"
+    );
+}
+
+/// The title bar's popup, top left: the options open to its right, on top.
+#[test]
+fn options_from_the_title_bar_show_to_the_right() {
+    let mut h = branch_project("br-159");
+    h.app.handle(
+        &h.ctx.clone(),
+        Action::Branches(Some((pos2(20.0, 30.0), false))),
+    );
+    super::git::wait_for_branch_rows(&mut h);
+    h.settle();
+    let recent = (0..)
+        .map_while(|i| {
+            h.nodes
+                .iter()
+                .filter(|(_, n)| {
+                    n.role() == accesskit::Role::Button
+                        && (n.label() == Some("main") || n.value() == Some("main"))
+                })
+                .nth(i)
+                .map(|_| rect_of(&h, "main", i))
+        })
+        .filter(|r| r.top() > 40.0)
+        .min_by(|a, b| a.top().total_cmp(&b.top()))
+        .unwrap();
+    pointer_click(&mut h, pos2(recent.left() + 30.0, recent.center().y));
+    assert_eq!(h.ws().branch_popup.submenu_for_test(), Some("main"));
+    h.frame(vec![Event::PointerMoved(recent.center() + vec2(0.0, 2.0))]);
+    h.settle();
+    let option = rect_of(&h, "Show Diff with Working Tree", 0);
+    assert!(option.left() >= recent.right(), "{option:?} vs {recent:?}");
+    assert_eq!(
+        h.ctx.layer_id_at(option.center()).map(|l| l.id),
+        Some(egui::Id::unique("branch_submenu"))
     );
 }
 
